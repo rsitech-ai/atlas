@@ -12,6 +12,11 @@ public enum ResearchWorkflowStep: String, Codable, Sendable, Equatable, CustomSt
     public var description: String { rawValue }
 }
 
+public enum ResearchReviewAction: String, Codable, Sendable, Equatable {
+    case approve
+    case reject
+}
+
 public struct ResearchChunkSetOption: Codable, Sendable, Equatable, Identifiable {
     public var id: String { chunkSetID }
     public let chunkSetID: String

@@ -516,7 +516,7 @@ swift test --package-path apps/macos \
 
 Use `Codable`, `Sendable`, `Equatable`, and `Identifiable` where applicable. Define coding keys explicitly. Do not decode arbitrary report/citation payloads as `[String: JSONValue]`.
 
-- [ ] **Step 4: Add failing client request tests**
+- [x] **Step 4: Add failing client request tests**
 
 Assert the exact paths:
 
@@ -529,7 +529,7 @@ POST /v1/workspaces/{id}/research/workflows/{workflow_id}:resume
 
 Review JSON contains only `action`, `rationale`, and `decision_id`.
 
-- [ ] **Step 5: Implement focused client and protocol**
+- [x] **Step 5: Implement focused client and protocol**
 
 ```swift
 public protocol ResearchWorkflowing: Sendable {
@@ -547,7 +547,7 @@ public protocol ResearchWorkflowing: Sendable {
 }
 ```
 
-- [ ] **Step 6: Run M4 verification**
+- [x] **Step 6: Run M4 verification**
 
 ```bash
 swift test --package-path apps/macos \
@@ -557,7 +557,7 @@ swift test --package-path apps/macos \
 swift build --package-path apps/macos --product RSIAtlas
 ```
 
-- [ ] **Step 7: Commit M4**
+- [x] **Step 7: Commit M4**
 
 ```bash
 git add apps/macos/Sources/RSIAtlasCore apps/macos/Tests/RSIAtlasCoreTests
@@ -867,6 +867,7 @@ git commit -m "test(research): prove native cited workflow"
 - 2026-07-28: M2 implemented test-first. Workflow payloads, persisted packet/abstention outcomes, report lineage, page-level citation targets, explicit blocking issues, typed GET/404 behavior, PostgreSQL workflow regression, Ruff, formatting, and mypy pass.
 - 2026-07-28: M3 implemented test-first. Resume/review now use persisted inputs, client decision identities flow end to end, approval fails closed on citation issues, rejection remains available, one review per report is database-enforced, same retries are idempotent, conflicting and concurrent decisions are rejected, and 79 focused tests plus static checks pass.
 - 2026-07-28: M4 native decoding slice started test-first. Frozen context/detail fixtures and typed Swift projections pass; workflow state is now an enum instead of an unchecked string. Client request tests and focused client extraction remain pending.
+- 2026-07-28: M4 completed. The focused native client now covers context, workflow detail, start, durable resume, review intent, and list routes; request tests prove identity headers, exact JSON boundaries, typed error mapping, and the 2 MiB response limit. The obsolete reconstructed query/report decision payload is no longer sent.
 
 ## Rollback / Recovery
 

@@ -27,7 +27,7 @@ public final class ResearchCanvasStore {
 
     public func refresh() async {
         do {
-            recent = try await client.listWorkflows()
+            recent = try await client.list()
         } catch {
             statusMessage = error.localizedDescription
         }
@@ -45,7 +45,7 @@ public final class ResearchCanvasStore {
         )
         lastRequest = request
         do {
-            let response = try await client.startWorkflow(request)
+            let response = try await client.start(request)
             checkpoint = response.checkpoint
             statusMessage = response.interrupted
                 ? "Interrupted at \(response.checkpoint.step). Review required."
@@ -57,22 +57,17 @@ public final class ResearchCanvasStore {
     }
 
     public func decide(action: String, rationale: String) async {
-        guard !isBusy, let checkpoint, let lastRequest, let reportID = checkpoint.reportID else { return }
+        guard !isBusy, let checkpoint, lastRequest != nil,
+              let action = ResearchReviewAction(rawValue: action)
+        else { return }
         isBusy = true
         defer { isBusy = false }
         do {
-            let response = try await client.resumeWorkflow(
+            let response = try await client.decide(
                 workflowID: checkpoint.workflowID,
-                request: ResearchStartRequest(
-                    queryText: lastRequest.queryText,
-                    title: lastRequest.title,
-                    queryID: checkpoint.queryID,
-                    documentVersionID: lastRequest.documentVersionID,
-                    chunkSetID: lastRequest.chunkSetID
-                ),
                 action: action,
                 rationale: rationale,
-                reportID: reportID
+                decisionID: UUID()
             )
             self.checkpoint = response.checkpoint
             statusMessage = "Workflow step: \(response.checkpoint.step)."
