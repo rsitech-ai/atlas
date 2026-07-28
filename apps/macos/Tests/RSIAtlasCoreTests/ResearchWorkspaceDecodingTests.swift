@@ -26,7 +26,7 @@ struct ResearchWorkspaceDecodingTests {
         #expect(detail.checkpoint.step == .awaitingHuman)
         #expect(detail.report?.assertions.count == 1)
         #expect(detail.citations[0].pageNumbers == [1])
-        #expect(detail.citations[0].componentRanks[0].dataPlane == .lexical)
+        #expect(detail.citations[0].componentRanks[0].dataPlane == .denseDocument)
         #expect(detail.issues.isEmpty)
     }
 

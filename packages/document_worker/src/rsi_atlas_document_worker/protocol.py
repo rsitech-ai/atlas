@@ -6,7 +6,7 @@ from enum import StrEnum
 from hashlib import sha256
 from typing import Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from rsi_atlas_contracts.system_status import StrictModel
 
 REQUEST_SCHEMA: Literal["rsi-atlas.document-worker.request.v1"] = (
@@ -69,9 +69,15 @@ class DocumentWorkerRequest(StrictModel):
     run_id: str = Field(min_length=8, max_length=128, pattern=r"^[A-Za-z0-9._:-]+$")
     artifact_sha256: str = Field(pattern=_SHA256)
     artifact_size_bytes: int = Field(ge=0, le=100_000_000)
-    artifact_fd: Literal[3] = 3
-    run_directory_fd: Literal[4] = 4
+    artifact_fd: int = Field(default=3, ge=3)
+    run_directory_fd: int = Field(default=4, ge=3)
     max_output_bytes: int = Field(ge=1, le=50_000_000, default=1_048_576)
+
+    @model_validator(mode="after")
+    def descriptors_are_distinct(self) -> DocumentWorkerRequest:
+        if self.artifact_fd == self.run_directory_fd:
+            raise ValueError("worker descriptors must be distinct")
+        return self
 
 
 class DocumentWorkerResponse(StrictModel):

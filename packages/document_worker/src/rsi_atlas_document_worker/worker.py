@@ -21,8 +21,6 @@ from rsi_atlas_document_worker.protocol import (
     worker_identity,
 )
 
-ARTIFACT_FD = 3
-RUN_DIRECTORY_FD = 4
 _READ_CHUNK = 1024 * 1024
 
 
@@ -87,7 +85,9 @@ def _handle_echo_hash(
         + '"}\n'
     ).encode()
     try:
-        _write_run_file(RUN_DIRECTORY_FD, "echo_hash.json", evidence, request.max_output_bytes)
+        _write_run_file(
+            request.run_directory_fd, "echo_hash.json", evidence, request.max_output_bytes
+        )
     except (OSError, ValueError):
         return _fail(
             request,
@@ -110,10 +110,10 @@ def _handle_echo_hash(
 def _handle_preflight(
     request: DocumentWorkerRequest, digest: str, size: int
 ) -> DocumentWorkerResponse:
-    os.lseek(ARTIFACT_FD, 0, os.SEEK_SET)
+    os.lseek(request.artifact_fd, 0, os.SEEK_SET)
     try:
-        evidence = run_preflight(artifact_fd=ARTIFACT_FD)
-        name = write_preflight_output(RUN_DIRECTORY_FD, evidence, request.max_output_bytes)
+        evidence = run_preflight(artifact_fd=request.artifact_fd)
+        name = write_preflight_output(request.run_directory_fd, evidence, request.max_output_bytes)
     except (OSError, ValueError):
         return _fail(
             request,
@@ -134,11 +134,16 @@ def _handle_preflight(
 
 
 def _handle_parse(request: DocumentWorkerRequest, digest: str, size: int) -> DocumentWorkerResponse:
-    os.lseek(ARTIFACT_FD, 0, os.SEEK_SET)
+    os.lseek(request.artifact_fd, 0, os.SEEK_SET)
     try:
-        result = PyPdfParserCandidate().parse(artifact_fd=ARTIFACT_FD)
+        result = PyPdfParserCandidate().parse(artifact_fd=request.artifact_fd)
         payload = (json.dumps(result, sort_keys=True, separators=(",", ":")) + "\n").encode()
-        _write_run_file(RUN_DIRECTORY_FD, "parse_result.json", payload, request.max_output_bytes)
+        _write_run_file(
+            request.run_directory_fd,
+            "parse_result.json",
+            payload,
+            request.max_output_bytes,
+        )
     except (OSError, ValueError):
         return _fail(
             request,
@@ -167,7 +172,7 @@ def _handle_parse(request: DocumentWorkerRequest, digest: str, size: int) -> Doc
 
 def handle_request(request: DocumentWorkerRequest) -> DocumentWorkerResponse:
     try:
-        digest, size = _hash_artifact_fd(ARTIFACT_FD, request.artifact_size_bytes)
+        digest, size = _hash_artifact_fd(request.artifact_fd, request.artifact_size_bytes)
     except (OSError, ValueError):
         return _fail(request, code=WorkerFailureCode.ARTIFACT_MISMATCH)
 

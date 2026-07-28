@@ -144,3 +144,30 @@ public struct CanonicalPageElement: Decodable, Sendable, Equatable, Identifiable
         normalizedTextHash = try container.decode(String.self, forKey: .normalizedTextHash)
     }
 }
+
+public struct RetrievalIndexSummaryDTO: Codable, Sendable, Equatable, Identifiable {
+    public var id: UUID { indexVersionID }
+    public let schemaVersion: String
+    public let indexVersionID: UUID
+    public let documentVersionID: String
+    public let chunkSetID: String
+    public let status: String
+    public let denseCardinality: Int
+    public let lexicalCardinality: Int
+    public let exactIdentifierCardinality: Int
+    public let searchable: Bool
+    public let developmentFixtureEmbeddings: Bool
+
+    private enum CodingKeys: String, CodingKey {
+        case schemaVersion = "schema_version"
+        case indexVersionID = "index_version_id"
+        case documentVersionID = "document_version_id"
+        case chunkSetID = "chunk_set_id"
+        case status
+        case denseCardinality = "dense_cardinality"
+        case lexicalCardinality = "lexical_cardinality"
+        case exactIdentifierCardinality = "exact_identifier_cardinality"
+        case searchable
+        case developmentFixtureEmbeddings = "development_fixture_embeddings"
+    }
+}

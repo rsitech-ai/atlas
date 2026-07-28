@@ -189,26 +189,79 @@ struct EvidenceImportView: View {
     }
 
     private func processingControls(for record: DocumentAdmissionRecord) -> some View {
-        HStack {
-            Text(
-                record.outcome.allowsDevelopmentProcessing
-                    ? "Phase 2B processing inspects canonical pages without publishing search."
-                    : "Processing is unavailable for this admission outcome."
-            )
-            .font(.callout)
-            .foregroundStyle(.secondary)
-            Spacer()
-            Button("Process PDF") {
-                Task { await processingStore.process(acquisitionID: record.request.acquisitionID) }
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(
+                    record.outcome.allowsDevelopmentProcessing
+                        ? "Process canonical pages, then explicitly prepare one development index for local research."
+                        : "Processing is unavailable for this admission outcome."
+                )
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                Spacer()
+                Button("Process PDF") {
+                    Task {
+                        await processingStore.process(
+                            acquisitionID: record.request.acquisitionID
+                        )
+                    }
+                }
+                .disabled({
+                    if !record.outcome.allowsDevelopmentProcessing { return true }
+                    if case .running = processingStore.state { return true }
+                    return false
+                }())
+                .accessibilityIdentifier(EvidenceAccessibility.processButton)
             }
-            .disabled({
-                if !record.outcome.allowsDevelopmentProcessing { return true }
-                if case .running = processingStore.state { return true }
-                return false
-            }())
-            .accessibilityIdentifier(EvidenceAccessibility.processButton)
+
+            if case let .loaded(status, _) = processingStore.state,
+               status.state == .canonicalized
+            {
+                HStack {
+                    preparationStatus
+                    Spacer()
+                    Button("Prepare for Research") {
+                        Task { await processingStore.prepareForResearch() }
+                    }
+                    .disabled(isPreparingResearch)
+                    .accessibilityIdentifier("evidence.prepare_research")
+                }
+            }
         }
         .padding(16)
+    }
+
+    @ViewBuilder
+    private var preparationStatus: some View {
+        switch processingStore.preparationState {
+        case .idle:
+            Text("Not searchable yet.")
+                .foregroundStyle(.secondary)
+        case .chunking:
+            ProgressView("Creating chunk sets…")
+        case let .indexing(strategy):
+            ProgressView("Indexing \(strategy.replacingOccurrences(of: "_", with: " "))…")
+        case .publishing:
+            ProgressView("Publishing active local evidence…")
+        case let .published(index):
+            Label(
+                "\(index.lexicalCardinality) chunks are research-ready",
+                systemImage: "checkmark.seal.fill"
+            )
+            .foregroundStyle(.green)
+        case let .failed(failure):
+            Label(failure.message, systemImage: "exclamationmark.triangle")
+                .foregroundStyle(.orange)
+        }
+    }
+
+    private var isPreparingResearch: Bool {
+        switch processingStore.preparationState {
+        case .chunking, .indexing, .publishing, .published:
+            true
+        case .idle, .failed:
+            false
+        }
     }
 
     private var isImporting: Bool {

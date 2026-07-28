@@ -8,7 +8,6 @@ import selectors
 import signal
 import subprocess
 import sys
-import threading
 import time
 from collections.abc import Mapping
 from contextlib import suppress
@@ -29,7 +28,6 @@ SANDBOX_EXECUTABLE = Path("/usr/bin/sandbox-exec")
 DEFAULT_TIMEOUT_SECONDS = 30.0
 DEFAULT_MAX_STDOUT_BYTES = 256 * 1024
 DEFAULT_MAX_STDERR_BYTES = 64 * 1024
-_FD_LOCK = threading.Lock()
 _SENSITIVE_ENV_MARKERS = (
     "AWS_",
     "AZURE_",
@@ -249,31 +247,6 @@ def _close_quietly(*descriptors: int) -> None:
             os.close(descriptor)
 
 
-def _reserve_fd(target: int, source: int) -> int:
-    if source == target:
-        os.set_inheritable(source, True)
-        return source
-    os.dup2(source, target, inheritable=True)
-    os.close(source)
-    return target
-
-
-def _dup_existing(fd: int) -> int | None:
-    try:
-        return os.dup(fd)
-    except OSError:
-        return None
-
-
-def _restore_fd(target: int, saved: int | None) -> None:
-    if saved is None:
-        with suppress(OSError):
-            os.close(target)
-        return
-    os.dup2(saved, target)
-    os.close(saved)
-
-
 class DocumentWorkerRunner:
     """Launch one sandboxed worker against one read-only artifact and run directory."""
 
@@ -349,98 +322,75 @@ class DocumentWorkerRunner:
         profile_path.write_text(profile_text, encoding="utf-8")
         os.chmod(profile_path, 0o600)
 
-        # Serialize reserved FD 3/4 for the full child lifetime in one engine process.
-        # ponytail: global lock; ceiling is one in-process worker at a time. Upgrade: pass
-        # dynamic FDs in the protocol instead of fixed 3/4.
-        with _FD_LOCK:
-            # Save/restore 3/4 so Seatbelt staging cannot clobber unrelated descriptors.
-            saved_3 = _dup_existing(3)
-            saved_4 = _dup_existing(4)
-            opened_artifact = os.open(artifact, os.O_RDONLY | getattr(os, "O_CLOEXEC", 0))
-            opened_run = os.open(
-                run_dir, os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_CLOEXEC", 0)
+        artifact_fd = os.open(artifact, os.O_RDONLY | getattr(os, "O_CLOEXEC", 0))
+        run_dir_fd = os.open(run_dir, os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_CLOEXEC", 0))
+        stdout_r = stdout_w = stderr_r = stderr_w = -1
+        process: subprocess.Popen[bytes] | None = None
+        started = time.monotonic()
+        try:
+            child_request = DocumentWorkerRequest.model_validate(
+                {
+                    **request.model_dump(),
+                    "artifact_fd": artifact_fd,
+                    "run_directory_fd": run_dir_fd,
+                }
             )
-            artifact_fd = run_dir_fd = -1
-            stdout_r = stdout_w = stderr_r = stderr_w = -1
-            process: subprocess.Popen[bytes] | None = None
-            started = time.monotonic()
+            stdout_r, stdout_w = os.pipe()
+            stderr_r, stderr_w = os.pipe()
+            os.set_inheritable(stdout_w, True)
+            os.set_inheritable(stderr_w, True)
+            command = [
+                str(self.sandbox_executable),
+                "-f",
+                str(profile_path),
+                str(self.python_executable),
+                "-m",
+                "rsi_atlas_document_worker.worker",
+            ]
+            process = subprocess.Popen(
+                command,
+                stdin=subprocess.PIPE,
+                stdout=stdout_w,
+                stderr=stderr_w,
+                pass_fds=(artifact_fd, run_dir_fd),
+                cwd=str(run_dir),
+                env=_scrub_environment(),
+                start_new_session=True,
+                close_fds=True,
+            )
+            assert process.stdin is not None
+            _close_quietly(stdout_w, stderr_w, artifact_fd, run_dir_fd)
+            stdout_w = stderr_w = artifact_fd = run_dir_fd = -1
             try:
-                artifact_fd = _reserve_fd(3, opened_artifact)
-                opened_artifact = -1
-                run_dir_fd = _reserve_fd(4, opened_run)
-                opened_run = -1
-                stdout_r, stdout_w = os.pipe()
-                stderr_r, stderr_w = os.pipe()
-                os.set_inheritable(stdout_w, True)
-                os.set_inheritable(stderr_w, True)
-                command = [
-                    str(self.sandbox_executable),
-                    "-f",
-                    str(profile_path),
-                    str(self.python_executable),
-                    "-m",
-                    "rsi_atlas_document_worker.worker",
-                ]
-                process = subprocess.Popen(
-                    command,
-                    stdin=subprocess.PIPE,
-                    stdout=stdout_w,
-                    stderr=stderr_w,
-                    pass_fds=(3, 4),
-                    cwd=str(run_dir),
-                    env=_scrub_environment(),
-                    start_new_session=True,
-                    close_fds=True,
-                )
-                assert process.stdin is not None
-                _close_quietly(stdout_w, stderr_w, 3, 4)
-                stdout_w = stderr_w = artifact_fd = run_dir_fd = -1
-                try:
-                    process.stdin.write(encode_request(request))
-                    process.stdin.close()
-                except BrokenPipeError as error:
-                    raise DocumentWorkerRunnerError("worker_stdin_failed") from error
+                process.stdin.write(encode_request(child_request))
+                process.stdin.close()
+            except BrokenPipeError as error:
+                raise DocumentWorkerRunnerError("worker_stdin_failed") from error
 
-                stdout, stderr = _drain_process_output(
-                    process,
-                    stdout_fd=stdout_r,
-                    stderr_fd=stderr_r,
-                    max_stdout_bytes=self.max_stdout_bytes,
-                    max_stderr_bytes=self.max_stderr_bytes,
-                    deadline=started + self.timeout_seconds,
-                )
-                duration = time.monotonic() - started
-                exit_code = int(process.returncode)
-            except DocumentWorkerRunnerError:
-                if process is not None:
-                    self._kill_process_group(process)
-                self._cleanup_partial_outputs(run_dir)
-                raise
-            except Exception:
-                _close_quietly(
-                    stdout_r,
-                    stderr_r,
-                    stdout_w,
-                    stderr_w,
-                    artifact_fd,
-                    run_dir_fd,
-                    opened_artifact,
-                    opened_run,
-                )
-                raise
-            finally:
-                _close_quietly(
-                    stdout_r,
-                    stderr_r,
-                    stdout_w,
-                    stderr_w,
-                    artifact_fd,
-                    run_dir_fd,
-                    opened_artifact,
-                    opened_run,
-                )
-                _restore_fd(3, saved_3)
-                _restore_fd(4, saved_4)
+            stdout, stderr = _drain_process_output(
+                process,
+                stdout_fd=stdout_r,
+                stderr_fd=stderr_r,
+                max_stdout_bytes=self.max_stdout_bytes,
+                max_stderr_bytes=self.max_stderr_bytes,
+                deadline=started + self.timeout_seconds,
+            )
+            duration = time.monotonic() - started
+            exit_code = int(process.returncode)
+        except DocumentWorkerRunnerError:
+            if process is not None:
+                self._kill_process_group(process)
+            self._cleanup_partial_outputs(run_dir)
+            raise
+        finally:
+            _close_quietly(
+                stdout_r,
+                stderr_r,
+                stdout_w,
+                stderr_w,
+                artifact_fd,
+                run_dir_fd,
+            )
 
         if stderr:
             raise DocumentWorkerRunnerError("worker_stderr_nonempty")
