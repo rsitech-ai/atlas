@@ -60,7 +60,7 @@ struct ResearchCanvasView: View {
                 }
                 .disabled(store.isBusy || store.queryText.isEmpty || store.documentVersionID.isEmpty || store.chunkSetID.isEmpty)
                 .accessibilityIdentifier("research.start")
-                if store.checkpoint?.step == "awaiting_human" {
+                if store.checkpoint?.step == .awaitingHuman {
                     Button("Approve") {
                         Task { await store.decide(action: "approve", rationale: "Approved from Research Canvas.") }
                     }
@@ -87,7 +87,7 @@ struct ResearchCanvasView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Checkpoint")
                 .font(.headline)
-            LabeledContent("Step", value: checkpoint.step)
+            LabeledContent("Step", value: checkpoint.step.rawValue)
             LabeledContent("Workflow", value: checkpoint.workflowID.uuidString.lowercased())
             if let reportID = checkpoint.reportID {
                 LabeledContent("Report", value: reportID)
@@ -122,7 +122,7 @@ struct ResearchCanvasView: View {
         List(store.recent, id: \.checkpoint.workflowID) { item in
             VStack(alignment: .leading, spacing: 4) {
                 Text(item.title.isEmpty ? "Untitled" : item.title)
-                Text("\(item.checkpoint.step) · \(item.checkpoint.workflowID.uuidString.lowercased())")
+                Text("\(item.checkpoint.step.rawValue) · \(item.checkpoint.workflowID.uuidString.lowercased())")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

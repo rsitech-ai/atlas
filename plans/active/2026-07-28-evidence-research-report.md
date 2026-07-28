@@ -489,7 +489,7 @@ git commit -m "fix(research): resume from durable analyst state"
 
 #### Task 4 steps
 
-- [ ] **Step 1: Add frozen JSON fixtures and failing decoding tests**
+- [x] **Step 1: Add frozen JSON fixtures and failing decoding tests**
 
 Assert:
 
@@ -505,14 +505,14 @@ let detail = try decoder.decode(ResearchWorkflowDetail.self, from: detailData)
 #expect(detail.issues.isEmpty)
 ```
 
-- [ ] **Step 2: Run RED Swift tests**
+- [x] **Step 2: Run RED Swift tests**
 
 ```bash
 swift test --package-path apps/macos \
   --filter ResearchWorkspaceDecodingTests
 ```
 
-- [ ] **Step 3: Implement research DTOs**
+- [x] **Step 3: Implement research DTOs**
 
 Use `Codable`, `Sendable`, `Equatable`, and `Identifiable` where applicable. Define coding keys explicitly. Do not decode arbitrary report/citation payloads as `[String: JSONValue]`.
 
@@ -866,6 +866,7 @@ git commit -m "test(research): prove native cited workflow"
 - 2026-07-28: M1 implemented test-first. Active evidence discovery, typed context projection, workspace identity enforcement, eligibility validation, focused tests, Ruff, formatting, and mypy pass.
 - 2026-07-28: M2 implemented test-first. Workflow payloads, persisted packet/abstention outcomes, report lineage, page-level citation targets, explicit blocking issues, typed GET/404 behavior, PostgreSQL workflow regression, Ruff, formatting, and mypy pass.
 - 2026-07-28: M3 implemented test-first. Resume/review now use persisted inputs, client decision identities flow end to end, approval fails closed on citation issues, rejection remains available, one review per report is database-enforced, same retries are idempotent, conflicting and concurrent decisions are rejected, and 79 focused tests plus static checks pass.
+- 2026-07-28: M4 native decoding slice started test-first. Frozen context/detail fixtures and typed Swift projections pass; workflow state is now an enum instead of an unchecked string. Client request tests and focused client extraction remain pending.
 
 ## Rollback / Recovery
 
