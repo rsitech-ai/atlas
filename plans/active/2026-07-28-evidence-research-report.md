@@ -357,6 +357,8 @@ git commit -m "feat(research): project workflow evidence lineage"
 - **Files / systems:**
   - Create: `migrations/0013_immutable_report_review.sql`
   - Modify: `packages/storage/src/rsi_atlas_storage/retrieval_research_repository.py`
+  - Modify: `packages/research/src/rsi_atlas_research/reports.py`
+  - Modify: `packages/research/src/rsi_atlas_research/service.py`
   - Modify: `packages/research/src/rsi_atlas_research/workflow.py`
   - Modify: `services/engine/src/rsi_atlas_engine/research.py`
   - Modify: `services/engine/src/rsi_atlas_engine/api.py`
@@ -373,7 +375,7 @@ git commit -m "feat(research): project workflow evidence lineage"
 
 #### Task 3 steps
 
-- [ ] **Step 1: Write RED workflow/API tests**
+- [x] **Step 1: Write RED workflow/API tests**
 
 Use a new facade instance over the same PostgreSQL database and assert:
 
@@ -391,7 +393,7 @@ assert response["checkpoint"]["step"] == "completed"
 
 Then repeat the same call and assert the same completed checkpoint and one stored review. A call with `REJECT` must raise `ReviewDecisionConflictError`.
 
-- [ ] **Step 2: Run RED**
+- [x] **Step 2: Run RED**
 
 ```bash
 RSI_ATLAS_TEST_DATABASE_URL="$(./infra/local/postgres.sh test-url)" \
@@ -402,7 +404,7 @@ RSI_ATLAS_TEST_DATABASE_URL="$(./infra/local/postgres.sh test-url)" \
   -k "persisted_resume or review_decision or review_conflict or rationale" -q
 ```
 
-- [ ] **Step 3: Add the database invariant**
+- [x] **Step 3: Add the database invariant**
 
 `migrations/0013_immutable_report_review.sql` must fail closed if duplicate report decisions already exist, then add:
 
@@ -413,7 +415,7 @@ ON atlas_research.review_decisions (tenant_id, workspace_id, report_id);
 
 Do not delete or rewrite an existing decision.
 
-- [ ] **Step 4: Implement repository review lookup/conflict mapping**
+- [x] **Step 4: Implement repository review lookup/conflict mapping**
 
 Add:
 
@@ -433,15 +435,15 @@ def get_review(
 
 Map the unique violation to `ReviewDecisionConflictError`; do not swallow other database failures.
 
-- [ ] **Step 5: Implement server-owned resume/review**
+- [x] **Step 5: Implement server-owned resume/review**
 
 The facade loads the `WorkflowAttempt`, requires its stored query and title, validates workflow/context identity, and builds `ReviewDecision` from stored report plus analyst intent. Approval calls `workflow_detail` first and rejects nonempty citation issues. Rejection remains available so an analyst can reject a broken draft.
 
-- [ ] **Step 6: Narrow the API payload**
+- [x] **Step 6: Narrow the API payload**
 
 Reject unknown keys and require both `action` and nonblank `rationale` together. Convert domain conflicts to HTTP 409, invalid intent to 422, missing workflow to 404, and unavailable storage to 503.
 
-- [ ] **Step 7: Run M3 verification**
+- [x] **Step 7: Run M3 verification**
 
 Run the Step 2 command without `-k`, then:
 
@@ -451,7 +453,7 @@ uv run ruff format --check packages/research packages/storage services/engine
 uv run mypy packages/research packages/storage services/engine
 ```
 
-- [ ] **Step 8: Commit M3**
+- [x] **Step 8: Commit M3**
 
 ```bash
 git add \
@@ -863,6 +865,7 @@ git commit -m "test(research): prove native cited workflow"
 - 2026-07-28: Implementation plan self-reviewed against the approved design; corrected abstention projection, SQL lint scope, and decision-retry acceptance wording.
 - 2026-07-28: M1 implemented test-first. Active evidence discovery, typed context projection, workspace identity enforcement, eligibility validation, focused tests, Ruff, formatting, and mypy pass.
 - 2026-07-28: M2 implemented test-first. Workflow payloads, persisted packet/abstention outcomes, report lineage, page-level citation targets, explicit blocking issues, typed GET/404 behavior, PostgreSQL workflow regression, Ruff, formatting, and mypy pass.
+- 2026-07-28: M3 implemented test-first. Resume/review now use persisted inputs, client decision identities flow end to end, approval fails closed on citation issues, rejection remains available, one review per report is database-enforced, same retries are idempotent, conflicting and concurrent decisions are rejected, and 79 focused tests plus static checks pass.
 
 ## Rollback / Recovery
 

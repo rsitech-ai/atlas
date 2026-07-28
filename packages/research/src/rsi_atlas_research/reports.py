@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from rsi_atlas_contracts import (
     ArtifactCommandContext,
@@ -76,13 +76,14 @@ class ReportGate:
         report: ReportDraft,
         action: ReviewAction,
         rationale: str,
+        decision_id: UUID | None = None,
         now: datetime | None = None,
     ) -> ReviewDecision:
         recorded_at = now or datetime.now(UTC)
         if action is ReviewAction.APPROVE and report.outcome is ReportPublicationOutcome.REJECTED:
             raise ReportGateError("cannot approve a rejected draft without supersession")
         return ReviewDecision(
-            decision_id=uuid4(),
+            decision_id=decision_id or uuid4(),
             report_id=report.report_id,
             context=context,
             action=action,
