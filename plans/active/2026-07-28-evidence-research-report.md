@@ -241,7 +241,7 @@ git commit -m "feat(research): expose active evidence context"
 
 #### Task 2 steps
 
-- [ ] **Step 1: Write failing detail-projection tests**
+- [x] **Step 1: Write failing detail-projection tests**
 
 Test a complete attempt and assert:
 
@@ -269,14 +269,14 @@ assert {issue.code for issue in detail.issues} == {
 }
 ```
 
-- [ ] **Step 2: Run the focused tests and confirm RED**
+- [x] **Step 2: Run the focused tests and confirm RED**
 
 ```bash
 uv run pytest services/engine/tests/test_research_api.py \
   -k "workflow_detail or citation_resolution" -q
 ```
 
-- [ ] **Step 3: Implement detail models and resolution**
+- [x] **Step 3: Implement detail models and resolution**
 
 Add:
 
@@ -323,11 +323,11 @@ class ResearchWorkflowDetail(BaseModel):
 
 Limit resolved citations to 256, use the packet preview rather than unbounded source text, and obtain `page_numbers` by finding the exact chunk id in the persisted `ChunkSetManifest`. When the checkpoint has a `run_id`, load the persisted research run and parse its `outcome` into exactly one of `packet` or `abstention`; do not infer abstention from a missing packet.
 
-- [ ] **Step 4: Update facade and GET route**
+- [x] **Step 4: Update facade and GET route**
 
 `ResearchFacade.get_workflow_detail` delegates to the projection service. The route returns 404 for a missing workflow and model-dumped JSON for a valid detail.
 
-- [ ] **Step 5: Run M2 tests and static checks**
+- [x] **Step 5: Run M2 tests and static checks**
 
 ```bash
 RSI_ATLAS_TEST_DATABASE_URL="$(./infra/local/postgres.sh test-url)" \
@@ -339,7 +339,7 @@ uv run ruff format --check services/engine packages/storage
 uv run mypy services/engine packages/storage
 ```
 
-- [ ] **Step 6: Commit M2**
+- [x] **Step 6: Commit M2**
 
 ```bash
 git add \
@@ -862,6 +862,7 @@ git commit -m "test(research): prove native cited workflow"
 - 2026-07-28: Approved design committed at `d52556d617a841abb71ecf4dc4940bfb5fe32d1a`.
 - 2026-07-28: Implementation plan self-reviewed against the approved design; corrected abstention projection, SQL lint scope, and decision-retry acceptance wording.
 - 2026-07-28: M1 implemented test-first. Active evidence discovery, typed context projection, workspace identity enforcement, eligibility validation, focused tests, Ruff, formatting, and mypy pass.
+- 2026-07-28: M2 implemented test-first. Workflow payloads, persisted packet/abstention outcomes, report lineage, page-level citation targets, explicit blocking issues, typed GET/404 behavior, PostgreSQL workflow regression, Ruff, formatting, and mypy pass.
 
 ## Rollback / Recovery
 
