@@ -73,10 +73,19 @@ public struct ResearchQueryDTO: Codable, Sendable, Equatable {
     }
 }
 
+public enum ResearchCoverageStatus: String, Codable, Sendable, Equatable {
+    case satisfied
+    case partiallySatisfied = "partially_satisfied"
+    case conflicted
+    case stale
+    case missing
+    case notApplicable = "not_applicable"
+}
+
 public struct ResearchCoverageCell: Codable, Sendable, Equatable, Identifiable {
     public var id: String { requirementID }
     public let requirementID: String
-    public let status: String
+    public let status: ResearchCoverageStatus
     public let detail: String
 
     private enum CodingKeys: String, CodingKey {
@@ -120,6 +129,15 @@ public struct ResearchAbstention: Codable, Sendable, Equatable {
     public let coverage: [ResearchCoverageCell]
 }
 
+public enum ResearchFindingCompletionStatus: String, Codable, Sendable, Equatable {
+    case supported
+    case partiallySupported = "partially_supported"
+    case conflicted
+    case insufficientEvidence = "insufficient_evidence"
+    case notApplicable = "not_applicable"
+    case failed
+}
+
 public struct ResearchFinding: Codable, Sendable, Equatable {
     public let answer: String
     public let supportingChunkIDs: [String]
@@ -127,7 +145,7 @@ public struct ResearchFinding: Codable, Sendable, Equatable {
     public let assumptions: [String]
     public let uncertainties: [String]
     public let missingEvidence: [String]
-    public let completionStatus: String
+    public let completionStatus: ResearchFindingCompletionStatus
     public let confidence: Double
 
     private enum CodingKeys: String, CodingKey {
@@ -263,7 +281,7 @@ public struct ResearchWorkflowIssue: Codable, Sendable, Equatable, Identifiable 
 public struct ResearchReviewDecision: Codable, Sendable, Equatable {
     public let decisionID: UUID
     public let reportID: String
-    public let action: String
+    public let action: ResearchReviewAction
     public let rationale: String
 
     private enum CodingKeys: String, CodingKey {

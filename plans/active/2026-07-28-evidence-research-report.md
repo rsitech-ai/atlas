@@ -663,7 +663,7 @@ git commit -m "feat(macos): model durable research canvas state"
 
 #### Task 6 steps
 
-- [ ] **Step 1: Write failing presentation tests**
+- [x] **Step 1: Write failing presentation tests**
 
 Test pure helpers/presentation models for:
 
@@ -679,14 +679,14 @@ Test pure helpers/presentation models for:
     "The cited source chunk is unavailable. Approval is blocked.")
 ```
 
-- [ ] **Step 2: Run RED**
+- [x] **Step 2: Run RED**
 
 ```bash
 swift test --package-path apps/macos \
   --filter ResearchCanvasPresentationTests
 ```
 
-- [ ] **Step 3: Implement the view**
+- [x] **Step 3: Implement the view**
 
 Use `HSplitView` for the leading and center panes and an inspector or conditional trailing pane. The minimum-width layout must keep:
 
@@ -697,11 +697,11 @@ Use `HSplitView` for the leading and center panes and an inspector or conditiona
 
 Do not use color as the sole status indicator. Add labels and identifiers to every actionable or selectable item.
 
-- [ ] **Step 4: Wire navigation callbacks**
+- [x] **Step 4: Wire navigation callbacks**
 
 `ContentView` changes the existing `WorkspaceDestination` to Evidence Import or Chunk Inspector when the corresponding empty-state action is chosen. No new navigation architecture is introduced.
 
-- [ ] **Step 5: Run M6 tests/build**
+- [x] **Step 5: Run M6 tests/build**
 
 ```bash
 swift test --package-path apps/macos
@@ -709,7 +709,7 @@ swift build --package-path apps/macos --product RSIAtlas
 git diff --check
 ```
 
-- [ ] **Step 6: Commit M6**
+- [x] **Step 6: Commit M6**
 
 ```bash
 git add \
@@ -869,6 +869,7 @@ git commit -m "test(research): prove native cited workflow"
 - 2026-07-28: M4 native decoding slice started test-first. Frozen context/detail fixtures and typed Swift projections pass; workflow state is now an enum instead of an unchecked string. Client request tests and focused client extraction remain pending.
 - 2026-07-28: M4 completed. The focused native client now covers context, workflow detail, start, durable resume, review intent, and list routes; request tests prove identity headers, exact JSON boundaries, typed error mapping, and the 2 MiB response limit. The obsolete reconstructed query/report decision payload is no longer sent.
 - 2026-07-28: M5 completed. Research Canvas now has an explicit durable state machine, active-evidence selection with safe single-pair auto-selection, refresh preservation, workflow reopening, citation selection, rationale validation, approval issue blocking, and stable decision identity across retries. The complete Swift package passes 64 tests across 16 suites.
+- 2026-07-28: M6 completed. The native Research Canvas now uses a published-evidence sidebar, workflow/finding canvas, and cited-report inspector with compact-width adaptation, rationale-gated review, exact citation actions, recent workflow reopening, navigation callbacks, semantic styling, keyboard start, and stable accessibility namespaces. The complete Swift package passes 67 tests across 17 suites.
 
 ## Rollback / Recovery
 
