@@ -45,6 +45,10 @@ from rsi_atlas_contracts import (
 from rsi_atlas_engine import research as research_module
 from rsi_atlas_engine.api import create_app
 from rsi_atlas_engine.research import ResearchFacade, ResearchServices
+from rsi_atlas_engine.research_projection import (
+    ResearchContextProjection,
+    ResearchProjectionService,
+)
 from rsi_atlas_recovery import SafeModeBlocked, SafeModeController, SafeModeStore
 from rsi_atlas_research.workflow import WorkflowCheckpoint, WorkflowStep, workflow_id_for_query
 
@@ -138,6 +142,33 @@ def _packet() -> EvidencePacket:
 
 
 class FakeResearchService:
+    def research_context(self, *, context: ArtifactCommandContext) -> ResearchContextProjection:
+        if context.workspace_id != WORKSPACE_ID:
+            return ResearchContextProjection(documents=())
+        return ResearchContextProjection.model_validate(
+            {
+                "documents": [
+                    {
+                        "document_version_id": DOCUMENT_VERSION,
+                        "title": "Protocol whitepaper",
+                        "source_filename": "Protocol whitepaper.pdf",
+                        "published_at": NOW,
+                        "chunk_sets": [
+                            {
+                                "chunk_set_id": CHUNK_SET_ID,
+                                "strategy_id": "parent_child",
+                                "chunk_count": 8,
+                                "index_version_id": INDEX_VERSION_ID,
+                                "publication_id": PUBLICATION_ID,
+                                "activated_at": NOW,
+                                "is_current": True,
+                            }
+                        ],
+                    }
+                ]
+            }
+        )
+
     def retrieve(self, *, query: ResearchQuery) -> EvidencePacket | RetrievalAbstention:
         if "missing" in query.text:
             cutoff_hash = data_cutoff_manifest_hash(
@@ -317,6 +348,103 @@ class FakeResearchService:
     def list_workflows(self, *, context: ArtifactCommandContext, limit: int = 50) -> list[object]:
         del context, limit
         return []
+
+
+def test_research_context_route_returns_active_evidence_and_requires_identity() -> None:
+    client = TestClient(create_app(research_service=FakeResearchService()))
+
+    response = client.get(
+        f"/v1/workspaces/{WORKSPACE_ID}/research-context",
+        headers=_headers(),
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "documents": [
+            {
+                "document_version_id": DOCUMENT_VERSION,
+                "title": "Protocol whitepaper",
+                "source_filename": "Protocol whitepaper.pdf",
+                "published_at": "2026-07-19T12:00:00Z",
+                "chunk_sets": [
+                    {
+                        "chunk_set_id": CHUNK_SET_ID,
+                        "strategy_id": "parent_child",
+                        "chunk_count": 8,
+                        "index_version_id": str(INDEX_VERSION_ID),
+                        "publication_id": PUBLICATION_ID,
+                        "activated_at": "2026-07-19T12:00:00Z",
+                        "is_current": True,
+                    }
+                ],
+            }
+        ]
+    }
+    assert client.get(f"/v1/workspaces/{WORKSPACE_ID}/research-context").status_code == 422
+    other_workspace = UUID("00000000-0000-4000-8000-000000000099")
+    assert client.get(
+        f"/v1/workspaces/{other_workspace}/research-context",
+        headers=_headers(),
+    ).json() == {"documents": []}
+
+
+def test_research_projection_groups_rows_and_validates_eligibility() -> None:
+    class FakeProcessingRepository:
+        def list_active_research_evidence(
+            self, *, context: ArtifactCommandContext
+        ) -> list[dict[str, object]]:
+            assert context == _context()
+            return [
+                {
+                    "document_version_id": DOCUMENT_VERSION,
+                    "chunk_set_id": CHUNK_SET_ID,
+                    "index_version_id": INDEX_VERSION_ID,
+                    "publication_id": PUBLICATION_ID,
+                    "index_status": "active",
+                    "activated_at": NOW,
+                    "published_at": NOW,
+                    "strategy_id": "parent_child",
+                    "chunk_count": 8,
+                    "source_filename": "Protocol whitepaper.pdf",
+                },
+                {
+                    "document_version_id": DOCUMENT_VERSION,
+                    "chunk_set_id": "chunkset:" + ("f" * 64),
+                    "index_version_id": UUID("00000000-0000-4000-8000-0000000000ee"),
+                    "publication_id": "publication:" + ("1" * 64),
+                    "index_status": "active",
+                    "activated_at": NOW,
+                    "published_at": NOW,
+                    "strategy_id": "page_based",
+                    "chunk_count": 4,
+                    "source_filename": "Protocol whitepaper.pdf",
+                },
+            ]
+
+    service = ResearchProjectionService(FakeProcessingRepository())
+
+    projection = service.list_context(context=_context())
+
+    assert len(projection.documents) == 1
+    assert projection.documents[0].title == "Protocol whitepaper"
+    assert [item.strategy_id for item in projection.documents[0].chunk_sets] == [
+        "parent_child",
+        "page_based",
+    ]
+    assert (
+        service.assert_eligible(
+            context=_context(),
+            document_version_id=DOCUMENT_VERSION,
+            chunk_set_id=CHUNK_SET_ID,
+        )
+        == projection.documents[0].chunk_sets[0]
+    )
+    with pytest.raises(LookupError, match="research_evidence_not_eligible"):
+        service.assert_eligible(
+            context=_context(),
+            document_version_id=DOCUMENT_VERSION,
+            chunk_set_id="chunkset:" + ("0" * 64),
+        )
 
 
 def test_research_retrieve_and_report_routes() -> None:
@@ -536,6 +664,42 @@ def test_research_facade_guards_direct_model_and_workflow_calls(
     with pytest.raises(SafeModeBlocked, match="models"):
         research.retrieve(query=query)
     with pytest.raises(SafeModeBlocked, match="workflow_resumption"):
+        research.start_workflow(query=query, title="Unlock note")
+
+
+def test_research_facade_rejects_workflow_start_for_ineligible_evidence(
+    tmp_path: Path,
+) -> None:
+    class EmptyProcessingRepository:
+        def list_active_research_evidence(
+            self, *, context: ArtifactCommandContext
+        ) -> list[dict[str, object]]:
+            del context
+            return []
+
+    controller = SafeModeController(SafeModeStore(tmp_path / "runtime"))
+    services = ResearchServices(
+        orchestrator=FakeResearchService(),  # type: ignore[arg-type]
+        database=object(),  # type: ignore[arg-type]
+        workflow_repository=object(),  # type: ignore[arg-type]
+        research_repository=object(),  # type: ignore[arg-type]
+        safe_mode=controller,
+        processing_repository=EmptyProcessingRepository(),  # type: ignore[arg-type]
+    )
+    research = ResearchFacade(services)
+    query = ResearchQuery(
+        context=_context(),
+        query_id=QUERY_ID,
+        text="Bitcoin unlock schedule",
+        document_version_ids=(DOCUMENT_VERSION,),
+        chunk_set_ids=(CHUNK_SET_ID,),
+        as_of=NOW,
+        query_family=QueryFamily.NARRATIVE_EXPLANATION,
+        latency_budget_ms=5_000,
+        context_budget_tokens=2_048,
+    )
+
+    with pytest.raises(LookupError, match="research_evidence_not_eligible"):
         research.start_workflow(query=query, title="Unlock note")
 
 
