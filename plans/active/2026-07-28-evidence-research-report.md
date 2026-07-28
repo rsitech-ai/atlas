@@ -580,7 +580,7 @@ git commit -m "feat(macos): add typed research workspace client"
 
 #### Task 5 steps
 
-- [ ] **Step 1: Write failing store tests with a recording fake**
+- [x] **Step 1: Write failing store tests with a recording fake**
 
 Cover:
 
@@ -599,13 +599,13 @@ store.updateRationale("   ")
 
 For retry, assert two failed/successive `decide(.approve)` calls use the same `decisionID`.
 
-- [ ] **Step 2: Run RED**
+- [x] **Step 2: Run RED**
 
 ```bash
 swift test --package-path apps/macos --filter ResearchCanvasStoreTests
 ```
 
-- [ ] **Step 3: Implement the phase model**
+- [x] **Step 3: Implement the phase model**
 
 ```swift
 public enum ResearchCanvasPhase: Sendable, Equatable {
@@ -625,18 +625,18 @@ public enum ResearchCanvasPhase: Sendable, Equatable {
 
 Preserve `context`, `detail`, selections, and draft inputs independently from the phase so a retryable error does not blank the workspace.
 
-- [ ] **Step 4: Implement safe selection and durable operations**
+- [x] **Step 4: Implement safe selection and durable operations**
 
 Auto-select only one valid pair, preserve an explicit eligible selection across refresh, fetch detail after every command, and restore the newest recent workflow without automatically resuming or deciding.
 
-- [ ] **Step 5: Run M5 verification**
+- [x] **Step 5: Run M5 verification**
 
 ```bash
 swift test --package-path apps/macos --filter ResearchCanvasStoreTests
 swift test --package-path apps/macos
 ```
 
-- [ ] **Step 6: Commit M5**
+- [x] **Step 6: Commit M5**
 
 ```bash
 git add \
@@ -868,6 +868,7 @@ git commit -m "test(research): prove native cited workflow"
 - 2026-07-28: M3 implemented test-first. Resume/review now use persisted inputs, client decision identities flow end to end, approval fails closed on citation issues, rejection remains available, one review per report is database-enforced, same retries are idempotent, conflicting and concurrent decisions are rejected, and 79 focused tests plus static checks pass.
 - 2026-07-28: M4 native decoding slice started test-first. Frozen context/detail fixtures and typed Swift projections pass; workflow state is now an enum instead of an unchecked string. Client request tests and focused client extraction remain pending.
 - 2026-07-28: M4 completed. The focused native client now covers context, workflow detail, start, durable resume, review intent, and list routes; request tests prove identity headers, exact JSON boundaries, typed error mapping, and the 2 MiB response limit. The obsolete reconstructed query/report decision payload is no longer sent.
+- 2026-07-28: M5 completed. Research Canvas now has an explicit durable state machine, active-evidence selection with safe single-pair auto-selection, refresh preservation, workflow reopening, citation selection, rationale validation, approval issue blocking, and stable decision identity across retries. The complete Swift package passes 64 tests across 16 suites.
 
 ## Rollback / Recovery
 
