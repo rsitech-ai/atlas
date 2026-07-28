@@ -44,6 +44,7 @@ from rsi_atlas_storage import (
 from rsi_atlas_engine.research_projection import (
     ResearchContextProjection,
     ResearchProjectionService,
+    ResearchWorkflowDetail,
 )
 from rsi_atlas_engine.runtime import RuntimePaths
 from rsi_atlas_engine.safe_mode import apply_or_verify_migrations, runtime_safe_mode
@@ -152,7 +153,11 @@ class ResearchFacade:
     def __init__(self, services: ResearchServices) -> None:
         self._services = services
         self._projection = (
-            ResearchProjectionService(services.processing_repository)
+            ResearchProjectionService(
+                services.processing_repository,
+                workflow_repository=services.workflow_repository,
+                research_repository=services.research_repository,
+            )
             if services.processing_repository is not None
             else None
         )
@@ -260,6 +265,19 @@ class ResearchFacade:
         self, *, context: ArtifactCommandContext, workflow_id: UUID
     ) -> WorkflowAttempt | None:
         return self._services.workflow_for(context).get(workflow_id)
+
+    def workflow_detail(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        workflow_id: UUID,
+    ) -> ResearchWorkflowDetail | None:
+        if self._projection is None:
+            raise RuntimeError("research projection is unavailable")
+        return self._projection.workflow_detail(
+            context=context,
+            workflow_id=workflow_id,
+        )
 
     def list_workflows(
         self, *, context: ArtifactCommandContext, limit: int = 50

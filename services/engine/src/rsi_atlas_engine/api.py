@@ -64,7 +64,10 @@ from rsi_atlas_engine.monitoring import (
 )
 from rsi_atlas_engine.phase6 import Phase6Service
 from rsi_atlas_engine.research import ResearchFacade, ResearchServices
-from rsi_atlas_engine.research_projection import ResearchContextProjection
+from rsi_atlas_engine.research_projection import (
+    ResearchContextProjection,
+    ResearchWorkflowDetail,
+)
 from rsi_atlas_engine.runtime import RuntimePaths, RuntimeServices
 from rsi_atlas_engine.safe_mode import (
     apply_or_verify_migrations,
@@ -215,6 +218,10 @@ class ResearchPort(Protocol):
     ) -> dict[str, object]: ...
 
     def get_workflow(self, *, context: ArtifactCommandContext, workflow_id: UUID) -> Any | None: ...
+
+    def workflow_detail(
+        self, *, context: ArtifactCommandContext, workflow_id: UUID
+    ) -> ResearchWorkflowDetail | None: ...
 
     def list_workflows(self, *, context: ArtifactCommandContext, limit: int = 50) -> list[Any]: ...
 
@@ -962,13 +969,14 @@ def create_app(
         context = _workspace_context(request, workspace_id)
         try:
             research = await run_in_threadpool(resolve_research)
-            attempt = await run_in_threadpool(
-                research.get_workflow, context=context, workflow_id=workflow_id
+            detail = await run_in_threadpool(
+                research.workflow_detail,
+                context=context,
+                workflow_id=workflow_id,
             )
-            if attempt is None:
+            if detail is None:
                 raise HTTPException(status_code=404, detail="Workflow was not found.")
-            payload = attempt.model_dump(mode="json") if hasattr(attempt, "model_dump") else attempt
-            return {"workflow": payload}
+            return {"workflow": detail.model_dump(mode="json")}
         except HTTPException:
             raise
         except Exception as error:
