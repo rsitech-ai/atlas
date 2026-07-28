@@ -92,7 +92,7 @@
 
 #### Task 1 steps
 
-- [ ] **Step 1: Write failing storage tests**
+- [x] **Step 1: Write failing storage tests**
 
 Add tests that create one active pair plus staging and superseded index versions, then assert:
 
@@ -105,7 +105,7 @@ assert rows[0]["index_status"] == "active"
 assert "manifest" not in rows[0]
 ```
 
-- [ ] **Step 2: Run the storage tests and confirm RED**
+- [x] **Step 2: Run the storage tests and confirm RED**
 
 ```bash
 RSI_ATLAS_TEST_DATABASE_URL="$(./infra/local/postgres.sh test-url)" \
@@ -116,7 +116,7 @@ RSI_ATLAS_TEST_DATABASE_URL="$(./infra/local/postgres.sh test-url)" \
 
 Expected: failure because `list_active_research_evidence` does not exist.
 
-- [ ] **Step 3: Implement the active-only repository query**
+- [x] **Step 3: Implement the active-only repository query**
 
 Add:
 
@@ -131,11 +131,11 @@ def list_active_research_evidence(
 
 The SQL must begin with `atlas_ingestion.document_retrieval_active AS active`, join `retrieval_index_versions AS index_version`, `canonical_document_versions AS canonical`, and `chunk_set_versions AS chunk_set`, require `index_version.status = 'active'`, scope tenant/workspace, and order by canonical `recorded_at DESC`, strategy, then chunk-set id.
 
-- [ ] **Step 4: Run storage tests and confirm GREEN**
+- [x] **Step 4: Run storage tests and confirm GREEN**
 
 Run the Step 2 command. Expected: all selected tests pass.
 
-- [ ] **Step 5: Write failing projection/API tests**
+- [x] **Step 5: Write failing projection/API tests**
 
 Define expected JSON:
 
@@ -165,7 +165,7 @@ Define expected JSON:
 
 Assert empty results are `{"documents": []}`, wrong workspace returns no rows, and the endpoint requires normal IPC identity headers.
 
-- [ ] **Step 6: Implement typed projection models and endpoint**
+- [x] **Step 6: Implement typed projection models and endpoint**
 
 In `research_projection.py`, add frozen, extra-forbid Pydantic models:
 
@@ -197,7 +197,7 @@ class ResearchContextProjection(BaseModel):
 
 Add `ResearchProjectionService.list_context` and `assert_eligible`, retain the processing repository on `ResearchServices`, add the facade methods, extend `ResearchPort`, and add the authenticated GET route.
 
-- [ ] **Step 7: Run focused M1 verification**
+- [x] **Step 7: Run focused M1 verification**
 
 ```bash
 RSI_ATLAS_TEST_DATABASE_URL="$(./infra/local/postgres.sh test-url)" \
@@ -209,7 +209,7 @@ uv run ruff format --check packages/storage services/engine
 uv run mypy packages/storage services/engine
 ```
 
-- [ ] **Step 8: Commit M1**
+- [x] **Step 8: Commit M1**
 
 ```bash
 git add \
@@ -860,7 +860,8 @@ git commit -m "test(research): prove native cited workflow"
 ## Progress Log
 
 - 2026-07-28: Approved design committed at `d52556d617a841abb71ecf4dc4940bfb5fe32d1a`.
-- 2026-07-28: Implementation plan self-reviewed against the approved design; corrected abstention projection, SQL lint scope, and decision-retry acceptance wording. Next action is commit and `superpowers:executing-plans`.
+- 2026-07-28: Implementation plan self-reviewed against the approved design; corrected abstention projection, SQL lint scope, and decision-retry acceptance wording.
+- 2026-07-28: M1 implemented test-first. Active evidence discovery, typed context projection, workspace identity enforcement, eligibility validation, focused tests, Ruff, formatting, and mypy pass.
 
 ## Rollback / Recovery
 

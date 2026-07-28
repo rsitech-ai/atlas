@@ -41,6 +41,10 @@ from rsi_atlas_storage import (
     WorkflowRepository,
 )
 
+from rsi_atlas_engine.research_projection import (
+    ResearchContextProjection,
+    ResearchProjectionService,
+)
 from rsi_atlas_engine.runtime import RuntimePaths
 from rsi_atlas_engine.safe_mode import apply_or_verify_migrations, runtime_safe_mode
 
@@ -81,6 +85,7 @@ class ResearchServices:
     workflow_repository: WorkflowRepository
     research_repository: RetrievalResearchRepository
     safe_mode: SafeModeController
+    processing_repository: DocumentProcessingRepository | None = None
 
     @classmethod
     def from_environment(
@@ -130,6 +135,7 @@ class ResearchServices:
             workflow_repository=WorkflowRepository(database),
             research_repository=research_repository,
             safe_mode=controller,
+            processing_repository=processing,
         )
 
     def workflow_for(self, context: ArtifactCommandContext) -> ResearchWorkflow:
@@ -145,6 +151,20 @@ class ResearchFacade:
 
     def __init__(self, services: ResearchServices) -> None:
         self._services = services
+        self._projection = (
+            ResearchProjectionService(services.processing_repository)
+            if services.processing_repository is not None
+            else None
+        )
+
+    def research_context(
+        self,
+        *,
+        context: ArtifactCommandContext,
+    ) -> ResearchContextProjection:
+        if self._projection is None:
+            raise RuntimeError("research projection is unavailable")
+        return self._projection.list_context(context=context)
 
     def retrieve(self, *, query: ResearchQuery) -> EvidencePacket | RetrievalAbstention:
         self._services.safe_mode.require(SafeModeCapability.MODELS)
@@ -199,6 +219,15 @@ class ResearchFacade:
         self, *, query: ResearchQuery, title: str, now: datetime | None = None
     ) -> dict[str, Any]:
         self._services.safe_mode.require(SafeModeCapability.WORKFLOW_RESUMPTION)
+        if self._projection is None:
+            raise RuntimeError("research projection is unavailable")
+        if len(query.document_version_ids) != 1 or len(query.chunk_set_ids) != 1:
+            raise ValueError("workflow start requires one evidence pair")
+        self._projection.assert_eligible(
+            context=query.context,
+            document_version_id=query.document_version_ids[0],
+            chunk_set_id=query.chunk_set_ids[0],
+        )
         workflow = self._services.workflow_for(query.context)
         try:
             checkpoint = workflow.start(query=query, title=title, now=now)

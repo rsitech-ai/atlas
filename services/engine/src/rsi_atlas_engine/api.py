@@ -64,6 +64,7 @@ from rsi_atlas_engine.monitoring import (
 )
 from rsi_atlas_engine.phase6 import Phase6Service
 from rsi_atlas_engine.research import ResearchFacade, ResearchServices
+from rsi_atlas_engine.research_projection import ResearchContextProjection
 from rsi_atlas_engine.runtime import RuntimePaths, RuntimeServices
 from rsi_atlas_engine.safe_mode import (
     apply_or_verify_migrations,
@@ -173,6 +174,8 @@ class DocumentProcessingPort(Protocol):
 
 
 class ResearchPort(Protocol):
+    def research_context(self, *, context: ArtifactCommandContext) -> ResearchContextProjection: ...
+
     def retrieve(self, *, query: ResearchQuery) -> EvidencePacket | RetrievalAbstention: ...
 
     def run_document_specialist(
@@ -842,6 +845,25 @@ def create_app(
             raise HTTPException(
                 status_code=503,
                 detail="Report review is temporarily unavailable.",
+            ) from error
+
+    @application.get("/v1/workspaces/{workspace_id}/research-context")
+    async def research_context(
+        request: Request,
+        workspace_id: UUID,
+    ) -> dict[str, object]:
+        context = _workspace_context(request, workspace_id)
+        try:
+            research = await run_in_threadpool(resolve_research)
+            projection = await run_in_threadpool(
+                research.research_context,
+                context=context,
+            )
+            return projection.model_dump(mode="json")
+        except Exception as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Research context is temporarily unavailable.",
             ) from error
 
     @application.post("/v1/workspaces/{workspace_id}/research/workflows:start")
