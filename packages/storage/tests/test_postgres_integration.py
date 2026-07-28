@@ -9,13 +9,20 @@ import tempfile
 import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID, uuid4
 
 import psycopg
 import pytest
 from psycopg import sql
-from rsi_atlas_contracts import ArtifactCommandContext, ArtifactIntegrityError
+from psycopg.types.json import Jsonb
+from rsi_atlas_contracts import (
+    ArtifactCommandContext,
+    ArtifactIntegrityError,
+    ReviewAction,
+    ReviewDecision,
+)
 from rsi_atlas_storage import (
     ArtifactRepository,
     ContentAddressedArtifactStore,
@@ -23,6 +30,10 @@ from rsi_atlas_storage import (
     MigrationIntegrityError,
     MigrationRunner,
     PostgresDatabase,
+)
+from rsi_atlas_storage.retrieval_research_repository import (
+    RetrievalResearchRepository,
+    ReviewDecisionConflictError,
 )
 
 SECURE_PATH_SPEC = importlib.util.spec_from_file_location(
@@ -1010,3 +1021,133 @@ def test_registration_round_trip(postgres_database: PostgresDatabase, tmp_path: 
     repository.register(context=context, descriptor=descriptor)
 
     assert repository.find(context=context, artifact_id=descriptor.artifact_id) == descriptor
+
+
+def test_review_decision_is_idempotent_and_conflicting_intent_is_rejected(
+    postgres_database: PostgresDatabase,
+) -> None:
+    context = _context()
+    run_id = "retrievalrun:" + ("1" * 64)
+    report_id = "report:" + ("2" * 64)
+    recorded_at = datetime(2026, 7, 28, 12, 0, tzinfo=UTC)
+    with postgres_database.connect() as connection:
+        connection.execute(
+            """
+            INSERT INTO atlas_research.research_runs (
+                tenant_id, workspace_id, run_id, query_id, outcome,
+                plan_hash, cutoff_hash, payload, recorded_at
+            ) VALUES (%s, %s, %s, %s, 'abstain', %s, %s, %s, %s)
+            """,
+            (
+                context.tenant_id,
+                context.workspace_id,
+                run_id,
+                uuid4(),
+                "3" * 64,
+                "4" * 64,
+                Jsonb({"outcome": "abstain"}),
+                recorded_at,
+            ),
+        )
+        connection.execute(
+            """
+            INSERT INTO atlas_research.report_drafts (
+                tenant_id, workspace_id, report_id, run_id,
+                version, payload, recorded_at
+            ) VALUES (%s, %s, %s, %s, 1, %s, %s)
+            """,
+            (
+                context.tenant_id,
+                context.workspace_id,
+                report_id,
+                run_id,
+                Jsonb({"report_id": report_id}),
+                recorded_at,
+            ),
+        )
+        connection.commit()
+
+    repository = RetrievalResearchRepository(postgres_database)
+    decision = ReviewDecision(
+        decision_id=uuid4(),
+        report_id=report_id,
+        context=context,
+        action=ReviewAction.APPROVE,
+        rationale="Evidence and citation verified.",
+        recorded_at=recorded_at,
+    )
+
+    assert repository.save_review(context=context, decision=decision) == decision
+    assert repository.save_review(context=context, decision=decision) == decision
+    assert repository.get_review(context=context, report_id=report_id) == decision
+
+    conflicting = decision.model_copy(
+        update={
+            "decision_id": uuid4(),
+            "action": ReviewAction.REJECT,
+            "rationale": "Material citation issue.",
+        }
+    )
+    with pytest.raises(ReviewDecisionConflictError):
+        repository.save_review(context=context, decision=conflicting)
+
+    concurrent_report_id = "report:" + ("5" * 64)
+    with postgres_database.connect() as connection:
+        connection.execute(
+            """
+            INSERT INTO atlas_research.report_drafts (
+                tenant_id, workspace_id, report_id, run_id,
+                version, payload, recorded_at
+            ) VALUES (%s, %s, %s, %s, 2, %s, %s)
+            """,
+            (
+                context.tenant_id,
+                context.workspace_id,
+                concurrent_report_id,
+                run_id,
+                Jsonb({"report_id": concurrent_report_id}),
+                recorded_at,
+            ),
+        )
+        connection.commit()
+    concurrent_decisions = (
+        decision.model_copy(
+            update={
+                "decision_id": uuid4(),
+                "report_id": concurrent_report_id,
+            }
+        ),
+        decision.model_copy(
+            update={
+                "decision_id": uuid4(),
+                "report_id": concurrent_report_id,
+                "action": ReviewAction.REJECT,
+                "rationale": "Material citation issue.",
+            }
+        ),
+    )
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        futures = [
+            executor.submit(
+                repository.save_review,
+                context=context,
+                decision=item,
+            )
+            for item in concurrent_decisions
+        ]
+        outcomes: list[ReviewDecision | Exception] = []
+        for future in futures:
+            try:
+                outcomes.append(future.result())
+            except Exception as error:
+                outcomes.append(error)
+
+    assert sum(isinstance(item, ReviewDecision) for item in outcomes) == 1
+    assert sum(isinstance(item, ReviewDecisionConflictError) for item in outcomes) == 1
+    assert (
+        repository.get_review(
+            context=context,
+            report_id=concurrent_report_id,
+        )
+        in concurrent_decisions
+    )

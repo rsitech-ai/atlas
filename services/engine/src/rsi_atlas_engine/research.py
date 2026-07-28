@@ -30,6 +30,7 @@ from rsi_atlas_research import (
     WorkflowAttempt,
     WorkflowCheckpoint,
     WorkflowInterrupted,
+    WorkflowStep,
 )
 from rsi_atlas_retrieval import HybridRetrievalService
 from rsi_atlas_storage import (
@@ -39,6 +40,9 @@ from rsi_atlas_storage import (
     PostgresDatabase,
     RetrievalResearchRepository,
     WorkflowRepository,
+)
+from rsi_atlas_storage.retrieval_research_repository import (
+    ReviewDecisionConflictError,
 )
 
 from rsi_atlas_engine.research_projection import (
@@ -243,13 +247,78 @@ class ResearchFacade:
     def resume_workflow(
         self,
         *,
-        query: ResearchQuery,
-        title: str,
-        human_decision: ReviewDecision | None = None,
+        context: ArtifactCommandContext,
+        workflow_id: UUID,
+        action: ReviewAction | None = None,
+        rationale: str | None = None,
+        decision_id: UUID | None = None,
         now: datetime | None = None,
     ) -> dict[str, Any]:
         self._services.safe_mode.require(SafeModeCapability.WORKFLOW_RESUMPTION)
-        workflow = self._services.workflow_for(query.context)
+        workflow = self._services.workflow_for(context)
+        attempt = workflow.get(workflow_id)
+        if attempt is None:
+            raise LookupError("workflow_not_found")
+        if attempt.checkpoint.workflow_id != workflow_id:
+            raise RuntimeError("workflow identity mismatch")
+        query = attempt.query
+        title = attempt.title.strip()
+        if query is None or not title:
+            raise RuntimeError("workflow persisted inputs are incomplete")
+        if (
+            query.context.tenant_id != context.tenant_id
+            or query.context.workspace_id != context.workspace_id
+        ):
+            raise PermissionError("workflow context mismatch")
+
+        human_decision = None
+        if action is None:
+            if rationale is not None or decision_id is not None:
+                raise ValueError("review intent is incomplete")
+        else:
+            trimmed_rationale = (rationale or "").strip()
+            if not trimmed_rationale or decision_id is None:
+                raise ValueError("review intent is incomplete")
+            if action not in {ReviewAction.APPROVE, ReviewAction.REJECT}:
+                raise ValueError("review action is unavailable")
+            report = attempt.report
+            if report is None or attempt.checkpoint.report_id != report.report_id:
+                raise RuntimeError("workflow is not awaiting this report decision")
+            human_decision = ReviewDecision(
+                decision_id=decision_id,
+                report_id=report.report_id,
+                context=context,
+                action=action,
+                rationale=trimmed_rationale,
+                recorded_at=now or datetime.now(UTC),
+            )
+            if attempt.checkpoint.step is WorkflowStep.COMPLETED:
+                existing = self._services.research_repository.get_review(
+                    context=context,
+                    report_id=report.report_id,
+                )
+                if existing is not None and _same_review_intent(
+                    existing=existing,
+                    proposed=human_decision,
+                ):
+                    return _workflow_response(
+                        checkpoint=attempt.checkpoint,
+                        interrupted=False,
+                    )
+                raise ReviewDecisionConflictError(
+                    "completed workflow has a different immutable review decision"
+                )
+            if attempt.checkpoint.step is not WorkflowStep.AWAITING_HUMAN:
+                raise RuntimeError("workflow is not awaiting this report decision")
+            if action is ReviewAction.APPROVE:
+                detail = self.workflow_detail(
+                    context=context,
+                    workflow_id=workflow_id,
+                )
+                if detail is None:
+                    raise LookupError("workflow_not_found")
+                if detail.issues:
+                    raise ValueError("report citations do not resolve")
         try:
             checkpoint = workflow.resume(
                 query=query,
@@ -291,6 +360,21 @@ def _workflow_response(*, checkpoint: WorkflowCheckpoint, interrupted: bool) -> 
         "interrupted": interrupted,
         "recorded_at": (checkpoint.updated_at or datetime.now(UTC)).isoformat(),
     }
+
+
+def _same_review_intent(
+    *,
+    existing: ReviewDecision,
+    proposed: ReviewDecision,
+) -> bool:
+    return (
+        existing.decision_id == proposed.decision_id
+        and existing.report_id == proposed.report_id
+        and existing.context.tenant_id == proposed.context.tenant_id
+        and existing.context.workspace_id == proposed.context.workspace_id
+        and existing.action is proposed.action
+        and existing.rationale == proposed.rationale
+    )
 
 
 __all__ = ["ResearchFacade", "ResearchServices"]

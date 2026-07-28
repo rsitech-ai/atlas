@@ -41,13 +41,15 @@ from rsi_atlas_ingestion.processing_pipeline import (
     RetrievalIndexSummary,
 )
 from rsi_atlas_recovery import SafeModeBlocked, SafeModeController
-from rsi_atlas_research.workflow import workflow_id_for_query
 from rsi_atlas_security.ipc import load_ipc_token, tokens_match
 from rsi_atlas_storage import (
     AcquisitionConflictError,
     DatabaseSettings,
     MigrationRunner,
     PostgresDatabase,
+)
+from rsi_atlas_storage.retrieval_research_repository import (
+    ReviewDecisionConflictError,
 )
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
@@ -212,9 +214,11 @@ class ResearchPort(Protocol):
     def resume_workflow(
         self,
         *,
-        query: ResearchQuery,
-        title: str,
-        human_decision: ReviewDecision | None = None,
+        context: ArtifactCommandContext,
+        workflow_id: UUID,
+        action: ReviewAction | None = None,
+        rationale: str | None = None,
+        decision_id: UUID | None = None,
     ) -> dict[str, object]: ...
 
     def get_workflow(self, *, context: ArtifactCommandContext, workflow_id: UUID) -> Any | None: ...
@@ -910,24 +914,47 @@ def create_app(
         require_capability(SafeModeCapability.WORKFLOW_RESUMPTION)
         try:
             body = await request.json()
-            query = ResearchQuery.model_validate_json(dumps(body["query"]))
-            title = str(body.get("title") or "Research draft")
-            human_decision = None
-            if "human_decision" in body and body["human_decision"] is not None:
-                human_decision = ReviewDecision.model_validate_json(dumps(body["human_decision"]))
-            if query.context.workspace_id != context.workspace_id:
-                raise HTTPException(status_code=422, detail="Workspace identity is invalid.")
-            if workflow_id_for_query(query_id=query.query_id) != workflow_id:
-                raise HTTPException(status_code=422, detail="Workflow identity is invalid.")
+            if not isinstance(body, dict):
+                raise TypeError("workflow resume body must be an object")
+            allowed = {"action", "rationale", "decision_id"}
+            if set(body) - allowed:
+                raise ValueError("workflow resume contains unknown fields")
+            action_raw = body.get("action")
+            if action_raw is None:
+                if body.get("rationale") is not None or body.get("decision_id") is not None:
+                    raise ValueError("review intent is incomplete")
+                action = None
+                rationale = None
+                decision_id = None
+            else:
+                action = ReviewAction(str(action_raw))
+                if action not in {ReviewAction.APPROVE, ReviewAction.REJECT}:
+                    raise ValueError("review action is unavailable")
+                rationale_raw = body.get("rationale")
+                if not isinstance(rationale_raw, str):
+                    raise TypeError("review rationale must be text")
+                rationale = rationale_raw.strip()
+                if not rationale or len(rationale) > 1_000:
+                    raise ValueError("review rationale is invalid")
+                decision_id = UUID(str(body["decision_id"]))
             research = await run_in_threadpool(resolve_research)
             return await run_in_threadpool(
                 research.resume_workflow,
-                query=query,
-                title=title,
-                human_decision=human_decision,
+                context=context,
+                workflow_id=workflow_id,
+                action=action,
+                rationale=rationale,
+                decision_id=decision_id,
             )
         except HTTPException:
             raise
+        except ReviewDecisionConflictError as error:
+            raise HTTPException(
+                status_code=409,
+                detail="The report already has a different review decision.",
+            ) from error
+        except LookupError as error:
+            raise HTTPException(status_code=404, detail="Workflow was not found.") from error
         except (ValidationError, KeyError, TypeError, ValueError) as error:
             raise HTTPException(status_code=422, detail="Workflow resume is invalid.") from error
         except Exception as error:
