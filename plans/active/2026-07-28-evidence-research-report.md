@@ -736,12 +736,12 @@ git commit -m "feat(macos): build cited research workspace"
 
 #### Task 7 steps
 
-- [ ] **Step 1: Write the failing PostgreSQL vertical test**
+- [x] **Step 1: Write the failing PostgreSQL vertical test**
 
 The test must:
 
 ```text
-admit minimal.pdf
+admit whitepaper_single_column.pdf
 → process canonical pages
 → create and publish one chunk set/index
 → GET research-context and select returned ids
@@ -752,7 +752,7 @@ admit minimal.pdf
 → assert completed plus one persisted review
 ```
 
-- [ ] **Step 2: Run RED then implement only missing integration glue**
+- [x] **Step 2: Run RED then implement only missing integration glue**
 
 ```bash
 RSI_ATLAS_TEST_DATABASE_URL="$(./infra/local/postgres.sh test-url)" \
@@ -762,7 +762,7 @@ RSI_ATLAS_TEST_DATABASE_URL="$(./infra/local/postgres.sh test-url)" \
 
 Expected initial failure must identify missing integration glue, not external signing/CI.
 
-- [ ] **Step 3: Run focused product suites**
+- [x] **Step 3: Run focused product suites**
 
 ```bash
 RSI_ATLAS_TEST_DATABASE_URL="$(./infra/local/postgres.sh test-url)" \
@@ -776,7 +776,7 @@ swift test --package-path apps/macos
 swift build --package-path apps/macos --product RSIAtlas
 ```
 
-- [ ] **Step 4: Run full local regression**
+- [x] **Step 4: Run full local regression**
 
 ```bash
 ./script/codex_full_regression.sh
@@ -785,16 +785,18 @@ git diff --check
 
 Passing means local repository evidence only. Hosted CI is intentionally ignored.
 
-- [ ] **Step 5: Build and launch an isolated real app**
+- [x] **Step 5: Build and launch an isolated real app**
 
 Use an isolated data root, authenticated UDS, and the latest local tree:
 
 ```bash
-RSI_ATLAS_DATA_ROOT=/private/tmp/rsi-atlas-research-e2e \
+RSI_ATLAS_DATA_ROOT="$HOME/Library/Application Support/ai.rsitech.RSIAtlas-E2E-20260728" \
   ./script/build_and_run.sh --release-ipc
 ```
 
-Do not reuse personal research data. Confirm the visible RSI Atlas window and authenticated engine readiness.
+Do not reuse personal research data. The root and its ancestors must be owner-private; `/private/tmp`
+is invalid for the release-IPC boundary. Confirm the visible RSI Atlas window and authenticated
+engine readiness.
 
 - [ ] **Step 6: Complete the native scenario**
 
@@ -823,11 +825,11 @@ Exercise:
 - engine/app logs after import, research, restart, and decision;
 - zero-egress verifier or equivalent process/socket capture proving no external destination.
 
-- [ ] **Step 8: Record evidence and update truth docs**
+- [x] **Step 8: Record evidence and update truth docs**
 
 The verification report records exact commit, commands, fixture, workspace isolation, scenario matrix, screenshots/log locations, failures/fixes, and readiness boundary. Update `docs/acceptance-matrix.md` only for criteria directly proven. Do not close model, multi-chain, monitoring, signing, release, or complete-production criteria.
 
-- [ ] **Step 9: Commit M7**
+- [x] **Step 9: Commit M7**
 
 ```bash
 git add \
@@ -858,6 +860,8 @@ git commit -m "test(research): prove native cited workflow"
 - 2026-07-28: Resume and review load persisted workflow payloads; client-reconstructed query/report payloads are removed from the command boundary.
 - 2026-07-28: Approval is blocked by unresolved citation lineage; rejection remains available.
 - 2026-07-28: Use inline execution because multi-agent delegation is not authorized in the current runtime policy.
+- 2026-07-28: Use an owner-private Application Support runtime root. A `/private/tmp` root fails the exact release-IPC ancestor policy even when its child directory is mode `0700`.
+- 2026-07-28: Keep main integration conditional. Repository-green evidence does not override a visibly blocked resource policy or an unexercised final native review interaction.
 
 ## Progress Log
 
@@ -870,6 +874,9 @@ git commit -m "test(research): prove native cited workflow"
 - 2026-07-28: M4 completed. The focused native client now covers context, workflow detail, start, durable resume, review intent, and list routes; request tests prove identity headers, exact JSON boundaries, typed error mapping, and the 2 MiB response limit. The obsolete reconstructed query/report decision payload is no longer sent.
 - 2026-07-28: M5 completed. Research Canvas now has an explicit durable state machine, active-evidence selection with safe single-pair auto-selection, refresh preservation, workflow reopening, citation selection, rationale validation, approval issue blocking, and stable decision identity across retries. The complete Swift package passes 64 tests across 16 suites.
 - 2026-07-28: M6 completed. The native Research Canvas now uses a published-evidence sidebar, workflow/finding canvas, and cited-report inspector with compact-width adaptation, rationale-gated review, exact citation actions, recent workflow reopening, navigation callbacks, semantic styling, keyboard start, and stable accessibility namespaces. The complete Swift package passes 67 tests across 17 suites.
+- 2026-07-28: M7 automated and packaged-runtime work completed except for the final native review click and full accessibility/appearance matrix. PostgreSQL vertical proof passes; the full local gate passes with 1326 Python tests plus 1 optional skip and 70 Swift tests. Native import, processing, explicit research preparation, discovery, restart, and persisted report rendering passed over authenticated UDS. The review contract completed idempotently with three citations and zero issues.
+- 2026-07-28: Runtime verification found and closed four defects: Evidence lacked a native chunk/index/publish bridge; the sandbox runner clobbered Uvicorn descriptor 3; Swift rejected canonical `dense_document`; and new publication paths were double-encoded. The Command Center still correctly blocks because host swap exceeds policy, and Codex Computer Use raised an unapproved macOS screen-capture permission prompt before the final native Approve click.
+- 2026-07-28: M7 implementation and regression evidence committed at `876bef9`; Steps 6–7 remain intentionally open until the native final-click and full accessibility/appearance/zero-egress runtime matrix are exercised under a healthy resource policy.
 
 ## Rollback / Recovery
 
