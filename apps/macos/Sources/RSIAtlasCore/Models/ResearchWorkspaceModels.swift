@@ -216,7 +216,15 @@ public struct ResearchReportDraft: Codable, Sendable, Equatable, Identifiable {
 }
 
 public enum ResearchDataPlane: String, Codable, Sendable, Equatable {
-    case dense, lexical, exact
+    case denseDocument = "dense_document"
+    case lexical
+    case exactIdentifier = "exact_identifier"
+    case structuredRelational = "structured_relational"
+    case timeSeries = "time_series"
+    case evidenceEdge = "evidence_edge"
+    case chainSnapshot = "chain_snapshot"
+    case development
+    case calculation
 }
 
 public struct ResearchComponentRank: Codable, Sendable, Equatable {

@@ -328,4 +328,3 @@ public final class ResearchCanvasStore {
         pendingDecisionRationale = nil
     }
 }
-

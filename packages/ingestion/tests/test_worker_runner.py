@@ -37,6 +37,46 @@ def test_runner_echo_hash_succeeds_under_seatbelt(tmp_path: Path) -> None:
     assert not (run_dir / "echo_hash.json").is_symlink()
 
 
+def test_runner_does_not_replace_process_low_numbered_descriptors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    artifact = _write_artifact(tmp_path / "artifact.bin", b"descriptor-safety")
+    sentinel = _write_artifact(tmp_path / "sentinel.bin", b"sentinel")
+    sentinel_fd = os.open(sentinel, os.O_RDONLY)
+    observed_at_spawn: list[tuple[int, int]] = []
+    real_popen = subprocess.Popen
+
+    try:
+        saved_fd_3 = os.dup(3)
+    except OSError:
+        saved_fd_3 = -1
+    try:
+        os.dup2(sentinel_fd, 3)
+        expected = os.fstat(3)
+
+        def observing_popen(*args: object, **kwargs: object) -> subprocess.Popen[bytes]:
+            current = os.fstat(3)
+            observed_at_spawn.append((current.st_dev, current.st_ino))
+            return real_popen(*args, **kwargs)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(subprocess, "Popen", observing_popen)
+        result = DocumentWorkerRunner(timeout_seconds=20).run_echo_hash(
+            artifact_path=artifact,
+            run_directory=tmp_path / "run-low-fd",
+            run_id="run-echo-low-fd",
+        )
+
+        assert result.response.status is WorkerResponseStatus.SUCCEEDED
+        assert observed_at_spawn == [(expected.st_dev, expected.st_ino)]
+    finally:
+        if saved_fd_3 >= 0:
+            os.dup2(saved_fd_3, 3)
+            os.close(saved_fd_3)
+        else:
+            os.close(3)
+        os.close(sentinel_fd)
+
+
 def test_runner_rejects_missing_sandbox_binary(tmp_path: Path) -> None:
     artifact = _write_artifact(tmp_path / "artifact.bin", b"x")
     runner = DocumentWorkerRunner(sandbox_executable=tmp_path / "missing-sandbox-exec")
