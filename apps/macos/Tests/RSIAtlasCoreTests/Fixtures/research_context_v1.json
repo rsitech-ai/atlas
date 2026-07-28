@@ -1,0 +1,21 @@
+{
+  "documents": [
+    {
+      "document_version_id": "canonical:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "title": "Protocol whitepaper",
+      "source_filename": "Protocol whitepaper.pdf",
+      "published_at": "2026-07-28T10:00:00Z",
+      "chunk_sets": [
+        {
+          "chunk_set_id": "chunkset:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "strategy_id": "parent_child",
+          "chunk_count": 8,
+          "index_version_id": "00000000-0000-4000-8000-0000000000cc",
+          "publication_id": "publication:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "activated_at": "2026-07-28T10:00:00Z",
+          "is_current": true
+        }
+      ]
+    }
+  ]
+}

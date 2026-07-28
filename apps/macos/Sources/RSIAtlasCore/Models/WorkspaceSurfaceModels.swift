@@ -3,7 +3,7 @@ import Foundation
 public struct ResearchWorkflowCheckpoint: Codable, Sendable, Equatable {
     public let workflowID: UUID
     public let queryID: UUID
-    public let step: String
+    public let step: ResearchWorkflowStep
     public let runID: String?
     public let packetID: String?
     public let findingTaskID: String?

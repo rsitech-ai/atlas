@@ -1,0 +1,65 @@
+{
+  "checkpoint": {
+    "workflow_id": "595fbb4f-f2a2-0f28-73ed-22aa2fd3e3fa",
+    "query_id": "00000000-0000-4000-8000-0000000000aa",
+    "step": "awaiting_human",
+    "run_id": "retrievalrun:1111111111111111111111111111111111111111111111111111111111111111",
+    "packet_id": "evidencepacket:2222222222222222222222222222222222222222222222222222222222222222",
+    "finding_task_id": "task:3333333333333333333333333333333333333333333333333333333333333333",
+    "report_id": "report:4444444444444444444444444444444444444444444444444444444444444444",
+    "detail": "Awaiting analyst review",
+    "updated_at": "2026-07-28T10:05:00Z"
+  },
+  "title": "Unlock note",
+  "query": null,
+  "packet": null,
+  "abstention": null,
+  "finding": null,
+  "report": {
+    "report_id": "report:4444444444444444444444444444444444444444444444444444444444444444",
+    "title": "Unlock note",
+    "sections": [
+      {
+        "section_id": "findings",
+        "title": "Findings",
+        "prose": "Token unlocks begin in 2027.",
+        "assertion_ids": ["assertion:5555555555555555555555555555555555555555555555555555555555555555"]
+      }
+    ],
+    "assertions": [
+      {
+        "assertion_id": "assertion:5555555555555555555555555555555555555555555555555555555555555555",
+        "statement": "Token unlocks begin in 2027.",
+        "confidence": 0.9
+      }
+    ],
+    "citations": [
+      {
+        "citation_id": "citation:6666666666666666666666666666666666666666666666666666666666666666",
+        "assertion_id": "assertion:5555555555555555555555555555555555555555555555555555555555555555",
+        "chunk_id": "chunk:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "role": "direct_support",
+        "locator": "chunk:test"
+      }
+    ]
+  },
+  "citations": [
+    {
+      "citation_id": "citation:6666666666666666666666666666666666666666666666666666666666666666",
+      "assertion_id": "assertion:5555555555555555555555555555555555555555555555555555555555555555",
+      "chunk_id": "chunk:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "document_version_id": "canonical:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "chunk_set_id": "chunkset:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "publication_id": "publication:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "locator": "chunk:test",
+      "excerpt_hash": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "text_preview": "Token unlocks begin in 2027.",
+      "page_numbers": [1],
+      "component_ranks": [
+        {"data_plane": "lexical", "rank": 1, "raw_score": 1.0}
+      ]
+    }
+  ],
+  "issues": [],
+  "review": null
+}
