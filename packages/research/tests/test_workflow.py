@@ -252,11 +252,12 @@ class _HappyOrchestrator:
         report: ReportDraft,
         action: ReviewAction,
         rationale: str,
+        decision_id: UUID,
         now: datetime | None = None,
     ) -> ReviewDecision:
         del query
         return ReviewDecision(
-            decision_id=DECISION_ID,
+            decision_id=decision_id,
             report_id=report.report_id,
             context=report.context,
             action=action,

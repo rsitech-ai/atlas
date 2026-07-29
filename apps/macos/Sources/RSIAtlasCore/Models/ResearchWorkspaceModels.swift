@@ -1,0 +1,317 @@
+import Foundation
+
+public enum ResearchWorkflowStep: String, Codable, Sendable, Equatable, CustomStringConvertible {
+    case planned
+    case retrieved
+    case specialistDone = "specialist_done"
+    case drafted
+    case awaitingHuman = "awaiting_human"
+    case completed
+    case aborted
+
+    public var description: String { rawValue }
+}
+
+public enum ResearchReviewAction: String, Codable, Sendable, Equatable {
+    case approve
+    case reject
+}
+
+public struct ResearchChunkSetOption: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { chunkSetID }
+    public let chunkSetID: String
+    public let strategyID: String
+    public let chunkCount: Int
+    public let indexVersionID: UUID
+    public let publicationID: String
+    public let activatedAt: String
+    public let isCurrent: Bool
+
+    private enum CodingKeys: String, CodingKey {
+        case chunkSetID = "chunk_set_id"
+        case strategyID = "strategy_id"
+        case chunkCount = "chunk_count"
+        case indexVersionID = "index_version_id"
+        case publicationID = "publication_id"
+        case activatedAt = "activated_at"
+        case isCurrent = "is_current"
+    }
+}
+
+public struct ResearchEvidenceOption: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { documentVersionID }
+    public let documentVersionID: String
+    public let title: String
+    public let sourceFilename: String?
+    public let publishedAt: String
+    public let chunkSets: [ResearchChunkSetOption]
+
+    private enum CodingKeys: String, CodingKey {
+        case documentVersionID = "document_version_id"
+        case title
+        case sourceFilename = "source_filename"
+        case publishedAt = "published_at"
+        case chunkSets = "chunk_sets"
+    }
+}
+
+public struct ResearchContextProjection: Codable, Sendable, Equatable {
+    public let documents: [ResearchEvidenceOption]
+}
+
+public struct ResearchQueryDTO: Codable, Sendable, Equatable {
+    public let queryID: UUID
+    public let text: String
+    public let documentVersionIDs: [String]
+    public let chunkSetIDs: [String]
+
+    private enum CodingKeys: String, CodingKey {
+        case queryID = "query_id"
+        case text
+        case documentVersionIDs = "document_version_ids"
+        case chunkSetIDs = "chunk_set_ids"
+    }
+}
+
+public enum ResearchCoverageStatus: String, Codable, Sendable, Equatable {
+    case satisfied
+    case partiallySatisfied = "partially_satisfied"
+    case conflicted
+    case stale
+    case missing
+    case notApplicable = "not_applicable"
+}
+
+public struct ResearchCoverageCell: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { requirementID }
+    public let requirementID: String
+    public let status: ResearchCoverageStatus
+    public let detail: String
+
+    private enum CodingKeys: String, CodingKey {
+        case requirementID = "requirement_id"
+        case status, detail
+    }
+}
+
+public struct ResearchEvidenceItem: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { chunkID }
+    public let chunkID: String
+    public let textPreview: String
+    public let fusionRank: Int
+    public let reliabilityScore: Double
+
+    private enum CodingKeys: String, CodingKey {
+        case chunkID = "chunk_id"
+        case textPreview = "text_preview"
+        case fusionRank = "fusion_rank"
+        case reliabilityScore = "reliability_score"
+    }
+}
+
+public struct ResearchEvidencePacket: Codable, Sendable, Equatable {
+    public let packetID: String
+    public let items: [ResearchEvidenceItem]
+    public let coverage: [ResearchCoverageCell]
+    public let missingEvidence: [String]
+    public let unresolvedConflicts: [String]
+
+    private enum CodingKeys: String, CodingKey {
+        case packetID = "packet_id"
+        case items, coverage
+        case missingEvidence = "missing_evidence"
+        case unresolvedConflicts = "unresolved_conflicts"
+    }
+}
+
+public struct ResearchAbstention: Codable, Sendable, Equatable {
+    public let reason: String
+    public let coverage: [ResearchCoverageCell]
+}
+
+public enum ResearchFindingCompletionStatus: String, Codable, Sendable, Equatable {
+    case supported
+    case partiallySupported = "partially_supported"
+    case conflicted
+    case insufficientEvidence = "insufficient_evidence"
+    case notApplicable = "not_applicable"
+    case failed
+}
+
+public struct ResearchFinding: Codable, Sendable, Equatable {
+    public let answer: String
+    public let supportingChunkIDs: [String]
+    public let contradictoryChunkIDs: [String]
+    public let assumptions: [String]
+    public let uncertainties: [String]
+    public let missingEvidence: [String]
+    public let completionStatus: ResearchFindingCompletionStatus
+    public let confidence: Double
+
+    private enum CodingKeys: String, CodingKey {
+        case answer
+        case supportingChunkIDs = "supporting_chunk_ids"
+        case contradictoryChunkIDs = "contradictory_chunk_ids"
+        case assumptions, uncertainties
+        case missingEvidence = "missing_evidence"
+        case completionStatus = "completion_status"
+        case confidence
+    }
+}
+
+public struct ResearchReportSection: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { sectionID }
+    public let sectionID: String
+    public let title: String
+    public let prose: String
+    public let assertionIDs: [String]
+
+    private enum CodingKeys: String, CodingKey {
+        case sectionID = "section_id"
+        case title, prose
+        case assertionIDs = "assertion_ids"
+    }
+}
+
+public struct ResearchReportAssertion: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { assertionID }
+    public let assertionID: String
+    public let statement: String
+    public let confidence: Double
+
+    private enum CodingKeys: String, CodingKey {
+        case assertionID = "assertion_id"
+        case statement, confidence
+    }
+}
+
+public struct ResearchReportCitation: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { citationID }
+    public let citationID: String
+    public let assertionID: String
+    public let chunkID: String
+    public let role: String
+    public let locator: String
+
+    private enum CodingKeys: String, CodingKey {
+        case citationID = "citation_id"
+        case assertionID = "assertion_id"
+        case chunkID = "chunk_id"
+        case role, locator
+    }
+}
+
+public struct ResearchReportDraft: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { reportID }
+    public let reportID: String
+    public let title: String
+    public let sections: [ResearchReportSection]
+    public let assertions: [ResearchReportAssertion]
+    public let citations: [ResearchReportCitation]
+
+    private enum CodingKeys: String, CodingKey {
+        case reportID = "report_id"
+        case title, sections, assertions, citations
+    }
+}
+
+public enum ResearchDataPlane: String, Codable, Sendable, Equatable {
+    case denseDocument = "dense_document"
+    case lexical
+    case exactIdentifier = "exact_identifier"
+    case structuredRelational = "structured_relational"
+    case timeSeries = "time_series"
+    case evidenceEdge = "evidence_edge"
+    case chainSnapshot = "chain_snapshot"
+    case development
+    case calculation
+}
+
+public struct ResearchComponentRank: Codable, Sendable, Equatable {
+    public let dataPlane: ResearchDataPlane
+    public let rank: Int
+    public let rawScore: Double
+
+    private enum CodingKeys: String, CodingKey {
+        case dataPlane = "data_plane"
+        case rank
+        case rawScore = "raw_score"
+    }
+}
+
+public struct ResolvedResearchCitation: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { citationID }
+    public let citationID: String
+    public let assertionID: String
+    public let chunkID: String
+    public let documentVersionID: String
+    public let chunkSetID: String
+    public let publicationID: String
+    public let locator: String
+    public let excerptHash: String
+    public let textPreview: String
+    public let pageNumbers: [Int]
+    public let componentRanks: [ResearchComponentRank]
+
+    private enum CodingKeys: String, CodingKey {
+        case citationID = "citation_id"
+        case assertionID = "assertion_id"
+        case chunkID = "chunk_id"
+        case documentVersionID = "document_version_id"
+        case chunkSetID = "chunk_set_id"
+        case publicationID = "publication_id"
+        case locator
+        case excerptHash = "excerpt_hash"
+        case textPreview = "text_preview"
+        case pageNumbers = "page_numbers"
+        case componentRanks = "component_ranks"
+    }
+}
+
+public enum ResearchWorkflowIssueCode: String, Codable, Sendable, Equatable {
+    case citationPacketItemMissing = "citation_packet_item_missing"
+    case citationExcerptHashMismatch = "citation_excerpt_hash_mismatch"
+    case citationChunkMissing = "citation_chunk_missing"
+}
+
+public struct ResearchWorkflowIssue: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { "\(code.rawValue):\(citationID ?? "workflow")" }
+    public let code: ResearchWorkflowIssueCode
+    public let detail: String
+    public let citationID: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case code, detail
+        case citationID = "citation_id"
+    }
+}
+
+public struct ResearchReviewDecision: Codable, Sendable, Equatable {
+    public let decisionID: UUID
+    public let reportID: String
+    public let action: ResearchReviewAction
+    public let rationale: String
+
+    private enum CodingKeys: String, CodingKey {
+        case decisionID = "decision_id"
+        case reportID = "report_id"
+        case action, rationale
+    }
+}
+
+public struct ResearchWorkflowDetail: Codable, Sendable, Equatable {
+    public let checkpoint: ResearchWorkflowCheckpoint
+    public let title: String
+    public let query: ResearchQueryDTO?
+    public let packet: ResearchEvidencePacket?
+    public let abstention: ResearchAbstention?
+    public let finding: ResearchFinding?
+    public let report: ResearchReportDraft?
+    public let citations: [ResolvedResearchCitation]
+    public let issues: [ResearchWorkflowIssue]
+    public let review: ResearchReviewDecision?
+}
+
+public struct ResearchWorkflowDetailResponse: Codable, Sendable, Equatable {
+    public let workflow: ResearchWorkflowDetail
+}

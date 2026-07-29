@@ -30,6 +30,7 @@ from rsi_atlas_research import (
     WorkflowAttempt,
     WorkflowCheckpoint,
     WorkflowInterrupted,
+    WorkflowStep,
 )
 from rsi_atlas_retrieval import HybridRetrievalService
 from rsi_atlas_storage import (
@@ -40,7 +41,15 @@ from rsi_atlas_storage import (
     RetrievalResearchRepository,
     WorkflowRepository,
 )
+from rsi_atlas_storage.retrieval_research_repository import (
+    ReviewDecisionConflictError,
+)
 
+from rsi_atlas_engine.research_projection import (
+    ResearchContextProjection,
+    ResearchProjectionService,
+    ResearchWorkflowDetail,
+)
 from rsi_atlas_engine.runtime import RuntimePaths
 from rsi_atlas_engine.safe_mode import apply_or_verify_migrations, runtime_safe_mode
 
@@ -81,6 +90,7 @@ class ResearchServices:
     workflow_repository: WorkflowRepository
     research_repository: RetrievalResearchRepository
     safe_mode: SafeModeController
+    processing_repository: DocumentProcessingRepository | None = None
 
     @classmethod
     def from_environment(
@@ -130,6 +140,7 @@ class ResearchServices:
             workflow_repository=WorkflowRepository(database),
             research_repository=research_repository,
             safe_mode=controller,
+            processing_repository=processing,
         )
 
     def workflow_for(self, context: ArtifactCommandContext) -> ResearchWorkflow:
@@ -145,6 +156,24 @@ class ResearchFacade:
 
     def __init__(self, services: ResearchServices) -> None:
         self._services = services
+        self._projection = (
+            ResearchProjectionService(
+                services.processing_repository,
+                workflow_repository=services.workflow_repository,
+                research_repository=services.research_repository,
+            )
+            if services.processing_repository is not None
+            else None
+        )
+
+    def research_context(
+        self,
+        *,
+        context: ArtifactCommandContext,
+    ) -> ResearchContextProjection:
+        if self._projection is None:
+            raise RuntimeError("research projection is unavailable")
+        return self._projection.list_context(context=context)
 
     def retrieve(self, *, query: ResearchQuery) -> EvidencePacket | RetrievalAbstention:
         self._services.safe_mode.require(SafeModeCapability.MODELS)
@@ -199,6 +228,15 @@ class ResearchFacade:
         self, *, query: ResearchQuery, title: str, now: datetime | None = None
     ) -> dict[str, Any]:
         self._services.safe_mode.require(SafeModeCapability.WORKFLOW_RESUMPTION)
+        if self._projection is None:
+            raise RuntimeError("research projection is unavailable")
+        if len(query.document_version_ids) != 1 or len(query.chunk_set_ids) != 1:
+            raise ValueError("workflow start requires one evidence pair")
+        self._projection.assert_eligible(
+            context=query.context,
+            document_version_id=query.document_version_ids[0],
+            chunk_set_id=query.chunk_set_ids[0],
+        )
         workflow = self._services.workflow_for(query.context)
         try:
             checkpoint = workflow.start(query=query, title=title, now=now)
@@ -209,13 +247,78 @@ class ResearchFacade:
     def resume_workflow(
         self,
         *,
-        query: ResearchQuery,
-        title: str,
-        human_decision: ReviewDecision | None = None,
+        context: ArtifactCommandContext,
+        workflow_id: UUID,
+        action: ReviewAction | None = None,
+        rationale: str | None = None,
+        decision_id: UUID | None = None,
         now: datetime | None = None,
     ) -> dict[str, Any]:
         self._services.safe_mode.require(SafeModeCapability.WORKFLOW_RESUMPTION)
-        workflow = self._services.workflow_for(query.context)
+        workflow = self._services.workflow_for(context)
+        attempt = workflow.get(workflow_id)
+        if attempt is None:
+            raise LookupError("workflow_not_found")
+        if attempt.checkpoint.workflow_id != workflow_id:
+            raise RuntimeError("workflow identity mismatch")
+        query = attempt.query
+        title = attempt.title.strip()
+        if query is None or not title:
+            raise RuntimeError("workflow persisted inputs are incomplete")
+        if (
+            query.context.tenant_id != context.tenant_id
+            or query.context.workspace_id != context.workspace_id
+        ):
+            raise PermissionError("workflow context mismatch")
+
+        human_decision = None
+        if action is None:
+            if rationale is not None or decision_id is not None:
+                raise ValueError("review intent is incomplete")
+        else:
+            trimmed_rationale = (rationale or "").strip()
+            if not trimmed_rationale or decision_id is None:
+                raise ValueError("review intent is incomplete")
+            if action not in {ReviewAction.APPROVE, ReviewAction.REJECT}:
+                raise ValueError("review action is unavailable")
+            report = attempt.report
+            if report is None or attempt.checkpoint.report_id != report.report_id:
+                raise RuntimeError("workflow is not awaiting this report decision")
+            human_decision = ReviewDecision(
+                decision_id=decision_id,
+                report_id=report.report_id,
+                context=context,
+                action=action,
+                rationale=trimmed_rationale,
+                recorded_at=now or datetime.now(UTC),
+            )
+            if attempt.checkpoint.step is WorkflowStep.COMPLETED:
+                existing = self._services.research_repository.get_review(
+                    context=context,
+                    report_id=report.report_id,
+                )
+                if existing is not None and _same_review_intent(
+                    existing=existing,
+                    proposed=human_decision,
+                ):
+                    return _workflow_response(
+                        checkpoint=attempt.checkpoint,
+                        interrupted=False,
+                    )
+                raise ReviewDecisionConflictError(
+                    "completed workflow has a different immutable review decision"
+                )
+            if attempt.checkpoint.step is not WorkflowStep.AWAITING_HUMAN:
+                raise RuntimeError("workflow is not awaiting this report decision")
+            if action is ReviewAction.APPROVE:
+                detail = self.workflow_detail(
+                    context=context,
+                    workflow_id=workflow_id,
+                )
+                if detail is None:
+                    raise LookupError("workflow_not_found")
+                if detail.issues:
+                    raise ValueError("report citations do not resolve")
         try:
             checkpoint = workflow.resume(
                 query=query,
@@ -232,6 +335,19 @@ class ResearchFacade:
     ) -> WorkflowAttempt | None:
         return self._services.workflow_for(context).get(workflow_id)
 
+    def workflow_detail(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        workflow_id: UUID,
+    ) -> ResearchWorkflowDetail | None:
+        if self._projection is None:
+            raise RuntimeError("research projection is unavailable")
+        return self._projection.workflow_detail(
+            context=context,
+            workflow_id=workflow_id,
+        )
+
     def list_workflows(
         self, *, context: ArtifactCommandContext, limit: int = 50
     ) -> list[WorkflowAttempt]:
@@ -244,6 +360,21 @@ def _workflow_response(*, checkpoint: WorkflowCheckpoint, interrupted: bool) -> 
         "interrupted": interrupted,
         "recorded_at": (checkpoint.updated_at or datetime.now(UTC)).isoformat(),
     }
+
+
+def _same_review_intent(
+    *,
+    existing: ReviewDecision,
+    proposed: ReviewDecision,
+) -> bool:
+    return (
+        existing.decision_id == proposed.decision_id
+        and existing.report_id == proposed.report_id
+        and existing.context.tenant_id == proposed.context.tenant_id
+        and existing.context.workspace_id == proposed.context.workspace_id
+        and existing.action is proposed.action
+        and existing.rationale == proposed.rationale
+    )
 
 
 __all__ = ["ResearchFacade", "ResearchServices"]

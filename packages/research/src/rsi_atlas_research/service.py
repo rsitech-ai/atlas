@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from typing import Protocol
+from uuid import UUID
 
 from rsi_atlas_contracts import (
     EvidencePacket,
@@ -38,7 +39,7 @@ class ResearchStore(Protocol):
 
     def get_report(self, *, context: object, report_id: str) -> dict[str, object] | None: ...
 
-    def save_review(self, *, context: object, decision: ReviewDecision) -> None: ...
+    def save_review(self, *, context: object, decision: ReviewDecision) -> ReviewDecision: ...
 
 
 class ResearchOrchestrator:
@@ -187,6 +188,7 @@ class ResearchOrchestrator:
         report: ReportDraft,
         action: ReviewAction,
         rationale: str,
+        decision_id: UUID | None = None,
         now: datetime | None = None,
     ) -> ReviewDecision:
         decision = self._reports.review(
@@ -194,8 +196,9 @@ class ResearchOrchestrator:
             report=report,
             action=action,
             rationale=rationale,
+            decision_id=decision_id,
             now=now,
         )
         if self._store is not None:
-            self._store.save_review(context=query.context, decision=decision)
+            return self._store.save_review(context=query.context, decision=decision)
         return decision

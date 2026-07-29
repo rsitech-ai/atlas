@@ -43,7 +43,16 @@ struct ContentView: View {
                     processingStore: documentProcessingStore
                 )
             case .research:
-                ResearchCanvasView(store: researchStore)
+                ResearchCanvasView(
+                    store: researchStore,
+                    onOpenEvidence: { selection = .evidence },
+                    onOpenChunks: {
+                        if let documentID = researchStore.selectedDocument?.documentVersionID {
+                            chunkStore.updateDocumentVersionID(documentID)
+                        }
+                        selection = .chunks
+                    }
+                )
             case .comparison:
                 ComparisonTimelineView(store: comparisonStore)
             case .chunks:
