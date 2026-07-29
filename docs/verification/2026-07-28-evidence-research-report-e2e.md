@@ -17,8 +17,10 @@ authenticated local review route and the Swift decision client/store are covered
 ## Source and isolation
 
 - Comparison base: `45afd8e7ccf7bd05a30f0b0d7e6c73d720c4f5a0` (`main` and `origin/main`).
-- Verified implementation commit: `876bef9` on
+- Live runtime implementation commit: `876bef9` on
   `feat/andrzej_evidence_research_report`.
+- Final source-review commit: `e54e318`; the final review added a fail-closed tenant-context
+  check to workflow start and passed the full repository gate.
 - Runtime data root:
   `$HOME/Library/Application Support/ai.rsitech.RSIAtlas-E2E-20260728`
   (owner-private, disposable).
@@ -38,7 +40,7 @@ Application Support root above replaced it.
   Ruff format: passed
   mypy: passed
   dependency governance: passed
-  Python: 1326 passed, 1 optional ONNX test skipped
+  Python: 1327 passed, 1 optional ONNX test skipped
 
 swift test --package-path apps/macos
   70 tests in 19 suites passed
@@ -103,6 +105,6 @@ research-context → awaiting-human cited report → facade restart → approve 
 
 - Repository code/tests: **repo-ready on the feature branch**.
 - Evidence/research development slice: **runtime-proven with the native final-click caveat**.
-- Merge to `main`: **hold** until the host resource gate is healthy and the remaining native
-  review interaction is exercised.
+- Merge to `main`: **owner-authorized for source integration on 2026-07-29**; the host resource
+  gate and remaining native review interaction stay open for verification on the other machine.
 - Production/release: **not proven**.
