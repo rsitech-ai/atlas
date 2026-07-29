@@ -947,6 +947,30 @@ def test_research_workflow_start_and_resume_routes() -> None:
     assert resumed.json()["interrupted"] is False
 
 
+def test_research_workflow_start_rejects_cross_tenant_query_context() -> None:
+    client = TestClient(create_app(research_service=FakeResearchService()))
+    query = ResearchQuery(
+        context=_context().model_copy(update={"tenant_id": UUID(int=999)}),
+        query_id=QUERY_ID,
+        text="Bitcoin unlock schedule",
+        document_version_ids=(DOCUMENT_VERSION,),
+        chunk_set_ids=(CHUNK_SET_ID,),
+        as_of=NOW,
+        query_family=QueryFamily.NARRATIVE_EXPLANATION,
+        latency_budget_ms=5_000,
+        context_budget_tokens=2_048,
+    )
+
+    response = client.post(
+        f"/v1/workspaces/{WORKSPACE_ID}/research/workflows:start",
+        headers=_headers(),
+        json={"query": query.model_dump(mode="json"), "title": "Unlock note"},
+    )
+
+    assert response.status_code == 422
+    assert response.json() == {"detail": "Workspace identity is invalid."}
+
+
 def test_research_workflow_get_returns_typed_detail_and_missing_is_404() -> None:
     client = TestClient(create_app(research_service=FakeResearchService()))
     workflow_id = workflow_id_for_query(query_id=QUERY_ID)

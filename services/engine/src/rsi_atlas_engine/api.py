@@ -888,7 +888,10 @@ def create_app(
             body = await request.json()
             query = ResearchQuery.model_validate_json(dumps(body["query"]))
             title = str(body.get("title") or "Research draft")
-            if query.context.workspace_id != context.workspace_id:
+            if (
+                query.context.tenant_id != context.tenant_id
+                or query.context.workspace_id != context.workspace_id
+            ):
                 raise HTTPException(status_code=422, detail="Workspace identity is invalid.")
             research = await run_in_threadpool(resolve_research)
             return await run_in_threadpool(research.start_workflow, query=query, title=title)
