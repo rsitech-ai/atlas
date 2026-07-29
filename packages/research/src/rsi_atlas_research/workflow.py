@@ -357,6 +357,7 @@ class ResearchWorkflow:
                 report=report,
                 action=human_decision.action,
                 rationale=human_decision.rationale,
+                decision_id=human_decision.decision_id,
                 now=recorded,
             )
             checkpoint = checkpoint.model_copy(

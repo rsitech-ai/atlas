@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from json import dumps
 from typing import Any
 
+from psycopg.errors import UniqueViolation
 from psycopg.types.json import Jsonb
 from rsi_atlas_contracts import (
     ArtifactCommandContext,
@@ -14,6 +16,10 @@ from rsi_atlas_contracts import (
 )
 
 from rsi_atlas_storage.database import PostgresDatabase
+
+
+class ReviewDecisionConflictError(RuntimeError):
+    """A report already has a different immutable review decision."""
 
 
 class RetrievalResearchRepository:
@@ -105,28 +111,72 @@ class RetrievalResearchRepository:
             return None
         return dict(row[0])
 
-    def save_review(self, *, context: ArtifactCommandContext, decision: ReviewDecision) -> None:
+    def save_review(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        decision: ReviewDecision,
+    ) -> ReviewDecision:
         command = ArtifactCommandContext.model_validate(context)
-        with self._database.connect() as connection:
-            connection.execute(
-                """
-                INSERT INTO atlas_research.review_decisions (
-                    tenant_id, workspace_id, decision_id, report_id,
-                    action, rationale, payload, recorded_at
-                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-                """,
-                (
-                    command.tenant_id,
-                    command.workspace_id,
-                    decision.decision_id,
-                    decision.report_id,
-                    decision.action.value,
-                    decision.rationale,
-                    Jsonb(decision.model_dump(mode="json")),
-                    decision.recorded_at,
-                ),
+        existing = self.get_review(
+            context=command,
+            report_id=decision.report_id,
+        )
+        if existing is not None:
+            return _same_review_or_raise(existing=existing, proposed=decision)
+        try:
+            with self._database.connect() as connection:
+                connection.execute(
+                    """
+                    INSERT INTO atlas_research.review_decisions (
+                        tenant_id, workspace_id, decision_id, report_id,
+                        action, rationale, payload, recorded_at
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    (
+                        command.tenant_id,
+                        command.workspace_id,
+                        decision.decision_id,
+                        decision.report_id,
+                        decision.action.value,
+                        decision.rationale,
+                        Jsonb(decision.model_dump(mode="json")),
+                        decision.recorded_at,
+                    ),
+                )
+                connection.commit()
+            return decision
+        except UniqueViolation as error:
+            existing = self.get_review(
+                context=command,
+                report_id=decision.report_id,
             )
-            connection.commit()
+            if existing is not None:
+                return _same_review_or_raise(existing=existing, proposed=decision)
+            raise ReviewDecisionConflictError(
+                "review decision identity conflicts with immutable history"
+            ) from error
+
+    def get_review(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        report_id: str,
+    ) -> ReviewDecision | None:
+        command = ArtifactCommandContext.model_validate(context)
+        row = self._database.fetch_one(
+            """
+            SELECT payload
+            FROM atlas_research.review_decisions
+            WHERE tenant_id = %s AND workspace_id = %s AND report_id = %s
+            ORDER BY recorded_at ASC
+            LIMIT 1
+            """,
+            (command.tenant_id, command.workspace_id, report_id),
+        )
+        if row is None:
+            return None
+        return ReviewDecision.model_validate_json(dumps(dict(row[0])))
 
     def list_reviews(
         self, *, context: ArtifactCommandContext, report_id: str
@@ -152,3 +202,21 @@ class RetrievalResearchRepository:
             }
             for row in rows
         ]
+
+
+def _same_review_or_raise(
+    *,
+    existing: ReviewDecision,
+    proposed: ReviewDecision,
+) -> ReviewDecision:
+    same_intent = (
+        existing.decision_id == proposed.decision_id
+        and existing.report_id == proposed.report_id
+        and existing.context.tenant_id == proposed.context.tenant_id
+        and existing.context.workspace_id == proposed.context.workspace_id
+        and existing.action is proposed.action
+        and existing.rationale == proposed.rationale
+    )
+    if same_intent:
+        return existing
+    raise ReviewDecisionConflictError("report already has a different immutable review decision")

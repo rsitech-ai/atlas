@@ -598,6 +598,71 @@ class DocumentProcessingRepository:
             return None
         return dict(row[0])
 
+    def list_active_research_evidence(
+        self,
+        *,
+        context: ArtifactCommandContext,
+    ) -> list[dict[str, Any]]:
+        """List bounded metadata for active retrieval publications only."""
+        command = ArtifactCommandContext.model_validate(context)
+        with self._database.connect(autocommit=True) as connection:
+            rows = connection.execute(
+                """
+                SELECT
+                    active.document_version_id,
+                    active.chunk_set_id,
+                    index_version.index_version_id,
+                    active.publication_id,
+                    index_version.status,
+                    active.activated_at,
+                    chunk_set.strategy_id,
+                    jsonb_array_length(chunk_set.manifest #> '{chunk_set,chunks}'),
+                    acquisition.request ->> 'original_filename'
+                FROM atlas_ingestion.document_retrieval_active AS active
+                JOIN atlas_ingestion.retrieval_index_versions AS index_version
+                  ON index_version.tenant_id = active.tenant_id
+                 AND index_version.workspace_id = active.workspace_id
+                 AND index_version.index_version_id = active.index_version_id
+                 AND index_version.document_version_id = active.document_version_id
+                 AND index_version.chunk_set_id = active.chunk_set_id
+                JOIN atlas_ingestion.canonical_document_versions AS canonical
+                  ON canonical.tenant_id = active.tenant_id
+                 AND canonical.workspace_id = active.workspace_id
+                 AND canonical.document_version_id = active.document_version_id
+                JOIN atlas_ingestion.chunk_set_versions AS chunk_set
+                  ON chunk_set.tenant_id = active.tenant_id
+                 AND chunk_set.workspace_id = active.workspace_id
+                 AND chunk_set.document_version_id = active.document_version_id
+                 AND chunk_set.chunk_set_id = active.chunk_set_id
+                JOIN atlas_ingestion.document_acquisitions AS acquisition
+                  ON acquisition.tenant_id = canonical.tenant_id
+                 AND acquisition.workspace_id = canonical.workspace_id
+                 AND acquisition.acquisition_id = canonical.acquisition_id
+                WHERE active.tenant_id = %s
+                  AND active.workspace_id = %s
+                  AND index_version.status = 'active'
+                ORDER BY canonical.recorded_at DESC,
+                         chunk_set.strategy_id ASC,
+                         active.chunk_set_id ASC
+                """,
+                (command.tenant_id, command.workspace_id),
+            ).fetchall()
+        return [
+            {
+                "document_version_id": str(row[0]),
+                "chunk_set_id": str(row[1]),
+                "index_version_id": row[2],
+                "publication_id": str(row[3]),
+                "index_status": str(row[4]),
+                "activated_at": row[5],
+                "published_at": row[5],
+                "strategy_id": str(row[6]),
+                "chunk_count": int(row[7]),
+                "source_filename": str(row[8]) if row[8] is not None else None,
+            }
+            for row in rows
+        ]
+
     def list_chunk_sets(
         self,
         *,

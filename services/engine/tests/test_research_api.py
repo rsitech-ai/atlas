@@ -45,8 +45,21 @@ from rsi_atlas_contracts import (
 from rsi_atlas_engine import research as research_module
 from rsi_atlas_engine.api import create_app
 from rsi_atlas_engine.research import ResearchFacade, ResearchServices
+from rsi_atlas_engine.research_projection import (
+    ResearchContextProjection,
+    ResearchProjectionService,
+    ResearchWorkflowDetail,
+)
 from rsi_atlas_recovery import SafeModeBlocked, SafeModeController, SafeModeStore
-from rsi_atlas_research.workflow import WorkflowCheckpoint, WorkflowStep, workflow_id_for_query
+from rsi_atlas_research.workflow import (
+    WorkflowAttempt,
+    WorkflowCheckpoint,
+    WorkflowStep,
+    workflow_id_for_query,
+)
+from rsi_atlas_storage.retrieval_research_repository import (
+    ReviewDecisionConflictError,
+)
 
 TENANT_ID = UUID("00000000-0000-4000-8000-000000000001")
 WORKSPACE_ID = UUID("00000000-0000-4000-8000-000000000002")
@@ -138,6 +151,33 @@ def _packet() -> EvidencePacket:
 
 
 class FakeResearchService:
+    def research_context(self, *, context: ArtifactCommandContext) -> ResearchContextProjection:
+        if context.workspace_id != WORKSPACE_ID:
+            return ResearchContextProjection(documents=())
+        return ResearchContextProjection.model_validate(
+            {
+                "documents": [
+                    {
+                        "document_version_id": DOCUMENT_VERSION,
+                        "title": "Protocol whitepaper",
+                        "source_filename": "Protocol whitepaper.pdf",
+                        "published_at": NOW,
+                        "chunk_sets": [
+                            {
+                                "chunk_set_id": CHUNK_SET_ID,
+                                "strategy_id": "parent_child",
+                                "chunk_count": 8,
+                                "index_version_id": INDEX_VERSION_ID,
+                                "publication_id": PUBLICATION_ID,
+                                "activated_at": NOW,
+                                "is_current": True,
+                            }
+                        ],
+                    }
+                ]
+            }
+        )
+
     def retrieve(self, *, query: ResearchQuery) -> EvidencePacket | RetrievalAbstention:
         if "missing" in query.text:
             cutoff_hash = data_cutoff_manifest_hash(
@@ -292,31 +332,496 @@ class FakeResearchService:
     def resume_workflow(
         self,
         *,
-        query: ResearchQuery,
-        title: str,
-        human_decision: ReviewDecision | None = None,
+        context: ArtifactCommandContext,
+        workflow_id: UUID,
+        action: ReviewAction | None = None,
+        rationale: str | None = None,
+        decision_id: UUID | None = None,
     ) -> dict[str, object]:
-        del title
-        step = WorkflowStep.COMPLETED if human_decision is not None else WorkflowStep.AWAITING_HUMAN
+        assert context == _context()
+        assert workflow_id == workflow_id_for_query(query_id=QUERY_ID)
+        if action is not None:
+            assert rationale == "Citations resolve."
+            assert decision_id == DECISION_ID
+        step = WorkflowStep.COMPLETED if action is not None else WorkflowStep.AWAITING_HUMAN
         checkpoint = WorkflowCheckpoint(
-            workflow_id=workflow_id_for_query(query_id=query.query_id),
-            query_id=query.query_id,
+            workflow_id=workflow_id,
+            query_id=QUERY_ID,
             step=step,
             report_id=REPORT_ID,
             updated_at=NOW,
         )
         return {
             "checkpoint": checkpoint.model_dump(mode="json"),
-            "interrupted": human_decision is None,
+            "interrupted": action is None,
         }
 
     def get_workflow(self, *, context: ArtifactCommandContext, workflow_id: UUID) -> object | None:
         del context, workflow_id
         return None
 
+    def workflow_detail(
+        self, *, context: ArtifactCommandContext, workflow_id: UUID
+    ) -> ResearchWorkflowDetail | None:
+        if context.workspace_id != WORKSPACE_ID:
+            return None
+        expected = workflow_id_for_query(query_id=QUERY_ID)
+        if workflow_id != expected:
+            return None
+        return ResearchWorkflowDetail(
+            checkpoint=WorkflowCheckpoint(
+                workflow_id=expected,
+                query_id=QUERY_ID,
+                step=WorkflowStep.PLANNED,
+                detail="Planning",
+                updated_at=NOW,
+            ),
+            title="Unlock note",
+        )
+
     def list_workflows(self, *, context: ArtifactCommandContext, limit: int = 50) -> list[object]:
         del context, limit
         return []
+
+
+def test_research_context_route_returns_active_evidence_and_requires_identity() -> None:
+    client = TestClient(create_app(research_service=FakeResearchService()))
+
+    response = client.get(
+        f"/v1/workspaces/{WORKSPACE_ID}/research-context",
+        headers=_headers(),
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "documents": [
+            {
+                "document_version_id": DOCUMENT_VERSION,
+                "title": "Protocol whitepaper",
+                "source_filename": "Protocol whitepaper.pdf",
+                "published_at": "2026-07-19T12:00:00Z",
+                "chunk_sets": [
+                    {
+                        "chunk_set_id": CHUNK_SET_ID,
+                        "strategy_id": "parent_child",
+                        "chunk_count": 8,
+                        "index_version_id": str(INDEX_VERSION_ID),
+                        "publication_id": PUBLICATION_ID,
+                        "activated_at": "2026-07-19T12:00:00Z",
+                        "is_current": True,
+                    }
+                ],
+            }
+        ]
+    }
+    assert client.get(f"/v1/workspaces/{WORKSPACE_ID}/research-context").status_code == 422
+    other_workspace = UUID("00000000-0000-4000-8000-000000000099")
+    assert client.get(
+        f"/v1/workspaces/{other_workspace}/research-context",
+        headers=_headers(),
+    ).json() == {"documents": []}
+
+
+def test_research_projection_groups_rows_and_validates_eligibility() -> None:
+    class FakeProcessingRepository:
+        def list_active_research_evidence(
+            self, *, context: ArtifactCommandContext
+        ) -> list[dict[str, object]]:
+            assert context == _context()
+            return [
+                {
+                    "document_version_id": DOCUMENT_VERSION,
+                    "chunk_set_id": CHUNK_SET_ID,
+                    "index_version_id": INDEX_VERSION_ID,
+                    "publication_id": PUBLICATION_ID,
+                    "index_status": "active",
+                    "activated_at": NOW,
+                    "published_at": NOW,
+                    "strategy_id": "parent_child",
+                    "chunk_count": 8,
+                    "source_filename": "Protocol whitepaper.pdf",
+                },
+                {
+                    "document_version_id": DOCUMENT_VERSION,
+                    "chunk_set_id": "chunkset:" + ("f" * 64),
+                    "index_version_id": UUID("00000000-0000-4000-8000-0000000000ee"),
+                    "publication_id": "publication:" + ("1" * 64),
+                    "index_status": "active",
+                    "activated_at": NOW,
+                    "published_at": NOW,
+                    "strategy_id": "page_based",
+                    "chunk_count": 4,
+                    "source_filename": "Protocol whitepaper.pdf",
+                },
+            ]
+
+    service = ResearchProjectionService(FakeProcessingRepository())
+
+    projection = service.list_context(context=_context())
+
+    assert len(projection.documents) == 1
+    assert projection.documents[0].title == "Protocol whitepaper"
+    assert [item.strategy_id for item in projection.documents[0].chunk_sets] == [
+        "parent_child",
+        "page_based",
+    ]
+    assert (
+        service.assert_eligible(
+            context=_context(),
+            document_version_id=DOCUMENT_VERSION,
+            chunk_set_id=CHUNK_SET_ID,
+        )
+        == projection.documents[0].chunk_sets[0]
+    )
+    with pytest.raises(LookupError, match="research_evidence_not_eligible"):
+        service.assert_eligible(
+            context=_context(),
+            document_version_id=DOCUMENT_VERSION,
+            chunk_set_id="chunkset:" + ("0" * 64),
+        )
+
+
+def test_workflow_detail_resolves_report_citations_to_persisted_chunks() -> None:
+    from rsi_atlas_engine.research_projection import ResearchProjectionService
+
+    query = ResearchQuery(
+        context=_context(),
+        query_id=QUERY_ID,
+        text="Bitcoin unlock schedule",
+        document_version_ids=(DOCUMENT_VERSION,),
+        chunk_set_ids=(CHUNK_SET_ID,),
+        as_of=NOW,
+        query_family=QueryFamily.NARRATIVE_EXPLANATION,
+        latency_budget_ms=5_000,
+        context_budget_tokens=2_048,
+    )
+    packet = _packet()
+    fake_research = FakeResearchService()
+    finding = fake_research.run_document_specialist(query=query, packet=packet)
+    report = fake_research.draft_report(
+        query=query,
+        packet=packet,
+        finding=finding,
+        title="Unlock note",
+    )
+    workflow_id = workflow_id_for_query(query_id=query.query_id)
+    checkpoint = WorkflowCheckpoint(
+        workflow_id=workflow_id,
+        query_id=query.query_id,
+        step=WorkflowStep.AWAITING_HUMAN,
+        run_id=packet.run_id,
+        packet_id=packet.packet_id,
+        finding_task_id=finding.task_id,
+        report_id=report.report_id,
+        detail="Awaiting analyst review",
+        updated_at=NOW,
+    )
+
+    class FakeProcessingRepository:
+        def list_active_research_evidence(
+            self, *, context: ArtifactCommandContext
+        ) -> list[dict[str, object]]:
+            del context
+            return []
+
+        def get_chunk_set_manifest(
+            self, *, context: ArtifactCommandContext, chunk_set_id: str
+        ) -> dict[str, object] | None:
+            assert context == _context()
+            assert chunk_set_id == CHUNK_SET_ID
+            return {
+                "chunk_set": {
+                    "chunks": [
+                        {
+                            "chunk_id": CHUNK_ID,
+                            "page_numbers": [1],
+                        }
+                    ]
+                }
+            }
+
+    class FakeWorkflowRepository:
+        def get_attempt(
+            self, *, context: ArtifactCommandContext, workflow_id: UUID
+        ) -> dict[str, object] | None:
+            assert context == _context()
+            assert workflow_id == checkpoint.workflow_id
+            return {
+                "checkpoint": checkpoint.model_dump(mode="json"),
+                "title": "Unlock note",
+                "query_payload": query.model_dump(mode="json"),
+                "packet_payload": packet.model_dump(mode="json"),
+                "finding_payload": finding.model_dump(mode="json"),
+                "report_payload": report.model_dump(mode="json"),
+            }
+
+    class FakeResearchRepository:
+        def get_run(
+            self, *, context: ArtifactCommandContext, run_id: str
+        ) -> dict[str, object] | None:
+            assert context == _context()
+            assert run_id == packet.run_id
+            return packet.model_dump(mode="json")
+
+        def list_reviews(
+            self, *, context: ArtifactCommandContext, report_id: str
+        ) -> list[dict[str, object]]:
+            assert context == _context()
+            assert report_id == report.report_id
+            return []
+
+    service = ResearchProjectionService(
+        FakeProcessingRepository(),
+        workflow_repository=FakeWorkflowRepository(),
+        research_repository=FakeResearchRepository(),
+    )
+
+    detail = service.workflow_detail(context=_context(), workflow_id=workflow_id)
+
+    assert detail is not None
+    assert detail.checkpoint == checkpoint
+    assert detail.query == query
+    assert detail.packet == packet
+    assert detail.abstention is None
+    assert detail.finding == finding
+    assert detail.report == report
+    assert detail.citations[0].chunk_id == report.citations[0].chunk_id
+    assert detail.citations[0].text_preview == packet.items[0].text_preview
+    assert detail.citations[0].page_numbers == (1,)
+    assert detail.issues == ()
+
+
+def test_workflow_detail_surfaces_every_material_citation_lineage_break() -> None:
+    query = ResearchQuery(
+        context=_context(),
+        query_id=QUERY_ID,
+        text="Bitcoin unlock schedule",
+        document_version_ids=(DOCUMENT_VERSION,),
+        chunk_set_ids=(CHUNK_SET_ID,),
+        as_of=NOW,
+        query_family=QueryFamily.NARRATIVE_EXPLANATION,
+        latency_budget_ms=5_000,
+        context_budget_tokens=2_048,
+    )
+    packet = _packet()
+    fake_research = FakeResearchService()
+    finding = fake_research.run_document_specialist(query=query, packet=packet)
+    report = fake_research.draft_report(
+        query=query,
+        packet=packet,
+        finding=finding,
+        title="Unlock note",
+    )
+    mismatched_hash = "f" * 64
+    mismatched_citation = CitationBinding(
+        citation_id=citation_binding_id(
+            assertion_id=report.citations[0].assertion_id,
+            chunk_id=CHUNK_ID,
+            role=CitationRole.DIRECT_SUPPORT,
+            excerpt_hash=mismatched_hash,
+        ),
+        assertion_id=report.citations[0].assertion_id,
+        chunk_id=CHUNK_ID,
+        role=CitationRole.DIRECT_SUPPORT,
+        excerpt_hash=mismatched_hash,
+        locator=report.citations[0].locator,
+    )
+    mismatched_report = ReportDraft(
+        report_id=report_draft_id(
+            run_id=packet.run_id,
+            title=report.title,
+            version=report.version,
+            assertions=report.assertions,
+            citations=(mismatched_citation,),
+        ),
+        run_id=packet.run_id,
+        context=report.context,
+        title=report.title,
+        sections=report.sections,
+        assertions=report.assertions,
+        citations=(mismatched_citation,),
+        outcome=report.outcome,
+        version=report.version,
+        recorded_at=report.recorded_at,
+    )
+    alternate_item = packet.items[0].model_copy(update={"chunk_id": "chunk:" + ("1" * 64)})
+    alternate_packet = EvidencePacket(
+        packet_id=evidence_packet_id(
+            run_id=packet.run_id,
+            plan_hash=packet.plan_hash,
+            cutoff_hash=packet.cutoff.manifest_hash,
+            items=(alternate_item,),
+        ),
+        run_id=packet.run_id,
+        query_id=packet.query_id,
+        plan_hash=packet.plan_hash,
+        cutoff=packet.cutoff,
+        items=(alternate_item,),
+        coverage=packet.coverage,
+        recorded_at=packet.recorded_at,
+    )
+
+    class FakeProcessingRepository:
+        def list_active_research_evidence(
+            self, *, context: ArtifactCommandContext
+        ) -> list[dict[str, object]]:
+            del context
+            return []
+
+        def get_chunk_set_manifest(
+            self, *, context: ArtifactCommandContext, chunk_set_id: str
+        ) -> dict[str, object] | None:
+            del context, chunk_set_id
+            return {"chunk_set": {"chunks": []}}
+
+    class FakeWorkflowRepository:
+        report_value = mismatched_report
+        packet_value = packet
+
+        def get_attempt(
+            self, *, context: ArtifactCommandContext, workflow_id: UUID
+        ) -> dict[str, object] | None:
+            del context
+            checkpoint = WorkflowCheckpoint(
+                workflow_id=workflow_id,
+                query_id=query.query_id,
+                step=WorkflowStep.AWAITING_HUMAN,
+                run_id=self.packet_value.run_id,
+                packet_id=self.packet_value.packet_id,
+                finding_task_id=finding.task_id,
+                report_id=self.report_value.report_id,
+                updated_at=NOW,
+            )
+            return {
+                "checkpoint": checkpoint.model_dump(mode="json"),
+                "title": "Unlock note",
+                "query_payload": query.model_dump(mode="json"),
+                "packet_payload": self.packet_value.model_dump(mode="json"),
+                "finding_payload": finding.model_dump(mode="json"),
+                "report_payload": self.report_value.model_dump(mode="json"),
+            }
+
+    class FakeResearchRepository:
+        packet_value = packet
+
+        def get_run(
+            self, *, context: ArtifactCommandContext, run_id: str
+        ) -> dict[str, object] | None:
+            del context, run_id
+            return self.packet_value.model_dump(mode="json")
+
+        def list_reviews(
+            self, *, context: ArtifactCommandContext, report_id: str
+        ) -> list[dict[str, object]]:
+            del context, report_id
+            return []
+
+    workflow_repository = FakeWorkflowRepository()
+    research_repository = FakeResearchRepository()
+    service = ResearchProjectionService(
+        FakeProcessingRepository(),
+        workflow_repository=workflow_repository,
+        research_repository=research_repository,
+    )
+    workflow_id = workflow_id_for_query(query_id=query.query_id)
+
+    mismatched_detail = service.workflow_detail(
+        context=_context(),
+        workflow_id=workflow_id,
+    )
+    assert mismatched_detail is not None
+
+    workflow_repository.report_value = report
+    workflow_repository.packet_value = alternate_packet
+    research_repository.packet_value = alternate_packet
+    missing_packet_detail = service.workflow_detail(
+        context=_context(),
+        workflow_id=workflow_id,
+    )
+    assert missing_packet_detail is not None
+
+    assert {issue.code for issue in (*mismatched_detail.issues, *missing_packet_detail.issues)} == {
+        "citation_packet_item_missing",
+        "citation_excerpt_hash_mismatch",
+        "citation_chunk_missing",
+    }
+
+
+def test_workflow_detail_projects_persisted_abstention_without_a_report() -> None:
+    query = ResearchQuery(
+        context=_context(),
+        query_id=QUERY_ID,
+        text="missing evidence",
+        document_version_ids=(DOCUMENT_VERSION,),
+        chunk_set_ids=(CHUNK_SET_ID,),
+        as_of=NOW,
+        query_family=QueryFamily.NARRATIVE_EXPLANATION,
+        latency_budget_ms=5_000,
+        context_budget_tokens=2_048,
+    )
+    abstention = FakeResearchService().retrieve(query=query)
+    assert isinstance(abstention, RetrievalAbstention)
+    workflow_id = workflow_id_for_query(query_id=query.query_id)
+    checkpoint = WorkflowCheckpoint(
+        workflow_id=workflow_id,
+        query_id=query.query_id,
+        step=WorkflowStep.ABORTED,
+        run_id=abstention.run_id,
+        detail=abstention.reason,
+        updated_at=NOW,
+    )
+
+    class FakeProcessingRepository:
+        def list_active_research_evidence(
+            self, *, context: ArtifactCommandContext
+        ) -> list[dict[str, object]]:
+            del context
+            return []
+
+        def get_chunk_set_manifest(
+            self, *, context: ArtifactCommandContext, chunk_set_id: str
+        ) -> dict[str, object] | None:
+            raise AssertionError((context, chunk_set_id))
+
+    class FakeWorkflowRepository:
+        def get_attempt(
+            self, *, context: ArtifactCommandContext, workflow_id: UUID
+        ) -> dict[str, object] | None:
+            del context, workflow_id
+            return {
+                "checkpoint": checkpoint.model_dump(mode="json"),
+                "title": "Missing evidence note",
+                "query_payload": query.model_dump(mode="json"),
+                "packet_payload": None,
+                "finding_payload": None,
+                "report_payload": None,
+            }
+
+    class FakeResearchRepository:
+        def get_run(
+            self, *, context: ArtifactCommandContext, run_id: str
+        ) -> dict[str, object] | None:
+            del context, run_id
+            return abstention.model_dump(mode="json")
+
+        def list_reviews(
+            self, *, context: ArtifactCommandContext, report_id: str
+        ) -> list[dict[str, object]]:
+            raise AssertionError((context, report_id))
+
+    detail = ResearchProjectionService(
+        FakeProcessingRepository(),
+        workflow_repository=FakeWorkflowRepository(),
+        research_repository=FakeResearchRepository(),
+    ).workflow_detail(context=_context(), workflow_id=workflow_id)
+
+    assert detail is not None
+    assert detail.checkpoint.step is WorkflowStep.ABORTED
+    assert detail.packet is None
+    assert detail.abstention == abstention
+    assert detail.report is None
+    assert detail.citations == ()
+    assert detail.issues == ()
 
 
 def test_research_retrieve_and_report_routes() -> None:
@@ -428,26 +933,114 @@ def test_research_workflow_start_and_resume_routes() -> None:
     )
     assert listed.status_code == 200
 
-    decision = ReviewDecision(
-        decision_id=DECISION_ID,
-        report_id=REPORT_ID,
-        context=_context(),
-        action=ReviewAction.APPROVE,
-        rationale="Citations resolve.",
-        recorded_at=NOW,
-    )
     resumed = client.post(
         f"/v1/workspaces/{WORKSPACE_ID}/research/workflows/{workflow_id}:resume",
         headers=_headers(),
         json={
-            "query": query.model_dump(mode="json"),
-            "title": "Unlock note",
-            "human_decision": decision.model_dump(mode="json"),
+            "action": "approve",
+            "rationale": "Citations resolve.",
+            "decision_id": str(DECISION_ID),
         },
     )
     assert resumed.status_code == 200
     assert resumed.json()["checkpoint"]["step"] == "completed"
     assert resumed.json()["interrupted"] is False
+
+
+def test_research_workflow_start_rejects_cross_tenant_query_context() -> None:
+    client = TestClient(create_app(research_service=FakeResearchService()))
+    query = ResearchQuery(
+        context=_context().model_copy(update={"tenant_id": UUID(int=999)}),
+        query_id=QUERY_ID,
+        text="Bitcoin unlock schedule",
+        document_version_ids=(DOCUMENT_VERSION,),
+        chunk_set_ids=(CHUNK_SET_ID,),
+        as_of=NOW,
+        query_family=QueryFamily.NARRATIVE_EXPLANATION,
+        latency_budget_ms=5_000,
+        context_budget_tokens=2_048,
+    )
+
+    response = client.post(
+        f"/v1/workspaces/{WORKSPACE_ID}/research/workflows:start",
+        headers=_headers(),
+        json={"query": query.model_dump(mode="json"), "title": "Unlock note"},
+    )
+
+    assert response.status_code == 422
+    assert response.json() == {"detail": "Workspace identity is invalid."}
+
+
+def test_research_workflow_get_returns_typed_detail_and_missing_is_404() -> None:
+    client = TestClient(create_app(research_service=FakeResearchService()))
+    workflow_id = workflow_id_for_query(query_id=QUERY_ID)
+
+    response = client.get(
+        f"/v1/workspaces/{WORKSPACE_ID}/research/workflows/{workflow_id}",
+        headers=_headers(),
+    )
+
+    assert response.status_code == 200
+    assert response.json()["workflow"]["checkpoint"]["step"] == "planned"
+    assert response.json()["workflow"]["title"] == "Unlock note"
+    assert response.json()["workflow"]["citations"] == []
+    assert response.json()["workflow"]["issues"] == []
+
+    missing = client.get(
+        f"/v1/workspaces/{WORKSPACE_ID}/research/workflows/{UUID(int=0)}",
+        headers=_headers(),
+    )
+    assert missing.status_code == 404
+    assert missing.json() == {"detail": "Workflow was not found."}
+
+
+def test_research_workflow_resume_rejects_invalid_intent_and_maps_conflict() -> None:
+    workflow_id = workflow_id_for_query(query_id=QUERY_ID)
+    client = TestClient(create_app(research_service=FakeResearchService()))
+
+    blank = client.post(
+        f"/v1/workspaces/{WORKSPACE_ID}/research/workflows/{workflow_id}:resume",
+        headers=_headers(),
+        json={
+            "action": "approve",
+            "rationale": "   ",
+            "decision_id": str(DECISION_ID),
+        },
+    )
+    assert blank.status_code == 422
+
+    unknown = client.post(
+        f"/v1/workspaces/{WORKSPACE_ID}/research/workflows/{workflow_id}:resume",
+        headers=_headers(),
+        json={"unexpected": True},
+    )
+    assert unknown.status_code == 422
+
+    class ConflictResearchService(FakeResearchService):
+        def resume_workflow(
+            self,
+            *,
+            context: ArtifactCommandContext,
+            workflow_id: UUID,
+            action: ReviewAction | None = None,
+            rationale: str | None = None,
+            decision_id: UUID | None = None,
+        ) -> dict[str, object]:
+            del context, workflow_id, action, rationale, decision_id
+            raise ReviewDecisionConflictError("conflicting immutable decision")
+
+    conflict_client = TestClient(create_app(research_service=ConflictResearchService()))
+    conflict = conflict_client.post(
+        f"/v1/workspaces/{WORKSPACE_ID}/research/workflows/{workflow_id}:resume",
+        headers=_headers(),
+        json={
+            "action": "reject",
+            "rationale": "Material citation issue.",
+            "decision_id": str(DECISION_ID),
+        },
+    )
+    assert conflict.status_code == 409
+    assert conflict.json() == {"detail": "The report already has a different review decision."}
 
 
 def test_safe_mode_blocks_models_and_workflow_mutation_but_keeps_listing_readable(
@@ -537,6 +1130,250 @@ def test_research_facade_guards_direct_model_and_workflow_calls(
         research.retrieve(query=query)
     with pytest.raises(SafeModeBlocked, match="workflow_resumption"):
         research.start_workflow(query=query, title="Unlock note")
+
+
+def test_research_facade_rejects_workflow_start_for_ineligible_evidence(
+    tmp_path: Path,
+) -> None:
+    class EmptyProcessingRepository:
+        def list_active_research_evidence(
+            self, *, context: ArtifactCommandContext
+        ) -> list[dict[str, object]]:
+            del context
+            return []
+
+    controller = SafeModeController(SafeModeStore(tmp_path / "runtime"))
+    services = ResearchServices(
+        orchestrator=FakeResearchService(),  # type: ignore[arg-type]
+        database=object(),  # type: ignore[arg-type]
+        workflow_repository=object(),  # type: ignore[arg-type]
+        research_repository=object(),  # type: ignore[arg-type]
+        safe_mode=controller,
+        processing_repository=EmptyProcessingRepository(),  # type: ignore[arg-type]
+    )
+    research = ResearchFacade(services)
+    query = ResearchQuery(
+        context=_context(),
+        query_id=QUERY_ID,
+        text="Bitcoin unlock schedule",
+        document_version_ids=(DOCUMENT_VERSION,),
+        chunk_set_ids=(CHUNK_SET_ID,),
+        as_of=NOW,
+        query_family=QueryFamily.NARRATIVE_EXPLANATION,
+        latency_budget_ms=5_000,
+        context_budget_tokens=2_048,
+    )
+
+    with pytest.raises(LookupError, match="research_evidence_not_eligible"):
+        research.start_workflow(query=query, title="Unlock note")
+
+
+def test_research_facade_resumes_from_persisted_inputs_and_exact_decision_intent(
+    tmp_path: Path,
+) -> None:
+    query = ResearchQuery(
+        context=_context(),
+        query_id=QUERY_ID,
+        text="Bitcoin unlock schedule",
+        document_version_ids=(DOCUMENT_VERSION,),
+        chunk_set_ids=(CHUNK_SET_ID,),
+        as_of=NOW,
+        query_family=QueryFamily.NARRATIVE_EXPLANATION,
+        latency_budget_ms=5_000,
+        context_budget_tokens=2_048,
+    )
+    packet = _packet()
+    orchestrator = FakeResearchService()
+    finding = orchestrator.run_document_specialist(query=query, packet=packet)
+    report = orchestrator.draft_report(
+        query=query,
+        packet=packet,
+        finding=finding,
+        title="Unlock note",
+    )
+    workflow_id = workflow_id_for_query(query_id=query.query_id)
+    checkpoint = WorkflowCheckpoint(
+        workflow_id=workflow_id,
+        query_id=query.query_id,
+        step=WorkflowStep.AWAITING_HUMAN,
+        run_id=packet.run_id,
+        packet_id=packet.packet_id,
+        finding_task_id=finding.task_id,
+        report_id=report.report_id,
+        updated_at=NOW,
+    )
+    attempt = WorkflowAttempt(
+        checkpoint=checkpoint,
+        title="Unlock note",
+        query=query,
+        packet=packet,
+        finding=finding,
+        report=report,
+    )
+
+    class FakeWorkflow:
+        decision: ReviewDecision | None = None
+        current_checkpoint = checkpoint
+
+        def get(self, requested_workflow_id: UUID) -> WorkflowAttempt | None:
+            assert requested_workflow_id == workflow_id
+            return attempt.model_copy(update={"checkpoint": self.current_checkpoint})
+
+        def resume(
+            self,
+            *,
+            query: ResearchQuery,
+            title: str,
+            human_decision: ReviewDecision | None = None,
+            now: datetime | None = None,
+        ) -> WorkflowCheckpoint:
+            assert query == attempt.query
+            assert title == attempt.title
+            assert now == NOW
+            self.decision = human_decision
+            self.current_checkpoint = checkpoint.model_copy(
+                update={"step": WorkflowStep.COMPLETED, "updated_at": NOW}
+            )
+            return self.current_checkpoint
+
+    workflow = FakeWorkflow()
+
+    class FakeProcessingRepository:
+        include_chunk = True
+
+        def list_active_research_evidence(
+            self, *, context: ArtifactCommandContext
+        ) -> list[dict[str, object]]:
+            del context
+            return []
+
+        def get_chunk_set_manifest(
+            self, *, context: ArtifactCommandContext, chunk_set_id: str
+        ) -> dict[str, object] | None:
+            del context, chunk_set_id
+            if not self.include_chunk:
+                return {"chunk_set": {"chunks": []}}
+            return {"chunk_set": {"chunks": [{"chunk_id": CHUNK_ID, "page_numbers": [1]}]}}
+
+    class FakeWorkflowRepository:
+        def get_attempt(
+            self, *, context: ArtifactCommandContext, workflow_id: UUID
+        ) -> dict[str, object] | None:
+            del context, workflow_id
+            return {
+                "checkpoint": checkpoint.model_dump(mode="json"),
+                "title": attempt.title,
+                "query_payload": query.model_dump(mode="json"),
+                "packet_payload": packet.model_dump(mode="json"),
+                "finding_payload": finding.model_dump(mode="json"),
+                "report_payload": report.model_dump(mode="json"),
+            }
+
+    class FakeResearchRepository:
+        def get_run(
+            self, *, context: ArtifactCommandContext, run_id: str
+        ) -> dict[str, object] | None:
+            del context, run_id
+            return packet.model_dump(mode="json")
+
+        def list_reviews(
+            self, *, context: ArtifactCommandContext, report_id: str
+        ) -> list[dict[str, object]]:
+            del context, report_id
+            return []
+
+        def get_review(
+            self, *, context: ArtifactCommandContext, report_id: str
+        ) -> ReviewDecision | None:
+            del context
+            assert report_id == report.report_id
+            return workflow.decision
+
+    controller = SafeModeController(SafeModeStore(tmp_path / "runtime"))
+
+    class FakeServices:
+        safe_mode = controller
+        processing_repository = FakeProcessingRepository()
+        workflow_repository = FakeWorkflowRepository()
+        research_repository = FakeResearchRepository()
+
+        def workflow_for(self, context: ArtifactCommandContext) -> FakeWorkflow:
+            assert context == _context()
+            return workflow
+
+    facade = ResearchFacade(FakeServices())  # type: ignore[arg-type]
+
+    with pytest.raises(ValueError, match="review intent is incomplete"):
+        facade.resume_workflow(
+            context=_context(),
+            workflow_id=workflow_id,
+            action=ReviewAction.APPROVE,
+            rationale="   ",
+            decision_id=DECISION_ID,
+            now=NOW,
+        )
+
+    FakeServices.processing_repository.include_chunk = False
+    with pytest.raises(ValueError, match="citations do not resolve"):
+        facade.resume_workflow(
+            context=_context(),
+            workflow_id=workflow_id,
+            action=ReviewAction.APPROVE,
+            rationale="Evidence and citation verified.",
+            decision_id=DECISION_ID,
+            now=NOW,
+        )
+    FakeServices.processing_repository.include_chunk = True
+
+    response = facade.resume_workflow(
+        context=_context(),
+        workflow_id=workflow_id,
+        action=ReviewAction.APPROVE,
+        rationale="  Evidence and citation verified.  ",
+        decision_id=DECISION_ID,
+        now=NOW,
+    )
+
+    assert response["checkpoint"]["step"] == "completed"
+    assert workflow.decision is not None
+    assert workflow.decision.decision_id == DECISION_ID
+    assert workflow.decision.report_id == report.report_id
+    assert workflow.decision.rationale == "Evidence and citation verified."
+
+    repeated = facade.resume_workflow(
+        context=_context(),
+        workflow_id=workflow_id,
+        action=ReviewAction.APPROVE,
+        rationale="Evidence and citation verified.",
+        decision_id=DECISION_ID,
+        now=NOW,
+    )
+    assert repeated["checkpoint"]["step"] == "completed"
+
+    with pytest.raises(ReviewDecisionConflictError):
+        facade.resume_workflow(
+            context=_context(),
+            workflow_id=workflow_id,
+            action=ReviewAction.REJECT,
+            rationale="Material citation issue.",
+            decision_id=UUID("00000000-0000-4000-8000-0000000000ef"),
+            now=NOW,
+        )
+
+    workflow.current_checkpoint = checkpoint
+    workflow.decision = None
+    FakeServices.processing_repository.include_chunk = False
+    rejected = facade.resume_workflow(
+        context=_context(),
+        workflow_id=workflow_id,
+        action=ReviewAction.REJECT,
+        rationale="Citation lineage requires correction.",
+        decision_id=UUID("00000000-0000-4000-8000-0000000000ef"),
+        now=NOW,
+    )
+    assert rejected["checkpoint"]["step"] == "completed"
+    assert workflow.decision is not None
+    assert workflow.decision.action is ReviewAction.REJECT
 
 
 def test_lazy_embedder_initializes_once_under_concurrent_first_use(tmp_path: Path) -> None:

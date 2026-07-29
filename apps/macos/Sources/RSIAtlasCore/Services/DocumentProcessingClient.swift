@@ -4,6 +4,9 @@ public protocol DocumentProcessing: Sendable {
     func startProcessing(acquisitionID: UUID) async throws -> DocumentProcessingStatus
     func processingStatus(acquisitionID: UUID) async throws -> DocumentProcessingStatus
     func canonicalPage(documentVersionID: String, pageNumber: Int) async throws -> CanonicalPageEvidence
+    func startChunking(documentVersionID: String) async throws -> [ChunkSetSummaryDTO]
+    func startIndexing(chunkSetID: String) async throws -> RetrievalIndexSummaryDTO
+    func activatePublication(indexVersionID: UUID) async throws -> RetrievalIndexSummaryDTO
 }
 
 public enum DocumentProcessingClientError: Error, Equatable, LocalizedError, Sendable {
@@ -86,6 +89,30 @@ public struct DocumentProcessingClient: DocumentProcessing {
         let url = configuration.httpBaseURL
             .appending(path: "v1/workspaces/\(identity.workspaceID.uuidString.lowercased())/canonical/\(encodedVersion)/pages/\(pageNumber)")
         return try await send(URLRequest(url: url, method: "GET"))
+    }
+
+    public func startChunking(documentVersionID: String) async throws -> [ChunkSetSummaryDTO] {
+        let url = configuration.httpBaseURL
+            .appending(
+                path: "v1/workspaces/\(identity.workspaceID.uuidString.lowercased())/canonical/\(documentVersionID)/chunking:start"
+            )
+        return try await send(URLRequest(url: url, method: "POST"))
+    }
+
+    public func startIndexing(chunkSetID: String) async throws -> RetrievalIndexSummaryDTO {
+        let url = configuration.httpBaseURL
+            .appending(
+                path: "v1/workspaces/\(identity.workspaceID.uuidString.lowercased())/chunk-sets/\(chunkSetID)/indexing:start"
+            )
+        return try await send(URLRequest(url: url, method: "POST"))
+    }
+
+    public func activatePublication(indexVersionID: UUID) async throws -> RetrievalIndexSummaryDTO {
+        let url = configuration.httpBaseURL
+            .appending(
+                path: "v1/workspaces/\(identity.workspaceID.uuidString.lowercased())/index-versions/\(indexVersionID.uuidString.lowercased())/publication:activate"
+            )
+        return try await send(URLRequest(url: url, method: "POST"))
     }
 
     private func send<T: Decodable>(_ request: URLRequest) async throws -> T {

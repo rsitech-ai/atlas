@@ -39,14 +39,25 @@ public enum DocumentProcessingViewState: Sendable, Equatable {
     case failed(DocumentProcessingFailure)
 }
 
+public enum ResearchEvidencePreparationState: Sendable, Equatable {
+    case idle
+    case chunking
+    case indexing(strategy: String)
+    case publishing
+    case published(index: RetrievalIndexSummaryDTO)
+    case failed(DocumentProcessingFailure)
+}
+
 @MainActor
 @Observable
 public final class DocumentProcessingStore {
     public private(set) var state: DocumentProcessingViewState = .idle
+    public private(set) var preparationState: ResearchEvidencePreparationState = .idle
     public private(set) var selectedPage = 1
     public private(set) var showNormalizedText = false
     private let client: any DocumentProcessing
     private var generation = 0
+    private var preparationGeneration = 0
 
     public init(client: any DocumentProcessing) {
         self.client = client
@@ -54,8 +65,10 @@ public final class DocumentProcessingStore {
 
     public func process(acquisitionID: UUID) async {
         generation += 1
+        preparationGeneration += 1
         let token = generation
         state = .running
+        preparationState = .idle
         do {
             let status = try await client.startProcessing(acquisitionID: acquisitionID)
             guard token == generation else { return }
@@ -69,6 +82,42 @@ public final class DocumentProcessingStore {
         } catch {
             guard token == generation else { return }
             state = .failed(Self.failure(for: error))
+        }
+    }
+
+    public func prepareForResearch() async {
+        guard case let .loaded(status, _) = state,
+              status.state == .canonicalized,
+              let documentVersionID = status.documentVersionID
+        else { return }
+        preparationGeneration += 1
+        let token = preparationGeneration
+        preparationState = .chunking
+        do {
+            let chunkSets = try await client.startChunking(
+                documentVersionID: documentVersionID
+            )
+            guard token == preparationGeneration else { return }
+            guard let selected = chunkSets.first(where: { $0.strategyID == "parent_child" })
+                ?? chunkSets.first
+            else {
+                throw DocumentProcessingClientError.incompatibleContract
+            }
+            preparationState = .indexing(strategy: selected.strategyID)
+            let staged = try await client.startIndexing(chunkSetID: selected.chunkSetID)
+            guard token == preparationGeneration else { return }
+            preparationState = .publishing
+            let published = try await client.activatePublication(
+                indexVersionID: staged.indexVersionID
+            )
+            guard token == preparationGeneration else { return }
+            guard published.searchable, published.status == "active" else {
+                throw DocumentProcessingClientError.incompatibleContract
+            }
+            preparationState = .published(index: published)
+        } catch {
+            guard token == preparationGeneration else { return }
+            preparationState = .failed(Self.failure(for: error))
         }
     }
 

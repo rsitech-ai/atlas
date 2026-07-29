@@ -7,6 +7,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from psycopg.types.json import Jsonb
 from rsi_atlas_contracts import (
     AcquisitionMethod,
     AcquisitionRequest,
@@ -178,3 +179,155 @@ def test_start_finish_and_reconcile_attempt_journal(
     )
     assert closed == 1
     assert abandoned.attempt_id is not None
+
+
+def test_list_active_research_evidence_ignores_nonactive_index_versions(
+    postgres_database: PostgresDatabase, tmp_path: Path
+) -> None:
+    context = _context()
+    descriptor, acquisition_id = _admit(postgres_database, tmp_path, context)
+    repository = DocumentProcessingRepository(postgres_database)
+    parse_attempt = repository.start_attempt(
+        context=context,
+        acquisition_id=acquisition_id,
+        artifact_id=str(descriptor.artifact_id),
+        operation=AttemptOperation.PARSE,
+        configuration_hash="1" * 64,
+    )
+    document_version_id = "canonical:" + ("2" * 64)
+    chunk_set_id = "chunkset:" + ("3" * 64)
+    active_index_id = uuid4()
+    staged_index_id = uuid4()
+    superseded_index_id = uuid4()
+    publication_id = "publication:" + ("4" * 64)
+    recorded_at = datetime(2026, 7, 28, 8, 30, tzinfo=UTC)
+    canonical_recorded_at = recorded_at - timedelta(days=1)
+
+    with postgres_database.connect() as connection:
+        connection.execute(
+            """
+            INSERT INTO atlas_ingestion.canonical_document_versions (
+                tenant_id, workspace_id, document_version_id, manifest_id,
+                acquisition_id, parse_attempt_id, artifact_id, canonical_artifact_id,
+                canonical_content_hash, parser_configuration_hash,
+                manifest, qualification, recorded_at
+            ) VALUES (
+                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
+            )
+            """,
+            (
+                context.tenant_id,
+                context.workspace_id,
+                document_version_id,
+                uuid4(),
+                acquisition_id,
+                parse_attempt.attempt_id,
+                str(descriptor.artifact_id),
+                str(descriptor.artifact_id),
+                "5" * 64,
+                "1" * 64,
+                Jsonb({"document_version_id": document_version_id}),
+                Jsonb({"status": "qualified"}),
+                canonical_recorded_at,
+            ),
+        )
+        connection.execute(
+            """
+            INSERT INTO atlas_ingestion.chunk_set_versions (
+                tenant_id, workspace_id, chunk_set_id, manifest_id,
+                acquisition_id, document_version_id, strategy_id,
+                configuration_hash, chunk_set_content_hash, chunk_set_artifact_id,
+                manifest, recorded_at
+            ) VALUES (
+                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
+            )
+            """,
+            (
+                context.tenant_id,
+                context.workspace_id,
+                chunk_set_id,
+                uuid4(),
+                acquisition_id,
+                document_version_id,
+                "parent_child",
+                "6" * 64,
+                "7" * 64,
+                str(descriptor.artifact_id),
+                Jsonb({"chunk_set": {"chunks": [{"ordinal": index} for index in range(8)]}}),
+                recorded_at,
+            ),
+        )
+        for index, (index_version_id, status) in enumerate(
+            (
+                (active_index_id, "active"),
+                (staged_index_id, "staging"),
+                (superseded_index_id, "superseded"),
+            )
+        ):
+            suffix = ("8", "9", "a")[index]
+            connection.execute(
+                """
+                INSERT INTO atlas_ingestion.retrieval_index_versions (
+                    tenant_id, workspace_id, index_version_id, acquisition_id,
+                    document_version_id, chunk_set_id, chunk_set_content_hash,
+                    embedding_model_id, embedding_configuration_hash, status,
+                    dense_cardinality, lexical_cardinality, exact_identifier_cardinality,
+                    dense_content_hash, lexical_content_hash, exact_content_hash,
+                    dense_index_artifact_id, lexical_index_artifact_id, recorded_at
+                ) VALUES (
+                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s, %s, %s, %s, %s, %s
+                )
+                """,
+                (
+                    context.tenant_id,
+                    context.workspace_id,
+                    index_version_id,
+                    acquisition_id,
+                    document_version_id,
+                    chunk_set_id,
+                    "7" * 64,
+                    "deterministic-test",
+                    suffix * 64,
+                    status,
+                    8,
+                    8,
+                    0,
+                    suffix * 64,
+                    ("b", "c", "d")[index] * 64,
+                    ("e", "f", "0")[index] * 64,
+                    str(descriptor.artifact_id),
+                    str(descriptor.artifact_id),
+                    recorded_at,
+                ),
+            )
+        connection.execute(
+            """
+            INSERT INTO atlas_ingestion.document_retrieval_active (
+                tenant_id, workspace_id, document_version_id, chunk_set_id,
+                index_version_id, publication_id, activated_at
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s)
+            """,
+            (
+                context.tenant_id,
+                context.workspace_id,
+                document_version_id,
+                chunk_set_id,
+                active_index_id,
+                publication_id,
+                recorded_at,
+            ),
+        )
+        connection.commit()
+
+    rows = repository.list_active_research_evidence(context=context)
+
+    assert [(row["document_version_id"], row["chunk_set_id"]) for row in rows] == [
+        (document_version_id, chunk_set_id)
+    ]
+    assert rows[0]["index_version_id"] == active_index_id
+    assert rows[0]["index_status"] == "active"
+    assert rows[0]["chunk_count"] == 8
+    assert rows[0]["source_filename"] == "evidence.pdf"
+    assert rows[0]["published_at"] == recorded_at
+    assert "manifest" not in rows[0]
