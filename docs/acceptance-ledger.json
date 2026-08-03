@@ -910,6 +910,7 @@
         "apps/macos/Sources/RSIAtlasApp/Views/ResearchCanvasView.swift",
         "migrations/0021_report_repair_artifacts.sql",
         "migrations/0022_report_repair_revalidation.sql",
+        "migrations/0023_failed_repair_review_checkpoint.sql",
         "docs/verification/2026-08-03-targeted-report-repair-audit.md"
       ],
       "automated_evidence": [
@@ -917,13 +918,14 @@
         "PostgreSQL persists repair tasks, candidate assessments, and deterministic revalidation outcomes append-only with typed replay, immutable conflict rejection, stored report/validation dependencies, causal round-two linkage, and tenant/workspace isolation.",
         "Only a failed round-one revalidation can authorize round two; a candidate must actually change an affected section; a second failure deterministically requires analyst review, while a passing repaired candidate still requires review and cannot publish directly.",
         "The workflow detail projection returns every ordered report version and typed repair cycle; Swift decodes and visibly exposes expandable versions plus repair next actions with stable accessibility identifiers.",
-        "Typed repair commands derive rounds from durable workflow/report state, reject empty or forged retries, run numerical then citation then lineage validation server-side, ignore caller round-two failure codes, and block approval while repair history is pending or failed."
+        "Typed repair commands derive rounds from durable workflow/report state, reject empty or forged retries, run numerical then citation then lineage validation server-side, ignore caller round-two failure codes, and block approval while repair history is pending or failed.",
+        "A repeated round-two failure clears stale validator bindings, durably binds the exact failed candidate/task/revalidation to repair_review_required, permits only reject or mark-unresolved dispositions, and records an immutable idempotent decision against that candidate. The native canvas decodes this state and exposes Mark Unresolved without an approval control."
       ],
       "runtime_evidence": [
-        "The PostgreSQL evidence-to-report E2E uses the repair API to fail citation validation in round one, blocks premature approval, derives round two, passes the final server-side revalidation, rebinds the workflow to report version 3, recreates ResearchServices/ResearchFacade, and completes exactly one immutable approval."
+        "The PostgreSQL evidence-to-report E2E proves both terminal paths: one workflow fails citation validation in round one, derives round two, passes version 3 after restart, and completes exactly one immutable approval; a second workflow fails both rounds, restarts with the exact failed version 3 in repair_review_required, rejects approval, and records one idempotent mark_unresolved decision against that candidate."
       ],
       "artifact_evidence": [],
-      "next_action": "Implement frozen retrieval expansion for evidence-changing repair kinds, bind repeated-failure review/rejection to the failed candidate, add native scoped editing/submission, then prove signed-artifact interaction.",
+      "next_action": "Implement frozen retrieval expansion for evidence-changing repair kinds, add native scoped repair editing/submission, then prove the complete interaction in the signed artifact.",
       "owner_gate": null
     },
     {

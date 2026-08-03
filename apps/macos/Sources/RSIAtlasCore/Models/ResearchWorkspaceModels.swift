@@ -9,6 +9,7 @@ public enum ResearchWorkflowStep: String, Codable, Sendable, Equatable, CustomSt
     case citationsValidated = "citations_validated"
     case lineageValidated = "lineage_validated"
     case awaitingHuman = "awaiting_human"
+    case repairReviewRequired = "repair_review_required"
     case completed
     case aborted
 
@@ -17,7 +18,9 @@ public enum ResearchWorkflowStep: String, Codable, Sendable, Equatable, CustomSt
 
 public enum ResearchReviewAction: String, Codable, Sendable, Equatable {
     case approve
+    case requestMoreEvidence = "request_more_evidence"
     case reject
+    case markUnresolved = "mark_unresolved"
 }
 
 public struct ResearchChunkSetOption: Codable, Sendable, Equatable, Identifiable {

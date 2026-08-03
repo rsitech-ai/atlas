@@ -6,10 +6,10 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from hashlib import sha256
 from json import dumps
-from typing import Literal, Protocol
+from typing import Literal, Protocol, Self
 from uuid import UUID, uuid4
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from rsi_atlas_contracts import (
     CitationDependencyValidation,
     EvidencePacket,
@@ -18,6 +18,7 @@ from rsi_atlas_contracts import (
     ReportNumericalValidation,
     ResearchQuery,
     RetrievalAbstention,
+    ReviewAction,
     ReviewDecision,
     SpecialistFinding,
 )
@@ -35,6 +36,7 @@ class WorkflowStep(StrEnum):
     CITATIONS_VALIDATED = "citations_validated"
     LINEAGE_VALIDATED = "lineage_validated"
     AWAITING_HUMAN = "awaiting_human"
+    REPAIR_REVIEW_REQUIRED = "repair_review_required"
     COMPLETED = "completed"
     ABORTED = "aborted"
 
@@ -73,8 +75,40 @@ class WorkflowCheckpoint(DocumentContractModel):
         default=None,
         pattern=r"^citation-dependency-validation:[0-9a-f]{64}$",
     )
+    repair_task_id: str | None = Field(
+        default=None,
+        pattern=r"^report-repair:[0-9a-f]{64}$",
+    )
+    repair_revalidation_id: str | None = Field(
+        default=None,
+        pattern=r"^report-repair-revalidation:[0-9a-f]{64}$",
+    )
     detail: str = Field(default="", max_length=512)
     updated_at: datetime
+
+    @model_validator(mode="after")
+    def repair_review_binding_is_complete(self) -> Self:
+        repair_bound = self.repair_task_id is not None and self.repair_revalidation_id is not None
+        if (self.repair_task_id is None) != (self.repair_revalidation_id is None):
+            raise ValueError("repair review binding is incomplete")
+        if self.step is WorkflowStep.REPAIR_REVIEW_REQUIRED and (
+            not repair_bound or self.report_id is None
+        ):
+            raise ValueError("repair review binding is incomplete")
+        if repair_bound and self.step not in {
+            WorkflowStep.REPAIR_REVIEW_REQUIRED,
+            WorkflowStep.ABORTED,
+        }:
+            raise ValueError("repair review binding is invalid for workflow step")
+        if repair_bound and any(
+            (
+                self.numerical_validation_id,
+                self.citation_validation_id,
+                self.lineage_validation_id,
+            )
+        ):
+            raise ValueError("repair review cannot retain validator bindings")
+        return self
 
 
 class WorkflowAttempt(DocumentContractModel):
@@ -117,6 +151,7 @@ class InMemoryWorkflowStore:
         existing = self._rows.get(attempt.checkpoint.workflow_id)
         if existing is not None:
             # Preserve previously saved payloads when a later save omits them.
+            clear_validation_state = attempt.checkpoint.repair_task_id is not None
             attempt = attempt.model_copy(
                 update={
                     "query": attempt.query or existing.query,
@@ -124,13 +159,19 @@ class InMemoryWorkflowStore:
                     "finding": attempt.finding or existing.finding,
                     "report": attempt.report or existing.report,
                     "numerical_validation": (
-                        attempt.numerical_validation or existing.numerical_validation
+                        attempt.numerical_validation
+                        if clear_validation_state
+                        else attempt.numerical_validation or existing.numerical_validation
                     ),
                     "lineage_validation": (
-                        attempt.lineage_validation or existing.lineage_validation
+                        attempt.lineage_validation
+                        if clear_validation_state
+                        else attempt.lineage_validation or existing.lineage_validation
                     ),
                     "citation_validation": (
-                        attempt.citation_validation or existing.citation_validation
+                        attempt.citation_validation
+                        if clear_validation_state
+                        else attempt.citation_validation or existing.citation_validation
                     ),
                     "title": attempt.title or existing.title,
                 }
@@ -173,6 +214,8 @@ class PostgresWorkflowStore:
             packet_id=checkpoint.packet_id,
             finding_task_id=checkpoint.finding_task_id,
             report_id=checkpoint.report_id,
+            repair_task_id=checkpoint.repair_task_id,
+            repair_revalidation_id=checkpoint.repair_revalidation_id,
             query_payload=attempt.query.model_dump(mode="json") if attempt.query else None,
             packet_payload=attempt.packet.model_dump(mode="json") if attempt.packet else None,
             finding_payload=attempt.finding.model_dump(mode="json") if attempt.finding else None,
@@ -227,6 +270,10 @@ def _attempt_from_row(row: dict[str, object]) -> WorkflowAttempt:
         raise ValueError("workflow lineage validation metadata mismatch")
     if checkpoint.citation_validation_id != row.get("citation_validation_id"):
         raise ValueError("workflow citation validation metadata mismatch")
+    if checkpoint.repair_task_id != row.get("repair_task_id"):
+        raise ValueError("workflow repair task metadata mismatch")
+    if checkpoint.repair_revalidation_id != row.get("repair_revalidation_id"):
+        raise ValueError("workflow repair revalidation metadata mismatch")
     query = (
         ResearchQuery.model_validate_json(dumps(row["query_payload"]))
         if row.get("query_payload") is not None
@@ -514,6 +561,36 @@ class ResearchWorkflow:
                     lineage_validation=lineage,
                 )
                 raise WorkflowInterrupted(checkpoint)
+
+        if checkpoint.step is WorkflowStep.REPAIR_REVIEW_REQUIRED:
+            if human_decision is None:
+                raise WorkflowInterrupted(checkpoint)
+            if human_decision.report_id != checkpoint.report_id:
+                raise RuntimeError("review decision report_id mismatch")
+            if human_decision.action not in {
+                ReviewAction.REJECT,
+                ReviewAction.MARK_UNRESOLVED,
+            }:
+                raise RuntimeError("failed repair requires a non-publishing review action")
+            report = self._require_report(wf_id, checkpoint)
+            self._orchestrator.review_report(
+                query=query,
+                report=report,
+                action=human_decision.action,
+                rationale=human_decision.rationale,
+                decision_id=human_decision.decision_id,
+                now=recorded,
+            )
+            checkpoint = checkpoint.model_copy(
+                update={"step": WorkflowStep.ABORTED, "updated_at": recorded}
+            )
+            self._persist(
+                checkpoint,
+                query=query,
+                title=title,
+                report=report,
+            )
+            return checkpoint
 
         if checkpoint.step is WorkflowStep.AWAITING_HUMAN:
             if human_decision is None:

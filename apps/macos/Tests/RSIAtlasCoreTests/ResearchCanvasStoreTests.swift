@@ -118,6 +118,32 @@ struct ResearchCanvasStoreTests {
     }
 
     @Test
+    func repeatedRepairFailureOnlyAllowsNonPublishingDisposition() async throws {
+        let detail = try failedRepairDetailFixture()
+        let client = RecordingResearchWorkflowClient(
+            context: singleResearchContext(),
+            detail: detail
+        )
+        let store = ResearchCanvasStore(client: client)
+        await store.load()
+        await store.openWorkflow(detail.checkpoint.workflowID)
+        store.updateRationale("The second repair still fails citation validation.")
+
+        #expect(store.phase == .repairReviewRequired)
+        #expect(store.canDecide)
+        await store.decide(.approve)
+        #expect(client.decisionActions.isEmpty)
+        #expect(
+            store.phase == .failedRecoverably(
+                message: "A failed repair candidate cannot be approved."
+            )
+        )
+
+        await store.decide(.markUnresolved)
+        #expect(client.decisionActions == [.markUnresolved])
+    }
+
+    @Test
     func refreshFailureRetainsLastSuccessfulContextAndSelection() async {
         let client = RecordingResearchWorkflowClient(context: singleResearchContext())
         let store = ResearchCanvasStore(client: client)
@@ -150,6 +176,7 @@ private final class RecordingResearchWorkflowClient: ResearchWorkflowing, @unche
     private(set) var startedRequests: [ResearchStartRequest] = []
     private(set) var openedWorkflowIDs: [UUID] = []
     private(set) var decisionIDs: [UUID] = []
+    private(set) var decisionActions: [ResearchReviewAction] = []
 
     init(
         context: ResearchContextProjection,
@@ -197,6 +224,7 @@ private final class RecordingResearchWorkflowClient: ResearchWorkflowing, @unche
     ) async throws -> ResearchWorkflowResponse {
         try lock.withLock {
             decisionIDs.append(decisionID)
+            decisionActions.append(action)
             if decisionFailuresRemaining > 0 {
                 decisionFailuresRemaining -= 1
                 throw ResearchStoreTestError.temporary
@@ -242,5 +270,28 @@ private func researchDetailFixture() throws -> ResearchWorkflowDetail {
     return try JSONDecoder().decode(
         ResearchWorkflowDetail.self,
         from: Data(contentsOf: url)
+    )
+}
+
+private func failedRepairDetailFixture() throws -> ResearchWorkflowDetail {
+    let url = try #require(
+        Bundle.module.url(forResource: "research_workflow_detail_v1", withExtension: "json")
+    )
+    var object = try #require(
+        JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]
+    )
+    var checkpoint = try #require(object["checkpoint"] as? [String: Any])
+    checkpoint["step"] = "repair_review_required"
+    checkpoint["repair_task_id"] =
+        "report-repair:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    checkpoint["repair_revalidation_id"] =
+        "report-repair-revalidation:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    checkpoint["numerical_validation_id"] = nil
+    checkpoint["citation_validation_id"] = nil
+    checkpoint["lineage_validation_id"] = nil
+    object["checkpoint"] = checkpoint
+    return try JSONDecoder().decode(
+        ResearchWorkflowDetail.self,
+        from: JSONSerialization.data(withJSONObject: object)
     )
 }

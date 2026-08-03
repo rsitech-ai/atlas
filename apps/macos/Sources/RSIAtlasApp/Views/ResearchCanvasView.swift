@@ -15,6 +15,7 @@ enum ResearchAccessibility {
     static let rationale = "research.report.rationale"
     static let approve = "research.report.approve"
     static let reject = "research.report.reject"
+    static let markUnresolved = "research.report.mark-unresolved"
 }
 
 enum ResearchCanvasCopy {
@@ -38,6 +39,9 @@ enum ResearchCanvasCopy {
         }
         if detail.checkpoint.step == .awaitingHuman {
             return "Awaiting analyst review"
+        }
+        if detail.checkpoint.step == .repairReviewRequired {
+            return "Second repair failed; disposition required"
         }
         if detail.abstention != nil {
             return "Research abstained"
@@ -616,6 +620,34 @@ struct ResearchCanvasView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+        } else if detail.checkpoint.step == .repairReviewRequired {
+            GroupBox("Failed Repair Review") {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("The second bounded repair still failed deterministic validation. This candidate cannot be approved.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                    TextField(
+                        "Required disposition rationale",
+                        text: Binding(
+                            get: { store.rationale },
+                            set: { store.updateRationale($0) }
+                        ),
+                        axis: .vertical
+                    )
+                    .lineLimit(2 ... 5)
+                    .accessibilityIdentifier(ResearchAccessibility.rationale)
+
+                    HStack {
+                        Button("Mark Unresolved", role: .destructive) {
+                            Task { await store.decide(.markUnresolved) }
+                        }
+                        .disabled(!store.canDecide)
+                        .accessibilityIdentifier(ResearchAccessibility.markUnresolved)
+
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
     }
 
@@ -673,7 +705,7 @@ struct ResearchCanvasView: View {
         switch store.phase {
         case .completed:
             "checkmark.seal.fill"
-        case .awaitingReview, .interrupted:
+        case .awaitingReview, .repairReviewRequired, .interrupted:
             "person.crop.circle.badge.questionmark"
         case .abstained:
             "minus.circle.fill"
@@ -710,13 +742,15 @@ private extension ResearchWorkflowStep {
         case .citationsValidated: "Sources"
         case .lineageValidated: "Support"
         case .awaitingHuman: "Review"
+        case .repairReviewRequired: "Resolve"
         case .completed: "Done"
         case .aborted: "Stopped"
         }
     }
 
     func hasReached(_ other: ResearchWorkflowStep) -> Bool {
-        guard let current = Self.visibleStages.firstIndex(of: self),
+        let normalizedCurrent = self == .repairReviewRequired ? .awaitingHuman : self
+        guard let current = Self.visibleStages.firstIndex(of: normalizedCurrent),
               let candidate = Self.visibleStages.firstIndex(of: other)
         else { return self == other }
         return candidate <= current
@@ -737,7 +771,7 @@ private extension ResearchFindingCompletionStatus {
 
 private extension ResearchReviewAction {
     var displayName: String {
-        rawValue.capitalized
+        rawValue.replacingOccurrences(of: "_", with: " ").capitalized
     }
 }
 

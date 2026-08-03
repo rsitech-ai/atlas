@@ -32,6 +32,8 @@ class WorkflowRepository:
         packet_id: str | None = None,
         finding_task_id: str | None = None,
         report_id: str | None = None,
+        repair_task_id: str | None = None,
+        repair_revalidation_id: str | None = None,
         numerical_validation_id: str | None = None,
         citation_validation_id: str | None = None,
         lineage_validation_id: str | None = None,
@@ -54,10 +56,11 @@ class WorkflowRepository:
                     report_payload, numerical_validation_id,
                     numerical_validation_payload, citation_validation_id,
                     citation_validation_payload, lineage_validation_id,
-                    lineage_validation_payload, updated_at
+                    lineage_validation_payload, repair_task_id,
+                    repair_revalidation_id, updated_at
                 ) VALUES (
                     %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                    %s, %s, %s, %s, %s, %s, %s
+                    %s, %s, %s, %s, %s, %s, %s, %s, %s
                 )
                 ON CONFLICT (tenant_id, workspace_id, workflow_id) DO UPDATE SET
                     query_id = EXCLUDED.query_id,
@@ -81,34 +84,62 @@ class WorkflowRepository:
                         EXCLUDED.finding_payload,
                         atlas_research.research_workflow_attempts.finding_payload
                     ),
-                    report_payload = COALESCE(
-                        EXCLUDED.report_payload,
-                        atlas_research.research_workflow_attempts.report_payload
-                    ),
-                    numerical_validation_id = COALESCE(
-                        EXCLUDED.numerical_validation_id,
-                        atlas_research.research_workflow_attempts.numerical_validation_id
-                    ),
-                    numerical_validation_payload = COALESCE(
-                        EXCLUDED.numerical_validation_payload,
-                        atlas_research.research_workflow_attempts.numerical_validation_payload
-                    ),
-                    citation_validation_id = COALESCE(
-                        EXCLUDED.citation_validation_id,
-                        atlas_research.research_workflow_attempts.citation_validation_id
-                    ),
-                    citation_validation_payload = COALESCE(
-                        EXCLUDED.citation_validation_payload,
-                        atlas_research.research_workflow_attempts.citation_validation_payload
-                    ),
-                    lineage_validation_id = COALESCE(
-                        EXCLUDED.lineage_validation_id,
-                        atlas_research.research_workflow_attempts.lineage_validation_id
-                    ),
-                    lineage_validation_payload = COALESCE(
-                        EXCLUDED.lineage_validation_payload,
-                        atlas_research.research_workflow_attempts.lineage_validation_payload
-                    ),
+                    report_payload = CASE
+                        WHEN EXCLUDED.repair_task_id IS NOT NULL THEN EXCLUDED.report_payload
+                        ELSE COALESCE(
+                            EXCLUDED.report_payload,
+                            atlas_research.research_workflow_attempts.report_payload
+                        )
+                    END,
+                    numerical_validation_id = CASE
+                        WHEN EXCLUDED.repair_task_id IS NOT NULL
+                            THEN EXCLUDED.numerical_validation_id
+                        ELSE COALESCE(
+                            EXCLUDED.numerical_validation_id,
+                            atlas_research.research_workflow_attempts.numerical_validation_id
+                        )
+                    END,
+                    numerical_validation_payload = CASE
+                        WHEN EXCLUDED.repair_task_id IS NOT NULL
+                            THEN EXCLUDED.numerical_validation_payload
+                        ELSE COALESCE(
+                            EXCLUDED.numerical_validation_payload,
+                            atlas_research.research_workflow_attempts.numerical_validation_payload
+                        )
+                    END,
+                    citation_validation_id = CASE
+                        WHEN EXCLUDED.repair_task_id IS NOT NULL
+                            THEN EXCLUDED.citation_validation_id
+                        ELSE COALESCE(
+                            EXCLUDED.citation_validation_id,
+                            atlas_research.research_workflow_attempts.citation_validation_id
+                        )
+                    END,
+                    citation_validation_payload = CASE
+                        WHEN EXCLUDED.repair_task_id IS NOT NULL
+                            THEN EXCLUDED.citation_validation_payload
+                        ELSE COALESCE(
+                            EXCLUDED.citation_validation_payload,
+                            atlas_research.research_workflow_attempts.citation_validation_payload
+                        )
+                    END,
+                    lineage_validation_id = CASE
+                        WHEN EXCLUDED.repair_task_id IS NOT NULL THEN EXCLUDED.lineage_validation_id
+                        ELSE COALESCE(
+                            EXCLUDED.lineage_validation_id,
+                            atlas_research.research_workflow_attempts.lineage_validation_id
+                        )
+                    END,
+                    lineage_validation_payload = CASE
+                        WHEN EXCLUDED.repair_task_id IS NOT NULL
+                            THEN EXCLUDED.lineage_validation_payload
+                        ELSE COALESCE(
+                            EXCLUDED.lineage_validation_payload,
+                            atlas_research.research_workflow_attempts.lineage_validation_payload
+                        )
+                    END,
+                    repair_task_id = EXCLUDED.repair_task_id,
+                    repair_revalidation_id = EXCLUDED.repair_revalidation_id,
                     updated_at = EXCLUDED.updated_at
                 """,
                 (
@@ -146,6 +177,8 @@ class WorkflowRepository:
                         if lineage_validation_payload is not None
                         else None
                     ),
+                    repair_task_id,
+                    repair_revalidation_id,
                     updated_at,
                 ),
             )
@@ -162,7 +195,8 @@ class WorkflowRepository:
                    finding_payload, report_payload, numerical_validation_id,
                    numerical_validation_payload, citation_validation_id,
                    citation_validation_payload, lineage_validation_id,
-                   lineage_validation_payload, updated_at
+                   lineage_validation_payload, repair_task_id,
+                   repair_revalidation_id, updated_at
             FROM atlas_research.research_workflow_attempts
             WHERE tenant_id = %s AND workspace_id = %s AND workflow_id = %s
             """,
@@ -191,7 +225,9 @@ class WorkflowRepository:
             "citation_validation_payload": dict(row[17]) if row[17] is not None else None,
             "lineage_validation_id": row[18],
             "lineage_validation_payload": dict(row[19]) if row[19] is not None else None,
-            "updated_at": row[20],
+            "repair_task_id": row[20],
+            "repair_revalidation_id": row[21],
+            "updated_at": row[22],
         }
 
     def list_attempts(

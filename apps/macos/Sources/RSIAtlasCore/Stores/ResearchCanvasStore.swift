@@ -9,6 +9,7 @@ public enum ResearchCanvasPhase: Sendable, Equatable {
     case running
     case interrupted
     case awaitingReview
+    case repairReviewRequired
     case deciding
     case completed
     case abstained(reason: String)
@@ -60,7 +61,10 @@ public final class ResearchCanvasStore {
 
     public var canDecide: Bool {
         !isBusy
-            && detail?.checkpoint.step == .awaitingHuman
+            && (
+                detail?.checkpoint.step == .awaitingHuman
+                    || detail?.checkpoint.step == .repairReviewRequired
+            )
             && !trimmedRationale.isEmpty
             && trimmedRationale.count <= 1_000
     }
@@ -83,6 +87,8 @@ public final class ResearchCanvasStore {
             "The durable workflow can be resumed from its persisted checkpoint."
         case .awaitingReview:
             "The cited report is awaiting analyst review."
+        case .repairReviewRequired:
+            "The second repair still failed validation. Record a non-publishing disposition."
         case .deciding:
             "Recording the immutable analyst decision…"
         case .completed:
@@ -203,6 +209,14 @@ public final class ResearchCanvasStore {
 
     public func decide(_ action: ResearchReviewAction) async {
         guard canDecide, let workflowID = detail?.checkpoint.workflowID else { return }
+        if detail?.checkpoint.step == .repairReviewRequired,
+           ![.reject, .markUnresolved].contains(action)
+        {
+            phase = .failedRecoverably(
+                message: "A failed repair candidate cannot be approved."
+            )
+            return
+        }
         if action == .approve, detail?.issues.isEmpty == false {
             phase = .failedRecoverably(
                 message: "Resolve the citation issues before approving this report."
@@ -296,6 +310,8 @@ public final class ResearchCanvasStore {
         switch detail.checkpoint.step {
         case .awaitingHuman:
             return .awaitingReview
+        case .repairReviewRequired:
+            return .repairReviewRequired
         case .completed:
             return .completed
         case .aborted:

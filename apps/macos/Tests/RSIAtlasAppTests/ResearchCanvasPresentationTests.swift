@@ -41,6 +41,10 @@ struct ResearchCanvasPresentationTests {
                 == "Analyst review complete"
         )
         #expect(
+            ResearchCanvasCopy.reviewStatus(detail(step: .repairReviewRequired))
+                == "Second repair failed; disposition required"
+        )
+        #expect(
             ResearchCanvasCopy.issueLabel(.citationChunkMissing)
                 == "The cited source chunk is unavailable. Approval is blocked."
         )
@@ -61,6 +65,7 @@ struct ResearchCanvasPresentationTests {
         #expect(ResearchAccessibility.repairHistory == "research.report.repair-history")
         #expect(ResearchAccessibility.rationale == "research.report.rationale")
         #expect(ResearchAccessibility.approve == "research.report.approve")
+        #expect(ResearchAccessibility.markUnresolved == "research.report.mark-unresolved")
     }
 }
 
@@ -95,6 +100,8 @@ private func detail(step: ResearchWorkflowStep) -> ResearchWorkflowDetail {
             numericalValidationID: nil,
             citationValidationID: nil,
             lineageValidationID: nil,
+            repairTaskID: nil,
+            repairRevalidationID: nil,
             detail: "",
             updatedAt: "2026-07-28T10:00:00Z"
         ),

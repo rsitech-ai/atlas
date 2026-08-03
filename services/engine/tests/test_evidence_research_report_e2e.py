@@ -326,3 +326,178 @@ def test_evidence_to_cited_report_survives_facade_restart_and_one_review(
         )
         == 1
     )
+
+    repeated_failure_query = query.model_copy(update={"query_id": uuid4()})
+    repeated_started = restarted_client.post(
+        f"/v1/workspaces/{context.workspace_id}/research/workflows:start",
+        headers=headers,
+        json={
+            "query": repeated_failure_query.model_dump(mode="json"),
+            "title": "Repeated repair failure",
+        },
+    )
+    assert repeated_started.status_code == 200, repeated_started.text
+    repeated_workflow_id = workflow_id_for_query(query_id=repeated_failure_query.query_id)
+    repeated_waiting_response = restarted_client.get(
+        f"/v1/workspaces/{context.workspace_id}/research/workflows/{repeated_workflow_id}",
+        headers=headers,
+    )
+    assert repeated_waiting_response.status_code == 200, repeated_waiting_response.text
+    repeated_original = ReportDraft.model_validate_json(
+        dumps(repeated_waiting_response.json()["workflow"]["report"])
+    )
+    repeated_original_citation = repeated_original.citations[0]
+    repeated_bad_citation = repeated_original_citation.model_copy(
+        update={
+            "citation_id": citation_binding_id(
+                assertion_id=repeated_original_citation.assertion_id,
+                chunk_id=repeated_original_citation.chunk_id,
+                role=repeated_original_citation.role,
+                excerpt_hash="0" * 64,
+            ),
+            "excerpt_hash": "0" * 64,
+        }
+    )
+    repeated_candidate_one = ReportDraft.model_validate(
+        repeated_original.model_copy(
+            update={
+                "report_id": report_draft_id(
+                    run_id=repeated_original.run_id,
+                    title=repeated_original.title,
+                    version=2,
+                    assertions=repeated_original.assertions,
+                    citations=(repeated_bad_citation,),
+                ),
+                "sections": (
+                    repeated_original.sections[0].model_copy(
+                        update={"title": "First failed repair"}
+                    ),
+                ),
+                "citations": (repeated_bad_citation,),
+                "version": 2,
+            }
+        )
+    )
+    repeated_round_one = restarted_client.post(
+        f"/v1/workspaces/{context.workspace_id}/research/workflows/{repeated_workflow_id}/repairs:start",
+        headers=headers,
+        json={
+            "failure_kind": "overstrong_wording",
+            "affected_section_ids": [repeated_original.sections[0].section_id],
+            "deterministic_failure_codes": ["unsupported_claim"],
+        },
+    )
+    assert repeated_round_one.status_code == 200, repeated_round_one.text
+    repeated_round_one_id = repeated_round_one.json()["task"]["task_id"]
+    repeated_round_one_result = restarted_client.post(
+        f"/v1/workspaces/{context.workspace_id}/research/workflows/{repeated_workflow_id}/repairs/{repeated_round_one_id}:submit",
+        headers=headers,
+        json={"candidate": repeated_candidate_one.model_dump(mode="json")},
+    )
+    assert repeated_round_one_result.status_code == 200, repeated_round_one_result.text
+    assert repeated_round_one_result.json()["revalidation"]["next_action"] == (
+        "start_second_repair"
+    )
+    repeated_round_two = restarted_client.post(
+        f"/v1/workspaces/{context.workspace_id}/research/workflows/{repeated_workflow_id}/repairs:start",
+        headers=headers,
+        json={
+            "failure_kind": "unsupported_claim",
+            "affected_section_ids": [repeated_original.sections[0].section_id],
+            "deterministic_failure_codes": ["caller_value_is_ignored_for_round_two"],
+        },
+    )
+    assert repeated_round_two.status_code == 200, repeated_round_two.text
+    repeated_round_two_id = repeated_round_two.json()["task"]["task_id"]
+    repeated_candidate_two = ReportDraft.model_validate(
+        repeated_candidate_one.model_copy(
+            update={
+                "report_id": report_draft_id(
+                    run_id=repeated_original.run_id,
+                    title=repeated_original.title,
+                    version=3,
+                    assertions=repeated_original.assertions,
+                    citations=(repeated_bad_citation,),
+                ),
+                "sections": (
+                    repeated_original.sections[0].model_copy(
+                        update={"title": "Second failed repair"}
+                    ),
+                ),
+                "version": 3,
+            }
+        )
+    )
+    repeated_round_two_result = restarted_client.post(
+        f"/v1/workspaces/{context.workspace_id}/research/workflows/{repeated_workflow_id}/repairs/{repeated_round_two_id}:submit",
+        headers=headers,
+        json={"candidate": repeated_candidate_two.model_dump(mode="json")},
+    )
+    assert repeated_round_two_result.status_code == 200, repeated_round_two_result.text
+    repeated_revalidation = repeated_round_two_result.json()["revalidation"]
+    assert repeated_revalidation["next_action"] == "review_repeated_failure"
+
+    repeated_restart_services = ResearchServices.from_environment(
+        environ=environment,
+        database_conninfo=conninfo,
+        safe_mode=safe_mode,
+    )
+    repeated_restart_client = TestClient(
+        create_app(
+            research_service=ResearchFacade(repeated_restart_services),
+            require_ipc_auth=False,
+        )
+    )
+    failed_review = repeated_restart_client.get(
+        f"/v1/workspaces/{context.workspace_id}/research/workflows/{repeated_workflow_id}",
+        headers=headers,
+    )
+    assert failed_review.status_code == 200, failed_review.text
+    failed_detail = failed_review.json()["workflow"]
+    assert failed_detail["checkpoint"]["step"] == "repair_review_required"
+    assert failed_detail["checkpoint"]["report_id"] == repeated_candidate_two.report_id
+    assert failed_detail["checkpoint"]["repair_task_id"] == repeated_round_two_id
+    assert (
+        failed_detail["checkpoint"]["repair_revalidation_id"]
+        == (repeated_revalidation["revalidation_id"])
+    )
+    assert failed_detail["checkpoint"]["numerical_validation_id"] is None
+    assert failed_detail["checkpoint"]["citation_validation_id"] is None
+    assert failed_detail["checkpoint"]["lineage_validation_id"] is None
+
+    blocked_approval = repeated_restart_client.post(
+        f"/v1/workspaces/{context.workspace_id}/research/workflows/{repeated_workflow_id}:resume",
+        headers=headers,
+        json={
+            "action": "approve",
+            "rationale": "Must not approve a failed repair candidate.",
+            "decision_id": str(uuid4()),
+        },
+    )
+    assert blocked_approval.status_code == 422
+    unresolved_decision_id = uuid4()
+    unresolved_decision = {
+        "action": "mark_unresolved",
+        "rationale": "The second bounded repair still fails citation validation.",
+        "decision_id": str(unresolved_decision_id),
+    }
+    unresolved = repeated_restart_client.post(
+        f"/v1/workspaces/{context.workspace_id}/research/workflows/{repeated_workflow_id}:resume",
+        headers=headers,
+        json=unresolved_decision,
+    )
+    assert unresolved.status_code == 200, unresolved.text
+    assert unresolved.json()["checkpoint"]["step"] == "aborted"
+    repeated_unresolved = repeated_restart_client.post(
+        f"/v1/workspaces/{context.workspace_id}/research/workflows/{repeated_workflow_id}:resume",
+        headers=headers,
+        json=unresolved_decision,
+    )
+    assert repeated_unresolved.status_code == 200, repeated_unresolved.text
+    final_failed_detail = repeated_restart_client.get(
+        f"/v1/workspaces/{context.workspace_id}/research/workflows/{repeated_workflow_id}",
+        headers=headers,
+    ).json()["workflow"]
+    assert final_failed_detail["review"]["decision_id"] == str(unresolved_decision_id)
+    assert final_failed_detail["review"]["report_id"] == repeated_candidate_two.report_id
+    assert final_failed_detail["review"]["action"] == "mark_unresolved"
