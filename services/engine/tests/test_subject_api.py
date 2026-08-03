@@ -4,6 +4,7 @@ from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
+from rsi_atlas_collectors import import_fixture
 from rsi_atlas_contracts import (
     AlertLifecycle,
     ArtifactCommandContext,
@@ -14,12 +15,15 @@ from rsi_atlas_contracts import (
     SubjectAlertBinding,
     SubjectDocumentBinding,
     SubjectDocumentRole,
+    SubjectObservationAuthority,
+    SubjectObservationBinding,
     SubjectRecord,
     SubjectRelationship,
     SubjectRelationshipType,
     SubjectType,
     build_subject_alert_binding,
     build_subject_document_binding,
+    build_subject_observation_binding,
     build_subject_record,
     build_subject_relationship,
 )
@@ -77,6 +81,8 @@ class SubjectStub:
         self.documents: list[SubjectDocumentBinding] = []
         self.alerts: dict[str, object] = {}
         self.alert_bindings: list[tuple[SubjectAlertBinding, object]] = []
+        self.observations: dict[str, object] = {}
+        self.observation_bindings: list[tuple[SubjectObservationBinding, object]] = []
 
     def save_subject(self, *, subject: SubjectRecord) -> SubjectRecord:
         assert subject.context == _context()
@@ -193,6 +199,51 @@ class SubjectStub:
         assert context == _context()
         assert limit == 200
         return [item for item in self.alert_bindings if item[0].subject_id == subject_id]
+
+    def register_observation(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        subject_id: str,
+        authority: SubjectObservationAuthority,
+        observation_id: str,
+        source_subject_id: str,
+        resolution_confidence: float,
+        evidence_refs: tuple[str, ...],
+        recorded_at: datetime,
+    ) -> SubjectObservationBinding:
+        observation = self.observations[observation_id]
+        binding = build_subject_observation_binding(
+            context=context,
+            subject_id=subject_id,
+            authority=authority,
+            observation_id=observation_id,
+            observation_type=observation.header.observation_type,  # type: ignore[attr-defined]
+            source_subject_id=source_subject_id,
+            resolution_confidence=resolution_confidence,
+            evidence_refs=evidence_refs,
+            recorded_at=recorded_at,
+        )
+        if source_subject_id not in observation.header.subject_ids:  # type: ignore[attr-defined]
+            raise ValueError("source subject is absent from observation")
+        self.observation_bindings.append((binding, observation))
+        return binding
+
+    def list_bound_observations(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        subject_id: str,
+        authority: SubjectObservationAuthority,
+        limit: int,
+    ) -> list[tuple[SubjectObservationBinding, object]]:
+        assert context == _context()
+        assert limit == 200
+        return [
+            item
+            for item in self.observation_bindings
+            if item[0].subject_id == subject_id and item[0].authority is authority
+        ]
 
 
 def _registration_payload() -> dict[str, object]:
@@ -422,6 +473,87 @@ def test_subject_dossier_lists_only_exact_research_and_alert_authority() -> None
     assert alerts.json()[0]["subject_id"] == subject.subject_id
     assert alerts.json()[0]["source_subject_id"] == "instrument:btc-usd"
     assert alerts.json()[0]["status"] == "validated"
+
+
+def test_subject_dossier_registers_and_lists_exact_market_observation() -> None:
+    service = SubjectStub()
+    subject = _subject()
+    service.subjects = [subject]
+    imported = import_fixture(context=_context(), fixture_name="market_tick.json", now=NOW)
+    assert imported.observation is not None
+    observation = imported.observation
+    service.observations[observation.header.observation_id] = observation
+    client = TestClient(create_app(subject_service=service, require_ipc_auth=False))
+    payload = {
+        "authority": "market",
+        "observation_id": observation.header.observation_id,
+        "source_subject_id": "instrument:btc-usd",
+        "resolution_confidence": 1.0,
+        "evidence_refs": [observation.header.observation_id],
+        "recorded_at": NOW.isoformat().replace("+00:00", "Z"),
+    }
+
+    created = client.post(
+        f"/v1/workspaces/{WORKSPACE_ID}/subjects/{subject.subject_id}/observations",
+        headers=_headers(),
+        json=payload,
+    )
+    market = client.get(
+        f"/v1/workspaces/{WORKSPACE_ID}/subjects/{subject.subject_id}/market",
+        headers=_headers(),
+    )
+    chain = client.get(
+        f"/v1/workspaces/{WORKSPACE_ID}/subjects/{subject.subject_id}/chain",
+        headers=_headers(),
+    )
+
+    assert created.status_code == 201
+    assert created.json()["authority"] == "market"
+    assert created.json()["source_subject_id"] == "instrument:btc-usd"
+    assert market.status_code == 200
+    assert market.json()[0]["subject_id"] == subject.subject_id
+    assert market.json()[0]["venue_symbol"] == "BTC-USD"
+    assert market.json()[0]["last"] == "64000.50"
+    assert chain.status_code == 200
+    assert chain.json() == []
+
+    imported_chain = import_fixture(context=_context(), fixture_name="bitcoin_block.json", now=NOW)
+    assert imported_chain.observation is not None
+    chain_observation = imported_chain.observation
+    service.observations[chain_observation.header.observation_id] = chain_observation
+    created_chain = client.post(
+        f"/v1/workspaces/{WORKSPACE_ID}/subjects/{subject.subject_id}/observations",
+        headers=_headers(),
+        json={
+            "authority": "chain",
+            "observation_id": chain_observation.header.observation_id,
+            "source_subject_id": "asset:btc",
+            "resolution_confidence": 1.0,
+            "evidence_refs": [chain_observation.header.observation_id],
+            "recorded_at": NOW.isoformat().replace("+00:00", "Z"),
+        },
+    )
+    listed_chain = client.get(
+        f"/v1/workspaces/{WORKSPACE_ID}/subjects/{subject.subject_id}/chain",
+        headers=_headers(),
+    )
+    assert created_chain.status_code == 201
+    assert listed_chain.status_code == 200
+    assert listed_chain.json()[0]["network"] == "regtest"
+    assert listed_chain.json()[0]["height"] == 100
+
+    mismatch = client.post(
+        f"/v1/workspaces/{WORKSPACE_ID}/subjects/{subject.subject_id}/observations",
+        headers=_headers(),
+        json={**payload, "authority": "chain"},
+    )
+    assert mismatch.status_code == 422
+    coercion = client.post(
+        f"/v1/workspaces/{WORKSPACE_ID}/subjects/{subject.subject_id}/observations",
+        headers=_headers(),
+        json={**payload, "resolution_confidence": "1.0"},
+    )
+    assert coercion.status_code == 422
 
 
 def test_subject_dossier_authority_requires_registered_subject_and_sanitizes_failure() -> None:

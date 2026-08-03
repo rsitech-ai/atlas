@@ -28,6 +28,12 @@ struct SubjectRegistryClientTests {
             if request.url?.path.hasSuffix("/alerts") == true {
                 return (subjectAlertFixtureData(), try subjectResponse(for: request))
             }
+            if request.url?.path.hasSuffix("/market") == true {
+                return (subjectMarketFixtureData(), try subjectResponse(for: request))
+            }
+            if request.url?.path.hasSuffix("/chain") == true {
+                return (subjectChainFixtureData(), try subjectResponse(for: request))
+            }
             #expect(
                 request.url?.path.hasSuffix(
                     "/subjects/subject:55555555555545558555555555555555/relationships"
@@ -58,6 +64,16 @@ struct SubjectRegistryClientTests {
         }
         #expect(alerts.map(\.status) == [.validated])
         #expect(alerts.map(\.severity) == [.high])
+        guard case let .available(market) = snapshot.market else {
+            Issue.record("Expected subject market authority")
+            return
+        }
+        #expect(market.map(\.last) == ["64000.50"])
+        guard case let .available(chain) = snapshot.chain else {
+            Issue.record("Expected subject chain authority")
+            return
+        }
+        #expect(chain.map(\.height) == [20_000_000])
     }
 
     @Test
@@ -97,6 +113,8 @@ struct SubjectRegistryClientTests {
         #expect(snapshot.documents == .unavailable)
         #expect(snapshot.research == .unavailable)
         #expect(snapshot.alerts == .unavailable)
+        #expect(snapshot.market == .unavailable)
+        #expect(snapshot.chain == .unavailable)
 
         let cancelled = SubjectRegistryClient(identity: subjectIdentity) { _ in
             throw URLError(.cancelled)

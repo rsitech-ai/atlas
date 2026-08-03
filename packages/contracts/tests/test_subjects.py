@@ -7,15 +7,19 @@ from rsi_atlas_contracts import (
     ArtifactCommandContext,
     ChainIdentifier,
     ExternalIdentifier,
+    ObservationPayloadKind,
     ResolutionDecision,
     SubjectAlertBinding,
     SubjectDocumentBinding,
     SubjectDocumentRole,
+    SubjectObservationAuthority,
+    SubjectObservationBinding,
     SubjectRecord,
     SubjectRelationshipType,
     SubjectType,
     build_subject_alert_binding,
     build_subject_document_binding,
+    build_subject_observation_binding,
     build_subject_record,
     build_subject_relationship,
 )
@@ -251,3 +255,52 @@ def test_subject_alert_binding_freezes_canonical_and_source_authority() -> None:
     tampered["source_subject_id"] = "instrument:eth-usd"
     with pytest.raises(ValidationError, match="identifier"):
         SubjectAlertBinding.model_validate(tampered)
+
+
+def test_subject_observation_binding_freezes_category_and_source_authority() -> None:
+    binding = build_subject_observation_binding(
+        context=CONTEXT,
+        subject_id="subject:" + ("5" * 32),
+        authority=SubjectObservationAuthority.MARKET,
+        observation_id="observation:" + ("a" * 64),
+        observation_type=ObservationPayloadKind.MARKET_TICK,
+        source_subject_id="instrument:btc-usd",
+        resolution_confidence=1.0,
+        evidence_refs=("observation:" + ("a" * 64),),
+        recorded_at=NOW,
+    )
+
+    assert binding.binding_id.startswith("subjectobservation:")
+    assert binding.authority is SubjectObservationAuthority.MARKET
+    assert binding.source_subject_id == "instrument:btc-usd"
+
+    tampered = binding.model_dump()
+    tampered["source_subject_id"] = "instrument:eth-usd"
+    with pytest.raises(ValidationError, match="identifier"):
+        SubjectObservationBinding.model_validate(tampered)
+
+
+@pytest.mark.parametrize(
+    ("authority", "observation_type"),
+    [
+        (SubjectObservationAuthority.MARKET, ObservationPayloadKind.EVM_BLOCK),
+        (SubjectObservationAuthority.CHAIN, ObservationPayloadKind.MARKET_TICK),
+        (SubjectObservationAuthority.CHAIN, ObservationPayloadKind.GOVERNANCE_PROPOSAL),
+    ],
+)
+def test_subject_observation_binding_rejects_category_type_drift(
+    authority: SubjectObservationAuthority,
+    observation_type: ObservationPayloadKind,
+) -> None:
+    with pytest.raises(ValidationError, match="authority"):
+        build_subject_observation_binding(
+            context=CONTEXT,
+            subject_id="subject:" + ("5" * 32),
+            authority=authority,
+            observation_id="observation:" + ("a" * 64),
+            observation_type=observation_type,
+            source_subject_id="instrument:btc-usd",
+            resolution_confidence=1.0,
+            evidence_refs=("observation:" + ("a" * 64),),
+            recorded_at=NOW,
+        )

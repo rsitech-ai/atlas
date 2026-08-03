@@ -3,13 +3,18 @@ from types import SimpleNamespace
 from uuid import UUID
 
 import pytest
+from rsi_atlas_collectors import import_fixture
 from rsi_atlas_contracts import (
     AlertLifecycle,
     ArtifactCommandContext,
     MaterialityOutcome,
+    SubjectObservationAuthority,
+    build_subject_observation_binding,
 )
 from rsi_atlas_engine.subject_projection import (
     build_subject_alert_projection,
+    build_subject_chain_projection,
+    build_subject_market_projection,
     build_subject_research_projection,
 )
 from rsi_atlas_research import WorkflowStep
@@ -159,6 +164,95 @@ def test_subject_alert_projection_filters_exact_canonical_scope() -> None:
         "change_summary": "Price crossed the configured threshold.",
         "affected_report_ids": ["report:" + ("c" * 64)],
     }
+
+
+def test_subject_market_projection_preserves_exact_decimal_market_values() -> None:
+    imported = import_fixture(context=_context(), fixture_name="market_tick.json", now=NOW)
+    assert imported.observation is not None
+    observation = imported.observation
+    binding = build_subject_observation_binding(
+        context=_context(),
+        subject_id=SUBJECT_ID,
+        authority=SubjectObservationAuthority.MARKET,
+        observation_id=observation.header.observation_id,
+        observation_type=observation.header.observation_type,
+        source_subject_id="instrument:btc-usd",
+        resolution_confidence=1.0,
+        evidence_refs=(observation.header.observation_id,),
+        recorded_at=NOW,
+    )
+
+    projection = build_subject_market_projection(
+        context=_context(),
+        subject_id=SUBJECT_ID,
+        bound_observations=((binding, observation),),
+    )
+
+    assert len(projection) == 1
+    record = projection[0]
+    assert record.subject_id == SUBJECT_ID
+    assert record.source_subject_id == "instrument:btc-usd"
+    assert (record.venue, record.venue_symbol, record.instrument_type) == (
+        "fixture",
+        "BTC-USD",
+        "spot",
+    )
+    assert (record.bid, record.ask, record.last, record.quote) == (
+        "64000.00",
+        "64001.00",
+        "64000.50",
+        "USD",
+    )
+
+
+@pytest.mark.parametrize(
+    ("fixture_name", "network", "height", "measurement_name", "measurement_value"),
+    [
+        ("bitcoin_block.json", "regtest", 100, "fee_rate_sat_vb", "12.5"),
+        ("evm_block.json", "evm:1", 20_000_000, "gas_used", "15000000"),
+        ("solana_slot.json", "localnet", 1_234_567, "fee_lamports", "5000"),
+    ],
+)
+def test_subject_chain_projection_preserves_pin_and_measurement(
+    fixture_name: str,
+    network: str,
+    height: int,
+    measurement_name: str,
+    measurement_value: str,
+) -> None:
+    imported = import_fixture(context=_context(), fixture_name=fixture_name, now=NOW)
+    assert imported.observation is not None
+    observation = imported.observation
+    binding = build_subject_observation_binding(
+        context=_context(),
+        subject_id=SUBJECT_ID,
+        authority=SubjectObservationAuthority.CHAIN,
+        observation_id=observation.header.observation_id,
+        observation_type=observation.header.observation_type,
+        source_subject_id=observation.header.subject_ids[0],
+        resolution_confidence=1.0,
+        evidence_refs=(observation.header.observation_id,),
+        recorded_at=NOW,
+    )
+
+    projection = build_subject_chain_projection(
+        context=_context(),
+        subject_id=SUBJECT_ID,
+        bound_observations=((binding, observation),),
+    )
+
+    assert len(projection) == 1
+    record = projection[0]
+    assert (record.network, record.height, record.transaction_count) == (
+        network,
+        height,
+        observation.payload.tx_count,
+    )
+    assert (record.measurement_name, record.measurement_value) == (
+        measurement_name,
+        measurement_value,
+    )
+    assert record.block_reference
 
 
 @pytest.mark.parametrize(

@@ -15,7 +15,9 @@ struct SubjectRegistryStoreTests {
             relationships: .empty,
             documents: .empty,
             research: .empty,
-            alerts: .empty
+            alerts: .empty,
+            market: .empty,
+            chain: .empty
         )
         let loader = ControlledSubjectLoader()
         let store = SubjectRegistryStore(loader: loader)
@@ -55,7 +57,9 @@ struct SubjectRegistryStoreTests {
             relationships: .empty,
             documents: .empty,
             research: .empty,
-            alerts: .empty
+            alerts: .empty,
+            market: .empty,
+            chain: .empty
         )
         let loader = ControlledSubjectLoader()
         let store = SubjectRegistryStore(loader: loader)

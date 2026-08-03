@@ -37,6 +37,7 @@ from rsi_atlas_storage.subject_repository import (
     SubjectConflictError,
     SubjectDocumentEndpointError,
     SubjectIntegrityError,
+    SubjectObservationEndpointError,
     SubjectRelationshipEndpointError,
     SubjectRepository,
 )
@@ -77,6 +78,7 @@ __all__ = [
     "SubjectConflictError",
     "SubjectDocumentEndpointError",
     "SubjectIntegrityError",
+    "SubjectObservationEndpointError",
     "SubjectRelationshipEndpointError",
     "SubjectRepository",
     "WorkflowRepository",

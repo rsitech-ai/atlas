@@ -24,6 +24,18 @@ public enum SubjectAlertEvidence: Sendable, Equatable {
     case unavailable
 }
 
+public enum SubjectMarketEvidence: Sendable, Equatable {
+    case empty
+    case available([SubjectMarketRecord])
+    case unavailable
+}
+
+public enum SubjectChainEvidence: Sendable, Equatable {
+    case empty
+    case available([SubjectChainRecord])
+    case unavailable
+}
+
 public struct SubjectRegistrySnapshot: Sendable, Equatable {
     public let subjects: [SubjectRecord]
     public let selectedSubjectID: String?
@@ -31,6 +43,8 @@ public struct SubjectRegistrySnapshot: Sendable, Equatable {
     public let documents: SubjectDocumentEvidence
     public let research: SubjectResearchEvidence
     public let alerts: SubjectAlertEvidence
+    public let market: SubjectMarketEvidence
+    public let chain: SubjectChainEvidence
 
     public init(
         subjects: [SubjectRecord],
@@ -38,7 +52,9 @@ public struct SubjectRegistrySnapshot: Sendable, Equatable {
         relationships: SubjectRelationshipEvidence,
         documents: SubjectDocumentEvidence,
         research: SubjectResearchEvidence,
-        alerts: SubjectAlertEvidence
+        alerts: SubjectAlertEvidence,
+        market: SubjectMarketEvidence,
+        chain: SubjectChainEvidence
     ) {
         self.subjects = subjects
         self.selectedSubjectID = selectedSubjectID
@@ -46,6 +62,8 @@ public struct SubjectRegistrySnapshot: Sendable, Equatable {
         self.documents = documents
         self.research = research
         self.alerts = alerts
+        self.market = market
+        self.chain = chain
     }
 
     public var selectedSubject: SubjectRecord? {
@@ -100,7 +118,9 @@ public struct SubjectRegistryClient: SubjectRegistryLoading {
                 relationships: .empty,
                 documents: .empty,
                 research: .empty,
-                alerts: .empty
+                alerts: .empty,
+                market: .empty,
+                chain: .empty
             )
         }
         guard subjects.allSatisfy({ scoped($0.context) }) else {
@@ -183,13 +203,49 @@ public struct SubjectRegistryClient: SubjectRegistryLoading {
         } catch {
             alerts = .unavailable
         }
+        let market: SubjectMarketEvidence
+        do {
+            let records: [SubjectMarketRecord] = try await load(
+                path: "v1/workspaces/\(workspacePath)/subjects/\(selectedID)/market"
+            )
+            guard records.count <= 200,
+                  Set(records.map(\.observationID)).count == records.count,
+                  records.allSatisfy({ scoped($0.context) && $0.subjectID == selectedID })
+            else {
+                throw EngineClientError.incompatibleContract
+            }
+            market = records.isEmpty ? .empty : .available(records)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            market = .unavailable
+        }
+        let chain: SubjectChainEvidence
+        do {
+            let records: [SubjectChainRecord] = try await load(
+                path: "v1/workspaces/\(workspacePath)/subjects/\(selectedID)/chain"
+            )
+            guard records.count <= 200,
+                  Set(records.map(\.observationID)).count == records.count,
+                  records.allSatisfy({ scoped($0.context) && $0.subjectID == selectedID })
+            else {
+                throw EngineClientError.incompatibleContract
+            }
+            chain = records.isEmpty ? .empty : .available(records)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            chain = .unavailable
+        }
         return SubjectRegistrySnapshot(
             subjects: subjects,
             selectedSubjectID: selectedID,
             relationships: relationships,
             documents: documents,
             research: research,
-            alerts: alerts
+            alerts: alerts,
+            market: market,
+            chain: chain
         )
     }
 

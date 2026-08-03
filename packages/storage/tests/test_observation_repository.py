@@ -11,12 +11,21 @@ from uuid import uuid4
 
 import pytest
 from rsi_atlas_collectors import import_fixture, mark_orphaned
-from rsi_atlas_contracts import ArtifactCommandContext, ProviderQualityState
+from rsi_atlas_contracts import (
+    ArtifactCommandContext,
+    ProviderQualityState,
+    ResolutionDecision,
+    SubjectObservationAuthority,
+    SubjectType,
+    build_subject_record,
+)
 from rsi_atlas_storage import (
     DatabaseSettings,
     MigrationRunner,
     ObservationRepository,
     PostgresDatabase,
+    SubjectObservationEndpointError,
+    SubjectRepository,
 )
 
 
@@ -141,3 +150,66 @@ def test_list_recent_is_bounded_newest_first_and_workspace_scoped(
     assert repo.list_recent(context=other_context, limit=2)[0]["context"]["workspace_id"] == str(
         other_context.workspace_id
     )
+
+
+def test_subject_observation_binding_preserves_canonical_and_source_authority(
+    postgres_database: PostgresDatabase,
+) -> None:
+    now = datetime(2026, 8, 3, 21, 0, tzinfo=UTC)
+    context = _context()
+    subject = build_subject_record(
+        context=context,
+        subject_uuid=uuid4(),
+        subject_type=SubjectType.MARKET,
+        canonical_name="Bitcoin spot market",
+        aliases=(),
+        external_identifiers=(),
+        chain_identifiers=(),
+        valid_from=now,
+        resolution_decision=ResolutionDecision.ANALYST_CONFIRMED,
+        resolution_confidence=1.0,
+        resolution_evidence_refs=("sha256:" + ("a" * 64),),
+        recorded_at=now,
+    )
+    subjects = SubjectRepository(postgres_database)
+    subjects.save_subject(subject=subject)
+    imported = import_fixture(context=context, fixture_name="market_tick.json", now=now)
+    assert imported.observation is not None
+    observations = ObservationRepository(postgres_database)
+    observations.save_envelope(
+        envelope=imported.envelope,
+        payload=loads(imported.payload_bytes.decode("utf-8")),
+    )
+    observations.save_observation(observation=imported.observation)
+
+    binding = subjects.register_observation(
+        context=context,
+        subject_id=subject.subject_id,
+        authority=SubjectObservationAuthority.MARKET,
+        observation_id=imported.observation.header.observation_id,
+        source_subject_id="instrument:btc-usd",
+        resolution_confidence=1.0,
+        evidence_refs=(imported.observation.header.observation_id,),
+        recorded_at=now,
+    )
+    listed = subjects.list_bound_observations(
+        context=context,
+        subject_id=subject.subject_id,
+        authority=SubjectObservationAuthority.MARKET,
+        limit=10,
+    )
+
+    assert binding.source_subject_id in imported.observation.header.subject_ids
+    assert listed == [(binding, imported.observation)]
+
+    with pytest.raises(SubjectObservationEndpointError, match="authority"):
+        subjects.register_observation(
+            context=context,
+            subject_id=subject.subject_id,
+            authority=SubjectObservationAuthority.CHAIN,
+            observation_id=imported.observation.header.observation_id,
+            source_subject_id="instrument:btc-usd",
+            resolution_confidence=1.0,
+            evidence_refs=(imported.observation.header.observation_id,),
+            recorded_at=now,
+        )

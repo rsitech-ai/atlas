@@ -83,6 +83,34 @@ struct SubjectRegistryDecodingTests {
             try SubjectRecord.decoder.decode([SubjectAlertRecord].self, from: Data(unknown.utf8))
         }
     }
+
+    @Test
+    func decodesStrictSubjectMarketAndChainProjections() throws {
+        let market = try SubjectRecord.decoder.decode(
+            [SubjectMarketRecord].self,
+            from: subjectMarketFixtureData()
+        )
+        let chain = try SubjectRecord.decoder.decode(
+            [SubjectChainRecord].self,
+            from: subjectChainFixtureData()
+        )
+
+        #expect(market.first?.venueSymbol == "BTC-USD")
+        #expect(market.first?.last == "64000.50")
+        #expect(market.first?.quality == .valid)
+        #expect(chain.first?.network == "evm:1")
+        #expect(chain.first?.height == 20_000_000)
+        #expect(chain.first?.measurementName == .gasUsed)
+
+        let unknown = String(decoding: subjectMarketFixtureData(), as: UTF8.self)
+            .replacingOccurrences(
+                of: "\"observation_id\":",
+                with: "\"unexpected\":true,\"observation_id\":"
+            )
+        #expect(throws: DecodingError.self) {
+            try SubjectRecord.decoder.decode([SubjectMarketRecord].self, from: Data(unknown.utf8))
+        }
+    }
 }
 
 func subjectFixtureData() throws -> Data {
@@ -170,6 +198,72 @@ func subjectAlertFixtureData() -> Data {
           "event_time":"2026-08-03T17:59:00Z",
           "change_summary":"Price crossed the configured threshold.",
           "affected_report_ids":["report:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"]
+        }]
+        """.utf8
+    )
+}
+
+func subjectMarketFixtureData() -> Data {
+    Data(
+        """
+        [{
+          "schema_version":"1.0.0",
+          "context":{
+            "tenant_id":"11111111-1111-4111-8111-111111111111",
+            "workspace_id":"22222222-2222-4222-8222-222222222222",
+            "actor_id":"33333333-3333-4333-8333-333333333333",
+            "trace_id":"44444444-4444-4444-8444-444444444444"
+          },
+          "subject_id":"subject:55555555555545558555555555555555",
+          "source_subject_id":"instrument:btc-usd",
+          "observation_id":"observation:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "observation_type":"market_tick",
+          "source_family":"market",
+          "quality":"valid",
+          "provider_quality":"single_source",
+          "event_time":"2026-08-03T17:59:00Z",
+          "available_time":"2026-08-03T18:00:00Z",
+          "venue":"fixture",
+          "venue_symbol":"BTC-USD",
+          "base":"BTC",
+          "quote":"USD",
+          "instrument_type":"spot",
+          "sequence":42,
+          "bid":"64000.00",
+          "ask":"64001.00",
+          "last":"64000.50"
+        }]
+        """.utf8
+    )
+}
+
+func subjectChainFixtureData() -> Data {
+    Data(
+        """
+        [{
+          "schema_version":"1.0.0",
+          "context":{
+            "tenant_id":"11111111-1111-4111-8111-111111111111",
+            "workspace_id":"22222222-2222-4222-8222-222222222222",
+            "actor_id":"33333333-3333-4333-8333-333333333333",
+            "trace_id":"44444444-4444-4444-8444-444444444444"
+          },
+          "subject_id":"subject:55555555555545558555555555555555",
+          "source_subject_id":"protocol:uniswap",
+          "observation_id":"observation:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "observation_type":"evm_block",
+          "source_family":"evm",
+          "quality":"valid",
+          "provider_quality":"single_source",
+          "event_time":"2026-08-03T17:59:00Z",
+          "available_time":"2026-08-03T18:00:00Z",
+          "finality":"finalized",
+          "network":"evm:1",
+          "height":20000000,
+          "block_reference":"0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "transaction_count":120,
+          "measurement_name":"gas_used",
+          "measurement_value":"15000000"
         }]
         """.utf8
     )
