@@ -382,12 +382,16 @@
       "requirement": "Exact EVM, Solana, and Bitcoin identifier lookup works.",
       "status": "not_proven",
       "evidence_refs": [
-        "docs/acceptance-matrix.md"
+        "docs/acceptance-matrix.md",
+        "packages/retrieval/tests/test_hybrid_search.py",
+        "docs/verification/2026-08-03-retrieval-qualification-audit.md"
       ],
-      "automated_evidence": [],
+      "automated_evidence": [
+        "Active-publication exact retrieval and exact-hit coverage are tested for EVM addresses only."
+      ],
       "runtime_evidence": [],
       "artifact_evidence": [],
-      "next_action": "Implement or audit criterion 25, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "next_action": "Implement and qualify Solana and Bitcoin identifier extraction/index lookup alongside EVM, then capture runtime and signed-artifact evidence.",
       "owner_gate": null
     },
     {
@@ -421,12 +425,16 @@
       "requirement": "Dense, lexical, exact, structured, edge, time-series, and chain-snapshot retrieval operate.",
       "status": "not_proven",
       "evidence_refs": [
-        "docs/acceptance-matrix.md"
+        "docs/acceptance-matrix.md",
+        "packages/retrieval/tests/test_hybrid_search.py",
+        "docs/verification/2026-08-03-retrieval-qualification-audit.md"
       ],
-      "automated_evidence": [],
+      "automated_evidence": [
+        "Dense document, PostgreSQL lexical, and EVM exact planes operate against active publications; the other normative planes are absent."
+      ],
       "runtime_evidence": [],
       "artifact_evidence": [],
-      "next_action": "Implement or audit criterion 28, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "next_action": "Implement structured, evidence-edge, time-series, chain-snapshot, development, and calculation retrieval with qualified runtime evidence.",
       "owner_gate": null
     },
     {
@@ -460,12 +468,16 @@
       "requirement": "Fusion component ranks are inspectable.",
       "status": "not_proven",
       "evidence_refs": [
-        "docs/acceptance-matrix.md"
+        "docs/acceptance-matrix.md",
+        "packages/retrieval/tests/test_fusion_packet.py",
+        "docs/verification/2026-08-03-retrieval-qualification-audit.md"
       ],
-      "automated_evidence": [],
+      "automated_evidence": [
+        "Every fused item retains deterministic fusion rank plus each contributing data plane, raw score, and source rank."
+      ],
       "runtime_evidence": [],
       "artifact_evidence": [],
-      "next_action": "Implement or audit criterion 31, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "next_action": "Expose component weights, filters, exclusions, and version preference in native/replay views and verify them in the signed artifact.",
       "owner_gate": null
     },
     {
@@ -473,12 +485,16 @@
       "requirement": "Local cross-encoder reranking works.",
       "status": "not_proven",
       "evidence_refs": [
-        "docs/acceptance-matrix.md"
+        "docs/acceptance-matrix.md",
+        "packages/retrieval/src/rsi_atlas_retrieval/rerank.py",
+        "docs/verification/2026-08-03-retrieval-qualification-audit.md"
       ],
-      "automated_evidence": [],
+      "automated_evidence": [
+        "Only deterministic lexical-overlap post-reranking exists; this is explicit negative evidence and is not a cross-encoder."
+      ],
       "runtime_evidence": [],
       "artifact_evidence": [],
-      "next_action": "Implement or audit criterion 32, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "next_action": "Select, pin, resource-qualify, and evaluate a local cross-encoder on labelled retrieval holdouts before runtime promotion.",
       "owner_gate": null
     },
     {
@@ -525,12 +541,17 @@
       "requirement": "Insufficient evidence produces honest abstention.",
       "status": "not_proven",
       "evidence_refs": [
-        "docs/acceptance-matrix.md"
+        "docs/acceptance-matrix.md",
+        "packages/retrieval/tests/test_fusion_packet.py",
+        "packages/retrieval/tests/test_hybrid_search.py",
+        "docs/verification/2026-08-03-retrieval-qualification-audit.md"
       ],
-      "automated_evidence": [],
+      "automated_evidence": [
+        "No active evidence and exact lookup without an exact component deterministically return typed abstention or missing coverage."
+      ],
       "runtime_evidence": [],
       "artifact_evidence": [],
-      "next_action": "Implement or audit criterion 36, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "next_action": "Qualify abstention on labelled sealed cases and exercise its full native rendering and replay in the signed artifact.",
       "owner_gate": null
     },
     {
@@ -551,12 +572,17 @@
       "requirement": "Retrieval works in degraded mode without vector or large-model services.",
       "status": "not_proven",
       "evidence_refs": [
-        "docs/acceptance-matrix.md"
+        "docs/acceptance-matrix.md",
+        "packages/retrieval/tests/test_fusion_packet.py",
+        "services/engine/tests/test_research_api.py",
+        "docs/verification/2026-08-03-retrieval-qualification-audit.md"
       ],
-      "automated_evidence": [],
+      "automated_evidence": [
+        "Expected Safe Mode or embedding unavailability skips dense generation, continues lexical/exact retrieval, and records partial coverage plus missing evidence; unexpected defects propagate."
+      ],
       "runtime_evidence": [],
       "artifact_evidence": [],
-      "next_action": "Implement or audit criterion 38, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "next_action": "Runtime-prove missing vector index, reranker, large model, stale structured data, and missing chain snapshot behavior in the signed artifact.",
       "owner_gate": null
     },
     {
@@ -564,12 +590,16 @@
       "requirement": "Frozen-snapshot exact and comparative replay work.",
       "status": "not_proven",
       "evidence_refs": [
-        "docs/acceptance-matrix.md"
+        "docs/acceptance-matrix.md",
+        "packages/retrieval/tests/test_hybrid_search.py",
+        "docs/verification/2026-08-03-retrieval-qualification-audit.md"
       ],
-      "automated_evidence": [],
+      "automated_evidence": [
+        "Replay metadata pins query, plan, cutoff, fusion configuration, packet/outcome, and code-version identities, but replay execution is absent."
+      ],
       "runtime_evidence": [],
       "artifact_evidence": [],
-      "next_action": "Implement or audit criterion 39, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "next_action": "Implement stored-candidate exact replay plus recomputed and comparative replay against frozen data, then capture native and signed-artifact evidence.",
       "owner_gate": null
     },
     {

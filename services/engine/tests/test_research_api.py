@@ -50,6 +50,7 @@ from rsi_atlas_engine.research_projection import (
     ResearchProjectionService,
     ResearchWorkflowDetail,
 )
+from rsi_atlas_ingestion.embedding import EmbeddingError
 from rsi_atlas_recovery import SafeModeBlocked, SafeModeController, SafeModeStore
 from rsi_atlas_research.workflow import (
     WorkflowAttempt,
@@ -57,6 +58,7 @@ from rsi_atlas_research.workflow import (
     WorkflowStep,
     workflow_id_for_query,
 )
+from rsi_atlas_retrieval import DenseQueryUnavailable
 from rsi_atlas_storage.retrieval_research_repository import (
     ReviewDecisionConflictError,
 )
@@ -1465,3 +1467,38 @@ def test_lazy_embedder_initializes_once_under_concurrent_first_use(tmp_path: Pat
         assert [future.result(timeout=2) for future in futures] == [(1.0,)] * 8
 
     assert resolver_calls == 1
+
+
+def test_lazy_embedder_translates_expected_model_unavailability_for_degraded_retrieval(
+    tmp_path: Path,
+) -> None:
+    controller = SafeModeController(SafeModeStore(tmp_path / "runtime"))
+    controller.enter(reason="recovery validation", entered_at=NOW)
+
+    def resolver():
+        raise AssertionError("safe mode must block model resolution")
+
+    embedder = research_module._LazySafeModeEmbedder(  # type: ignore[attr-defined]
+        safe_mode=controller,
+        resolver=resolver,
+    )
+
+    with pytest.raises(DenseQueryUnavailable, match="dense_query_embedding_unavailable"):
+        embedder.embed_text("btc")
+
+
+def test_lazy_embedder_does_not_hide_invalid_model_output(tmp_path: Path) -> None:
+    controller = SafeModeController(SafeModeStore(tmp_path / "runtime"))
+
+    class BrokenEmbedder:
+        def embed_text(self, text: str) -> tuple[float, ...]:
+            del text
+            raise EmbeddingError("onnx output dimension mismatch")
+
+    embedder = research_module._LazySafeModeEmbedder(  # type: ignore[attr-defined]
+        safe_mode=controller,
+        resolver=BrokenEmbedder,
+    )
+
+    with pytest.raises(EmbeddingError, match="onnx output dimension mismatch"):
+        embedder.embed_text("btc")

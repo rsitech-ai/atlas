@@ -21,8 +21,9 @@ from rsi_atlas_contracts import (
     SafeModeCapability,
     SpecialistFinding,
 )
+from rsi_atlas_ingestion.embedding import OfflineArtifactUnavailable
 from rsi_atlas_ingestion.embedding.resolve import Embedder, resolve_embedder
-from rsi_atlas_recovery import SafeModeController
+from rsi_atlas_recovery import SafeModeBlocked, SafeModeController
 from rsi_atlas_research import (
     PostgresWorkflowStore,
     ResearchOrchestrator,
@@ -32,7 +33,7 @@ from rsi_atlas_research import (
     WorkflowInterrupted,
     WorkflowStep,
 )
-from rsi_atlas_retrieval import HybridRetrievalService
+from rsi_atlas_retrieval import DenseQueryUnavailable, HybridRetrievalService
 from rsi_atlas_storage import (
     DatabaseSettings,
     DocumentProcessingRepository,
@@ -72,15 +73,18 @@ class _LazySafeModeEmbedder:
         self._embedder: Embedder | None = None
 
     def embed_text(self, text: str) -> tuple[float, ...]:
-        self._safe_mode.require(SafeModeCapability.MODELS)
-        embedder = self._embedder
-        if embedder is None:
-            with self._lock:
-                self._safe_mode.require(SafeModeCapability.MODELS)
-                if self._embedder is None:
-                    self._embedder = self._resolver()
-                embedder = self._embedder
-        return embedder.embed_text(text)
+        try:
+            self._safe_mode.require(SafeModeCapability.MODELS)
+            embedder = self._embedder
+            if embedder is None:
+                with self._lock:
+                    self._safe_mode.require(SafeModeCapability.MODELS)
+                    if self._embedder is None:
+                        self._embedder = self._resolver()
+                    embedder = self._embedder
+            return embedder.embed_text(text)
+        except (OfflineArtifactUnavailable, SafeModeBlocked) as error:
+            raise DenseQueryUnavailable("dense_query_embedding_unavailable") from error
 
 
 @dataclass(frozen=True, slots=True)
