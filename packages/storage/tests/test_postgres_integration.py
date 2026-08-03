@@ -20,10 +20,17 @@ from psycopg.types.json import Jsonb
 from rsi_atlas_contracts import (
     ArtifactCommandContext,
     ArtifactIntegrityError,
+    CalculationInput,
+    CalculationOperation,
+    CitationBinding,
+    CitationRole,
     CoverageCell,
     CoverageStatus,
     DataCutoffManifest,
     QueryFamily,
+    ReportNumberBinding,
+    ReportNumberSource,
+    ResearchAssertion,
     ResearchQuery,
     RetrievalAbstention,
     RetrievalDataPlane,
@@ -34,11 +41,20 @@ from rsi_atlas_contracts import (
     RetrievalStep,
     ReviewAction,
     ReviewDecision,
+    calculation_input_id,
+    citation_binding_id,
     data_cutoff_manifest_hash,
+    report_number_binding_id,
+    research_assertion_id,
     research_query_hash,
     retrieval_plan_hash,
     retrieval_run_id,
     retrieval_snapshot_hash,
+)
+from rsi_atlas_research import (
+    DeterministicCalculator,
+    ReportGate,
+    ReportNumericalValidator,
 )
 from rsi_atlas_storage import (
     ArtifactRepository,
@@ -49,6 +65,8 @@ from rsi_atlas_storage import (
     PostgresDatabase,
 )
 from rsi_atlas_storage.retrieval_research_repository import (
+    NumericalValidationConflictError,
+    NumericalValidationIntegrityError,
     RetrievalResearchRepository,
     RetrievalRunConflictError,
     RetrievalRunIntegrityError,
@@ -1264,7 +1282,14 @@ def test_research_artifact_tables_install_append_only_triggers(
             JOIN pg_class AS relation ON relation.oid = trigger.tgrelid
             JOIN pg_namespace AS namespace ON namespace.oid = relation.relnamespace
             WHERE namespace.nspname = 'atlas_research'
-              AND relation.relname IN ('research_runs', 'report_drafts', 'review_decisions')
+              AND relation.relname IN (
+                  'research_runs',
+                  'report_drafts',
+                  'review_decisions',
+                  'calculation_manifests',
+                  'report_numerical_validations',
+                  'report_numerical_calculations'
+              )
               AND NOT trigger.tgisinternal
             """
         ).fetchall()
@@ -1276,6 +1301,24 @@ def test_research_artifact_tables_install_append_only_triggers(
         ("report_drafts", "report_drafts_reject_truncate"),
         ("review_decisions", "review_decisions_are_append_only"),
         ("review_decisions", "review_decisions_reject_truncate"),
+        ("calculation_manifests", "calculation_manifests_are_append_only"),
+        ("calculation_manifests", "calculation_manifests_reject_truncate"),
+        (
+            "report_numerical_validations",
+            "report_numerical_validations_are_append_only",
+        ),
+        (
+            "report_numerical_validations",
+            "report_numerical_validations_reject_truncate",
+        ),
+        (
+            "report_numerical_calculations",
+            "report_numerical_calculations_are_append_only",
+        ),
+        (
+            "report_numerical_calculations",
+            "report_numerical_calculations_reject_truncate",
+        ),
     }
     assert expected <= {(str(row[0]), str(row[1])) for row in rows}
 
@@ -1293,6 +1336,171 @@ def test_exact_replay_returns_typed_stored_result_with_workspace_isolation(
 
     other_workspace = context.model_copy(update={"workspace_id": uuid4()})
     assert repository.replay_exact(context=other_workspace, run_id=result.run_id) is None
+
+
+def test_numerical_validation_is_atomic_replayable_and_workspace_isolated(
+    postgres_database: PostgresDatabase,
+) -> None:
+    context = _context()
+    snapshot = _retrieval_snapshot(context=context)
+    repository = RetrievalResearchRepository(postgres_database)
+    repository.save_run(context=context, snapshot=snapshot)
+
+    statement = "Treasury increased 25% at the frozen cutoff."
+    chunk_id = "chunk:" + ("3" * 64)
+    finding_id = "finding:" + ("4" * 64)
+    assertion_id = research_assertion_id(
+        run_id=snapshot.result.run_id,
+        finding_id=finding_id,
+        statement=statement,
+        supporting_chunk_ids=(chunk_id,),
+    )
+    assertion = ResearchAssertion(
+        assertion_id=assertion_id,
+        run_id=snapshot.result.run_id,
+        finding_id=finding_id,
+        statement=statement,
+        supporting_chunk_ids=(chunk_id,),
+        confidence=0.9,
+    )
+    excerpt_hash = "5" * 64
+    citation = CitationBinding(
+        citation_id=citation_binding_id(
+            assertion_id=assertion_id,
+            chunk_id=chunk_id,
+            role=CitationRole.DIRECT_SUPPORT,
+            excerpt_hash=excerpt_hash,
+        ),
+        assertion_id=assertion_id,
+        chunk_id=chunk_id,
+        role=CitationRole.DIRECT_SUPPORT,
+        excerpt_hash=excerpt_hash,
+        locator="page:1",
+    )
+    report = ReportGate().draft(
+        context=context,
+        run_id=snapshot.result.run_id,
+        title="Numerical report",
+        assertions=(assertion,),
+        citations=(citation,),
+        prose=statement,
+        now=snapshot.result.recorded_at,
+    )
+    repository.save_report(context=context, report=report)
+
+    def calculation_input(*, source_ref: str, value: str) -> CalculationInput:
+        input_id = calculation_input_id(
+            source_ref=source_ref,
+            source_hash=excerpt_hash,
+            value=value,
+            unit="usd",
+            observed_at=snapshot.result.recorded_at,
+        )
+        return CalculationInput(
+            input_id=input_id,
+            source_ref=source_ref,
+            source_hash=excerpt_hash,
+            value=value,
+            unit="usd",
+            observed_at=snapshot.result.recorded_at,
+        )
+
+    calculator = DeterministicCalculator(qualification_hash="6" * 64)
+    calculation = calculator.execute(
+        operation=CalculationOperation.PERCENT_CHANGE,
+        inputs=(
+            calculation_input(source_ref="observation:previous", value="80"),
+            calculation_input(source_ref="observation:current", value="100"),
+        ),
+        as_of=snapshot.result.recorded_at,
+        recorded_at=snapshot.result.recorded_at,
+    )
+    start = statement.index("25%")
+    binding = ReportNumberBinding(
+        binding_id=report_number_binding_id(
+            section_id="findings",
+            character_start=start,
+            character_end=start + 3,
+            display_text="25%",
+            value="25",
+            unit="percent",
+            source=ReportNumberSource.CALCULATION,
+            source_id=calculation.calculation_id,
+        ),
+        section_id="findings",
+        character_start=start,
+        character_end=start + 3,
+        display_text="25%",
+        value="25",
+        unit="percent",
+        source=ReportNumberSource.CALCULATION,
+        source_id=calculation.calculation_id,
+    )
+    validation = ReportNumericalValidator(calculator=calculator).validate(
+        report=report,
+        bindings=(binding,),
+        calculations=(calculation,),
+        validated_at=snapshot.result.recorded_at,
+    )
+
+    repository.save_numerical_validation(
+        context=context,
+        validation=validation,
+        calculations=(calculation,),
+    )
+    repository.save_numerical_validation(
+        context=context,
+        validation=validation,
+        calculations=(calculation,),
+    )
+
+    assert repository.get_numerical_validation(context=context, report_id=report.report_id) == (
+        validation,
+        (calculation,),
+    )
+    other_workspace = context.model_copy(update={"workspace_id": uuid4()})
+    assert (
+        repository.get_numerical_validation(
+            context=other_workspace,
+            report_id=report.report_id,
+        )
+        is None
+    )
+    with pytest.raises(NumericalValidationIntegrityError, match="not stored"):
+        repository.save_numerical_validation(
+            context=other_workspace,
+            validation=validation,
+            calculations=(calculation,),
+        )
+
+    cited_binding = binding.model_copy(
+        update={
+            "source": ReportNumberSource.CITATION,
+            "source_id": citation.citation_id,
+            "binding_id": report_number_binding_id(
+                section_id="findings",
+                character_start=start,
+                character_end=start + 3,
+                display_text="25%",
+                value="25",
+                unit="percent",
+                source=ReportNumberSource.CITATION,
+                source_id=citation.citation_id,
+            ),
+        }
+    )
+    conflicting = ReportNumericalValidator(calculator=calculator).validate(
+        report=report,
+        bindings=(cited_binding,),
+        calculations=(),
+        validated_at=snapshot.result.recorded_at,
+    )
+    with pytest.raises(NumericalValidationConflictError, match="different immutable"):
+        repository.save_numerical_validation(
+            context=context,
+            validation=conflicting,
+            calculations=(),
+        )
 
 
 def test_exact_replay_rejects_invalid_legacy_payload(

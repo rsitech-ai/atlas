@@ -1,8 +1,13 @@
 """Bounded research specialists, cited reports, and durable linear workflows."""
 
 from rsi_atlas_research.assertions import AssertionBuilder, AssertionBuildError
+from rsi_atlas_research.calculations import CalculationError, DeterministicCalculator
 from rsi_atlas_research.citations import CitationBinder, CitationError
 from rsi_atlas_research.document_specialist import DocumentEvidenceSpecialist, SpecialistError
+from rsi_atlas_research.numerical_reports import (
+    ReportNumericalValidator,
+    ReportNumericalValidatorError,
+)
 from rsi_atlas_research.planner import PlanValidationError, validate_retrieval_plan
 from rsi_atlas_research.reports import ReportGate, ReportGateError
 from rsi_atlas_research.service import ResearchOrchestrator
@@ -21,8 +26,10 @@ from rsi_atlas_research.workflow import (
 __all__ = [
     "AssertionBuildError",
     "AssertionBuilder",
+    "CalculationError",
     "CitationBinder",
     "CitationError",
+    "DeterministicCalculator",
     "DocumentEvidenceSpecialist",
     "ExtractiveSpecialist",
     "InMemoryWorkflowStore",
@@ -30,6 +37,8 @@ __all__ = [
     "PostgresWorkflowStore",
     "ReportGate",
     "ReportGateError",
+    "ReportNumericalValidator",
+    "ReportNumericalValidatorError",
     "ResearchOrchestrator",
     "ResearchWorkflow",
     "SpecialistError",
