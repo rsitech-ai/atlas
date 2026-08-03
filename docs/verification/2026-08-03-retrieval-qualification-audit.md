@@ -23,7 +23,7 @@ production retrieval system described by Section 16 or acceptance criteria 25–
 | 37 — injection | A deterministic injection-probe suite exists. | Prove source instructions cannot influence tool/system authority end to end. |
 | 38 — degradation | Expected dense embedding/model unavailability now skips only the dense plane, records partial coverage and missing evidence, and continues lexical/exact retrieval. Unexpected errors still fail visibly. | Prove missing vector index, reranker, large model, stale structured data, and missing chain snapshot scenarios in runtime and the signed artifact. |
 | 39 — replay | Stored results and complete content-addressed run snapshots are database-immutable, strict-schema validated, workspace-scoped, and available through exact and recomputed read-only APIs. Snapshots atomically bind the query, plan, cutoff, replay metadata, unavailable planes, raw pre-fusion candidates, result, fusion/rerank/context policy, component versions, and relational row. A comparative API deterministically reports rank/score changes for a governed no-rerank policy using only the frozen candidates. | Freeze source/index inputs sufficient to rerun candidate retrievers, add broader governed policy comparisons and native inspection, then prove restart, zero-egress, and signed-artifact behavior. |
-| 40 — promotion | Development tests freeze core contracts. | Add labelled retrieval datasets, statistical baselines, resource/latency gates, harmful-regression thresholds, and signed promotion evidence. |
+| 40 — promotion | A content-addressed frozen labelled fixture now runs the real RRF/lexical-rerank code under a versioned policy with MRR, recall, abstention, critical-failure, p95 latency, peak-RSS, regression-drop, and rollback gates. The current reranker remains shadow-only; the harmful no-rerank candidate is rejected with rollback. | Replace the small repository fixture with owner-sealed labelled outputs spanning the complete retrieval roster, calibrate statistical/resource thresholds on reference hardware, and prove native plus signed-artifact promotion/rollback. |
 
 ## Defect closed in this slice
 
@@ -85,7 +85,25 @@ recompute fusion/reranking/coverage but cannot yet rerun an alternative candidat
 immutable source/index inputs. Native inspection, restart/zero-egress runtime proof, and signed-
 artifact proof also remain absent.
 
-The exact working content passed the complete local regression: 1,372 Python tests passed with one
+## Harmful-promotion gate
+
+`fixtures/evaluation/retrieval_promotion_v1.json` is a strict frozen labelled development fixture;
+its declared source snapshot hash binds the canonical case payloads. The cases exercise a ranking
+decision that requires lexical reranking, exact-identifier retention, and empty-evidence
+abstention through the real fusion and rerank functions. The versioned policy in
+`config/retrieval/promotion_policy_v1.json` pins the active configuration hashes, quality floors,
+critical-failure ceiling, p95 latency and peak-RSS ceilings, allowed baseline drops, and rollback
+target.
+
+The current lexical-overlap reranker clears this small gate but returns only
+`continue_shadow_evaluation`; the report contract hard-codes `authorizes_production=false`. A
+no-rerank candidate lowers MRR, creates a critical top-rank failure, is deterministically rejected,
+and requires rollback to the pinned lexical policy. This proves the gate machinery catches that
+specific harmful regression. It does not qualify the component on owner-sealed cases, establish
+confidence intervals, calibrate the resource ceilings on reference hardware, or prove the native
+and signed-artifact promotion path.
+
+The exact working content passed the complete local regression: 1,375 Python tests passed with one
 optional ONNX artifact/runtime skip, 70 Swift tests passed, the `RSIAtlas` Swift product built, and
 lock, Ruff check/format, strict mypy, and parser dependency governance passed. This is repository
 and development-build evidence, not native replay operation or release-artifact proof.
@@ -96,6 +114,7 @@ and development-build evidence, not native replay operation or release-artifact 
   **development-qualified**.
 - Dense-unavailable lexical/exact degradation: **automated behavior proven**.
 - Immutable exact, recomputed, and bounded comparative replay: **automated behavior proven**.
+- Harmful no-rerank promotion rejection and rollback: **automated development behavior proven**.
 - Production multi-plane retrieval and expansion: **not implemented**.
 - Cross-encoder, full sufficiency/repair, labelled evaluation, candidate-retriever replay, and native replay inspection: **not proven**.
 - Signed release artifact: **not yet evaluated**.

@@ -622,12 +622,20 @@
       "requirement": "Regression gates prevent harmful promotion.",
       "status": "not_proven",
       "evidence_refs": [
-        "docs/acceptance-matrix.md"
+        "docs/acceptance-matrix.md",
+        "config/retrieval/promotion_policy_v1.json",
+        "fixtures/evaluation/retrieval_promotion_v1.json",
+        "packages/evaluation/src/rsi_atlas_evaluation/retrieval_promotion.py",
+        "packages/evaluation/tests/test_retrieval_promotion.py",
+        "docs/verification/2026-08-03-retrieval-qualification-audit.md"
       ],
-      "automated_evidence": [],
+      "automated_evidence": [
+        "A strict frozen labelled retrieval fixture binds its case content hash and exercises lexical-rerank, exact-identifier, and honest-abstention cases through the real fusion/rerank functions.",
+        "A versioned content-addressed policy enforces MRR, recall, abstention accuracy, critical-failure, p95 latency, peak-RSS, regression-drop, and rollback gates. The current lexical reranker may continue shadow evaluation but cannot authorize production; a harmful no-rerank candidate is rejected and requires rollback."
+      ],
       "runtime_evidence": [],
       "artifact_evidence": [],
-      "next_action": "Implement or audit criterion 40, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "next_action": "Replace the small repository fixture with owner-sealed labelled retrieval outputs across the full query/data-plane roster, calibrate statistical/resource thresholds on reference hardware, and prove native plus signed-artifact promotion/rollback behavior.",
       "owner_gate": null
     },
     {

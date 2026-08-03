@@ -1,0 +1,18 @@
+{
+  "schema_version": "rsi-atlas.retrieval-promotion-policy.v1",
+  "policy_id": "retrieval_policy:lexical_overlap_rerank_v1",
+  "version": "1.0.0",
+  "fusion_configuration_hash": "c8433a3da4eb468c7db953b4a241665aee2e6ff01b8126aa41c3cb96d5fdebb9",
+  "rerank_configuration_hash": "9caf61cb0a8349c340de4f9350eceea38ea834ad15bc8d728ee0bfbff51a488c",
+  "final_k": 20,
+  "minimum_mean_reciprocal_rank": 0.95,
+  "minimum_recall_at_k": 1.0,
+  "minimum_abstention_accuracy": 1.0,
+  "maximum_critical_failures": 0,
+  "maximum_mrr_drop": 0.0,
+  "maximum_recall_drop": 0.0,
+  "maximum_p95_latency_ms": 250.0,
+  "maximum_peak_rss_mib": 2048.0,
+  "rollback_target": "retrieval_policy:lexical_overlap_rerank_v1",
+  "owner_sealed_holdout_required": true
+}
