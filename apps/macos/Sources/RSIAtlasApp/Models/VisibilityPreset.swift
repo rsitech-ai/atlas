@@ -35,7 +35,7 @@ enum VisibilityPreset: String, CaseIterable, Identifiable {
     var destinations: [WorkspaceDestination] {
         switch self {
         case .analyst:
-            [.commandCenter, .evidence, .research, .comparison]
+            [.commandCenter, .protocolsAssets, .evidence, .research, .comparison]
         case .advanced, .engineering:
             WorkspaceDestination.allCases
         }
@@ -60,7 +60,7 @@ enum VisibilityPreset: String, CaseIterable, Identifiable {
         switch destination {
         case .chunks:
             return .advanced
-        case .commandCenter, .evidence, .research, .comparison:
+        case .commandCenter, .protocolsAssets, .evidence, .research, .comparison:
             return .analyst
         }
     }

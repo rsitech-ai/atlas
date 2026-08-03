@@ -1,0 +1,362 @@
+import Foundation
+
+public enum SubjectType: String, Codable, Sendable, Equatable, CaseIterable {
+    case `protocol` = "protocol"
+    case cryptoAsset = "crypto_asset"
+    case blockchainNetwork = "blockchain_network"
+    case organization
+    case governanceSystem = "governance_system"
+    case smartContract = "smart_contract"
+    case solanaProgram = "solana_program"
+    case bitcoinEntity = "bitcoin_entity"
+    case walletOrTreasury = "wallet_or_treasury"
+    case exchange
+    case repository
+    case market
+
+    public var displayName: String {
+        switch self {
+        case .protocol: "Protocol"
+        case .cryptoAsset: "Crypto Asset"
+        case .blockchainNetwork: "Blockchain Network"
+        case .organization: "Organization"
+        case .governanceSystem: "Governance System"
+        case .smartContract: "Smart Contract"
+        case .solanaProgram: "Solana Program"
+        case .bitcoinEntity: "Bitcoin Entity"
+        case .walletOrTreasury: "Wallet / Treasury"
+        case .exchange: "Exchange"
+        case .repository: "Repository"
+        case .market: "Market"
+        }
+    }
+}
+
+public enum SubjectResolutionDecision: String, Codable, Sendable, Equatable {
+    case autoResolved = "auto_resolved"
+    case analystConfirmed = "analyst_confirmed"
+    case ambiguous
+    case rejected
+    case superseded
+
+    public var displayName: String {
+        switch self {
+        case .autoResolved: "Auto-resolved"
+        case .analystConfirmed: "Analyst confirmed"
+        case .ambiguous: "Ambiguous"
+        case .rejected: "Rejected"
+        case .superseded: "Superseded"
+        }
+    }
+}
+
+public enum SubjectChainFamily: String, Codable, Sendable, Equatable {
+    case bitcoin
+    case evm
+    case solana
+}
+
+public struct SubjectExternalIdentifier: Codable, Sendable, Equatable {
+    public let namespace: String
+    public let value: String
+
+    private enum CodingKeys: String, CodingKey, CaseIterable {
+        case namespace
+        case value
+    }
+
+    public init(from decoder: Decoder) throws {
+        try decoder.rejectUnknownKeys(allowed: CodingKeys.self)
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        namespace = try container.decode(String.self, forKey: .namespace)
+        value = try container.decode(String.self, forKey: .value)
+        guard subjectMatches(namespace, #"^[a-z][a-z0-9_-]{0,31}$"#),
+              subjectMatches(value, #"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$"#)
+        else {
+            throw subjectContractError(decoder, "External subject identifier is invalid")
+        }
+    }
+}
+
+public struct SubjectChainIdentifier: Codable, Sendable, Equatable {
+    public let family: SubjectChainFamily
+    public let network: String
+    public let identifier: String
+
+    private enum CodingKeys: String, CodingKey, CaseIterable {
+        case family
+        case network
+        case identifier
+    }
+
+    public init(from decoder: Decoder) throws {
+        try decoder.rejectUnknownKeys(allowed: CodingKeys.self)
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        family = try container.decode(SubjectChainFamily.self, forKey: .family)
+        network = try container.decode(String.self, forKey: .network)
+        identifier = try container.decode(String.self, forKey: .identifier)
+        guard subjectMatches(network, #"^[a-z0-9][a-z0-9._-]{0,63}$"#) else {
+            throw subjectContractError(decoder, "Subject chain network is invalid")
+        }
+        let validIdentifier = switch family {
+        case .evm:
+            subjectMatches(identifier, #"^0x[0-9a-f]{40}$"#)
+        case .solana:
+            subjectMatches(identifier, #"^[1-9A-HJ-NP-Za-km-z]{32,44}$"#)
+        case .bitcoin:
+            subjectMatches(identifier, #"^[A-Za-z0-9][A-Za-z0-9:_./-]{15,127}$"#)
+        }
+        guard validIdentifier else {
+            throw subjectContractError(decoder, "Subject chain identifier is invalid")
+        }
+    }
+}
+
+public struct SubjectRecord: Codable, Sendable, Equatable, Identifiable {
+    public let schemaVersion: String
+    public let context: WorkspaceCommandContext
+    public let subjectID: String
+    public let subjectType: SubjectType
+    public let canonicalName: String
+    public let aliases: [String]
+    public let externalIdentifiers: [SubjectExternalIdentifier]
+    public let chainIdentifiers: [SubjectChainIdentifier]
+    public let validFrom: Date
+    public let validTo: Date?
+    public let resolutionDecision: SubjectResolutionDecision
+    public let resolutionConfidence: Double
+    public let resolutionEvidenceRefs: [String]
+    public let recordedAt: Date
+    public let recordHash: String
+
+    public var id: String { subjectID }
+
+    private enum CodingKeys: String, CodingKey, CaseIterable {
+        case schemaVersion = "schema_version"
+        case context
+        case subjectID = "subject_id"
+        case subjectType = "subject_type"
+        case canonicalName = "canonical_name"
+        case aliases
+        case externalIdentifiers = "external_identifiers"
+        case chainIdentifiers = "chain_identifiers"
+        case validFrom = "valid_from"
+        case validTo = "valid_to"
+        case resolutionDecision = "resolution_decision"
+        case resolutionConfidence = "resolution_confidence"
+        case resolutionEvidenceRefs = "resolution_evidence_refs"
+        case recordedAt = "recorded_at"
+        case recordHash = "record_hash"
+    }
+
+    public init(from decoder: Decoder) throws {
+        try decoder.rejectUnknownKeys(allowed: CodingKeys.self)
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try container.decode(String.self, forKey: .schemaVersion)
+        context = try container.decode(WorkspaceCommandContext.self, forKey: .context)
+        subjectID = try container.decode(String.self, forKey: .subjectID)
+        subjectType = try container.decode(SubjectType.self, forKey: .subjectType)
+        canonicalName = try container.decode(String.self, forKey: .canonicalName)
+        aliases = try container.decode([String].self, forKey: .aliases)
+        externalIdentifiers = try container.decode(
+            [SubjectExternalIdentifier].self,
+            forKey: .externalIdentifiers
+        )
+        chainIdentifiers = try container.decode(
+            [SubjectChainIdentifier].self,
+            forKey: .chainIdentifiers
+        )
+        validFrom = try decodeSubjectUTCDate(container, forKey: .validFrom)
+        validTo = try decodeSubjectUTCDateIfPresent(container, forKey: .validTo)
+        resolutionDecision = try container.decode(
+            SubjectResolutionDecision.self,
+            forKey: .resolutionDecision
+        )
+        resolutionConfidence = try container.decode(Double.self, forKey: .resolutionConfidence)
+        resolutionEvidenceRefs = try container.decode(
+            [String].self,
+            forKey: .resolutionEvidenceRefs
+        )
+        recordedAt = try decodeSubjectUTCDate(container, forKey: .recordedAt)
+        recordHash = try container.decode(String.self, forKey: .recordHash)
+        try validate(decoder)
+    }
+
+    public static var decoder: JSONDecoder { SystemStatus.decoder }
+
+    private func validate(_ decoder: Decoder) throws {
+        let aliasKeys = Set(aliases.map { $0.folding(options: [.caseInsensitive], locale: nil) })
+        let canonicalKey = canonicalName.folding(options: [.caseInsensitive], locale: nil)
+        let externalKeys = Set(externalIdentifiers.map { "\($0.namespace)\u{0}\($0.value)" })
+        let chainKeys = Set(
+            chainIdentifiers.map { "\($0.family.rawValue)\u{0}\($0.network)\u{0}\($0.identifier)" }
+        )
+        let requiredFamily: SubjectChainFamily? = switch subjectType {
+        case .smartContract: .evm
+        case .solanaProgram: .solana
+        case .bitcoinEntity: .bitcoin
+        default: nil
+        }
+        guard schemaVersion == "1.0.0",
+              subjectMatches(subjectID, #"^subject:[0-9a-f]{32}$"#),
+              subjectSafeText(canonicalName, maximumLength: 200),
+              aliases.allSatisfy({ subjectSafeText($0, maximumLength: 200) }),
+              aliases.count <= 64,
+              aliasKeys.count == aliases.count,
+              !aliasKeys.contains(canonicalKey),
+              externalIdentifiers.count <= 64,
+              externalKeys.count == externalIdentifiers.count,
+              chainIdentifiers.count <= 64,
+              chainKeys.count == chainIdentifiers.count,
+              (0 ... 1).contains(resolutionConfidence),
+              !resolutionEvidenceRefs.isEmpty,
+              resolutionEvidenceRefs.count <= 64,
+              resolutionEvidenceRefs.allSatisfy({
+                  subjectMatches($0, #"^[a-z][a-z0-9_-]{0,31}:[0-9a-f]{64}$"#)
+              }),
+              Set(resolutionEvidenceRefs).count == resolutionEvidenceRefs.count,
+              subjectMatches(recordHash, #"^sha256:[0-9a-f]{64}$"#),
+              validTo == nil || validTo! >= validFrom,
+              requiredFamily == nil
+                || (!chainIdentifiers.isEmpty
+                    && chainIdentifiers.allSatisfy({ $0.family == requiredFamily }))
+        else {
+            throw subjectContractError(decoder, "Subject record violates its contract")
+        }
+    }
+}
+
+public enum SubjectRelationshipType: String, Codable, Sendable, Equatable {
+    case operatesOn = "operates_on"
+    case issues
+    case governedBy = "governed_by"
+    case developedIn = "developed_in"
+    case deployedAs = "deployed_as"
+    case controlledBy = "controlled_by"
+    case auditedIn = "audited_in"
+    case competesWith = "competes_with"
+
+    public var displayName: String {
+        rawValue.replacingOccurrences(of: "_", with: " ").capitalized
+    }
+}
+
+public struct SubjectRelationship: Codable, Sendable, Equatable, Identifiable {
+    public let schemaVersion: String
+    public let context: WorkspaceCommandContext
+    public let relationshipID: String
+    public let sourceSubjectID: String
+    public let targetSubjectID: String
+    public let relationshipType: SubjectRelationshipType
+    public let validFrom: Date
+    public let validTo: Date?
+    public let resolutionConfidence: Double
+    public let evidenceRefs: [String]
+    public let recordedAt: Date
+
+    public var id: String { relationshipID }
+
+    private enum CodingKeys: String, CodingKey, CaseIterable {
+        case schemaVersion = "schema_version"
+        case context
+        case relationshipID = "relationship_id"
+        case sourceSubjectID = "source_subject_id"
+        case targetSubjectID = "target_subject_id"
+        case relationshipType = "relationship_type"
+        case validFrom = "valid_from"
+        case validTo = "valid_to"
+        case resolutionConfidence = "resolution_confidence"
+        case evidenceRefs = "evidence_refs"
+        case recordedAt = "recorded_at"
+    }
+
+    public init(from decoder: Decoder) throws {
+        try decoder.rejectUnknownKeys(allowed: CodingKeys.self)
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try container.decode(String.self, forKey: .schemaVersion)
+        context = try container.decode(WorkspaceCommandContext.self, forKey: .context)
+        relationshipID = try container.decode(String.self, forKey: .relationshipID)
+        sourceSubjectID = try container.decode(String.self, forKey: .sourceSubjectID)
+        targetSubjectID = try container.decode(String.self, forKey: .targetSubjectID)
+        relationshipType = try container.decode(
+            SubjectRelationshipType.self,
+            forKey: .relationshipType
+        )
+        validFrom = try decodeSubjectUTCDate(container, forKey: .validFrom)
+        validTo = try decodeSubjectUTCDateIfPresent(container, forKey: .validTo)
+        resolutionConfidence = try container.decode(Double.self, forKey: .resolutionConfidence)
+        evidenceRefs = try container.decode([String].self, forKey: .evidenceRefs)
+        recordedAt = try decodeSubjectUTCDate(container, forKey: .recordedAt)
+        guard schemaVersion == "1.0.0",
+              subjectMatches(relationshipID, #"^subjectrel:[0-9a-f]{64}$"#),
+              subjectMatches(sourceSubjectID, #"^subject:[0-9a-f]{32}$"#),
+              subjectMatches(targetSubjectID, #"^subject:[0-9a-f]{32}$"#),
+              sourceSubjectID != targetSubjectID,
+              (0 ... 1).contains(resolutionConfidence),
+              !evidenceRefs.isEmpty,
+              evidenceRefs.count <= 64,
+              Set(evidenceRefs).count == evidenceRefs.count,
+              evidenceRefs.allSatisfy({
+                  subjectMatches($0, #"^[a-z][a-z0-9_-]{0,31}:[0-9a-f]{64}$"#)
+              }),
+              validTo == nil || validTo! >= validFrom
+        else {
+            throw subjectContractError(decoder, "Subject relationship violates its contract")
+        }
+    }
+}
+
+private func subjectMatches(_ value: String, _ pattern: String) -> Bool {
+    value.range(of: pattern, options: .regularExpression) != nil
+}
+
+private func subjectSafeText(_ value: String, maximumLength: Int) -> Bool {
+    !value.isEmpty
+        && value == value.trimmingCharacters(in: .whitespacesAndNewlines)
+        && value.count <= maximumLength
+        && value.precomposedStringWithCanonicalMapping == value
+        && !value.unicodeScalars.contains { scalar in
+            switch scalar.properties.generalCategory {
+            case .control, .format, .surrogate, .privateUse, .unassigned: true
+            default: false
+            }
+        }
+}
+
+private func subjectContractError(_ decoder: Decoder, _ description: String) -> DecodingError {
+    .dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: description))
+}
+
+private func decodeSubjectUTCDate<Key: CodingKey>(
+    _ container: KeyedDecodingContainer<Key>,
+    forKey key: Key
+) throws -> Date {
+    let rawValue = try container.decode(String.self, forKey: key)
+    guard rawValue.hasSuffix("Z") || rawValue.hasSuffix("+00:00") else {
+        throw DecodingError.dataCorruptedError(
+            forKey: key,
+            in: container,
+            debugDescription: "Timestamp must use UTC"
+        )
+    }
+    let fractional = ISO8601DateFormatter()
+    fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    let standard = ISO8601DateFormatter()
+    standard.formatOptions = [.withInternetDateTime]
+    guard let date = fractional.date(from: rawValue) ?? standard.date(from: rawValue) else {
+        throw DecodingError.dataCorruptedError(
+            forKey: key,
+            in: container,
+            debugDescription: "Invalid ISO 8601 timestamp"
+        )
+    }
+    return date
+}
+
+private func decodeSubjectUTCDateIfPresent<Key: CodingKey>(
+    _ container: KeyedDecodingContainer<Key>,
+    forKey key: Key
+) throws -> Date? {
+    guard container.contains(key), try !container.decodeNil(forKey: key) else { return nil }
+    return try decodeSubjectUTCDate(container, forKey: key)
+}

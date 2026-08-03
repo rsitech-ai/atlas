@@ -12,12 +12,14 @@ struct VisibilityPresetTests {
         ])
         #expect(VisibilityPreset.analyst.destinations == [
             .commandCenter,
+            .protocolsAssets,
             .evidence,
             .research,
             .comparison,
         ])
         #expect(VisibilityPreset.advanced.destinations == [
             .commandCenter,
+            .protocolsAssets,
             .evidence,
             .research,
             .comparison,
