@@ -884,16 +884,12 @@
       "requirement": "Pairwise tests randomize order.",
       "status": "not_proven",
       "evidence_refs": [
-        "docs/acceptance-matrix.md",
-        "packages/evaluation/tests/test_citation_judge_calibration.py",
-        "docs/verification/2026-08-03-citation-judge-shadow-audit.md"
+        "docs/acceptance-matrix.md"
       ],
-      "automated_evidence": [
-        "The citation judge calibration API accepts a deterministic failure count and returns before recording any prediction when it is nonzero; the typed result forbids a deterministic-block outcome from claiming model execution."
-      ],
+      "automated_evidence": [],
       "runtime_evidence": [],
       "artifact_evidence": [],
-      "next_action": "Implement or audit criterion 56, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "next_action": "Add deterministic seeded pairwise order assignment, masked identities, ties, and repeated borderline cases to the owner-sealed judge runner, then prove runtime and signed-artifact behavior.",
       "owner_gate": null
     },
     {
@@ -901,12 +897,17 @@
       "requirement": "Repair is targeted and capped.",
       "status": "not_proven",
       "evidence_refs": [
-        "docs/acceptance-matrix.md"
+        "docs/acceptance-matrix.md",
+        "packages/contracts/src/rsi_atlas_contracts/report_repair.py",
+        "packages/research/tests/test_report_repair.py",
+        "docs/verification/2026-08-03-targeted-report-repair-audit.md"
       ],
-      "automated_evidence": [],
+      "automated_evidence": [
+        "Content-addressed repair tasks cap rounds at two, freeze unaffected sections and authoritative calculations, and candidate assessment can only request full deterministic revalidation; it cannot clear a prior failure."
+      ],
       "runtime_evidence": [],
       "artifact_evidence": [],
-      "next_action": "Implement or audit criterion 57, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "next_action": "Persist repair tasks and report versions, route new evidence through retrieval, require review after repeated failure, integrate visible native edit/revalidation state, and prove restart and signed-artifact behavior.",
       "owner_gate": null
     },
     {
@@ -1421,9 +1422,13 @@
       "requirement": "Code evaluators precede model judges.",
       "status": "not_proven",
       "evidence_refs": [
-        "docs/acceptance-matrix.md"
+        "docs/acceptance-matrix.md",
+        "packages/evaluation/tests/test_citation_judge_calibration.py",
+        "docs/verification/2026-08-03-citation-judge-shadow-audit.md"
       ],
-      "automated_evidence": [],
+      "automated_evidence": [
+        "The citation judge calibration API accepts a deterministic failure count and returns before recording any prediction when it is nonzero; the typed result forbids a deterministic-block outcome from claiming model execution."
+      ],
       "runtime_evidence": [],
       "artifact_evidence": [],
       "next_action": "Integrate the shadow harness with exact production evaluator artifacts, then prove deterministic failure precedence and judge sampling in the local runtime and signed artifact.",

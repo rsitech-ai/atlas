@@ -26,6 +26,11 @@ from rsi_atlas_research.report_lineage import (
     ReportLineageValidatorError,
     bind_exact_assertion_sentences,
 )
+from rsi_atlas_research.report_repair import (
+    ReportRepairError,
+    assess_report_repair_candidate,
+    create_report_repair_task,
+)
 from rsi_atlas_research.reports import ReportGate, ReportGateError
 from rsi_atlas_research.service import ResearchOrchestrator
 from rsi_atlas_research.specialists import ExtractiveSpecialist
@@ -63,6 +68,7 @@ __all__ = [
     "ReportLineageValidatorError",
     "ReportNumericalValidator",
     "ReportNumericalValidatorError",
+    "ReportRepairError",
     "ResearchOrchestrator",
     "ResearchWorkflow",
     "SpecialistError",
@@ -72,7 +78,9 @@ __all__ = [
     "WorkflowInterrupted",
     "WorkflowStep",
     "WorkflowStore",
+    "assess_report_repair_candidate",
     "bind_cited_source_numbers",
     "bind_exact_assertion_sentences",
+    "create_report_repair_task",
     "validate_retrieval_plan",
 ]
