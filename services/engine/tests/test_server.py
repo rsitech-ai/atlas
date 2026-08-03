@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import signal
 import tempfile
 from pathlib import Path
 
@@ -96,6 +97,31 @@ def test_release_server_stops_database_when_server_fails(
         )
 
     assert postgres.events == ["start", "stop"]
+
+
+def test_release_server_adapts_sigterm_to_preserve_outer_cleanup(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    request: pytest.FixtureRequest,
+) -> None:
+    _release_environment(tmp_path, monkeypatch, request)
+    postgres = FakePostgres()
+    original_handler = signal.getsignal(signal.SIGTERM)
+
+    def simulate_uvicorn_sigterm(_application: str, **_kwargs: object) -> None:
+        postgres.events.append("uvicorn")
+        handler = signal.getsignal(signal.SIGTERM)
+        assert handler is signal.default_int_handler
+        handler(signal.SIGTERM, None)
+
+    result = serve_release(
+        postgres_factory=lambda _runtime, _data: postgres,
+        uvicorn_runner=simulate_uvicorn_sigterm,
+    )
+
+    assert result == 0
+    assert postgres.events == ["start", "uvicorn", "stop"]
+    assert signal.getsignal(signal.SIGTERM) is original_handler
 
 
 def test_release_server_rejects_missing_embedded_runtime_before_database_start(

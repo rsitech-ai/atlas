@@ -9,6 +9,7 @@ import sys
 
 import uvicorn
 from rsi_atlas_engine.runtime import RuntimePaths
+from rsi_atlas_engine.server import run_uvicorn_preserving_outer_cleanup
 from rsi_atlas_security.ipc import (
     IpcTransportMode,
     assert_no_unintended_tcp,
@@ -53,7 +54,8 @@ def main(argv: list[str] | None = None) -> int:
         assert cfg.uds_path is not None
         with owner_private_uds_listener(cfg.uds_path) as listener:
             print(f"ipc_uds={cfg.uds_path}", flush=True)
-            uvicorn.run(
+            run_uvicorn_preserving_outer_cleanup(
+                uvicorn.run,
                 "rsi_atlas_engine.api:app",
                 fd=listener.fileno(),
                 factory=False,
@@ -67,7 +69,8 @@ def main(argv: list[str] | None = None) -> int:
             flush=True,
         )
         del token  # token file still required when RSI_ATLAS_IPC_AUTH=1
-        uvicorn.run(
+        run_uvicorn_preserving_outer_cleanup(
+            uvicorn.run,
             "rsi_atlas_engine.api:app",
             host=cfg.host,
             port=cfg.port,
