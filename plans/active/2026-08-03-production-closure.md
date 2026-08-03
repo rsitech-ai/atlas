@@ -306,10 +306,21 @@
 - 2026-08-03: Exact code head `5881fbe` passed the complete gate with 1,497 Python tests, one
   optional ONNX skip, all 112 Swift tests, the Swift product build, lock validation, Ruff/format,
   strict mypy across 185 source files, and parser dependency governance.
-- 2026-08-03: Next: compose Tokenomics, Security, Governance, Treasury, Development, Claims, and
-  Contradictions from governed subject-scoped stores. Production data/models, literal native
-  accessibility/appearance, and exact signed-artifact gates remain separate; criterion 4 stays
-  `not_proven`.
+- 2026-08-03: Completed Claims and Contradictions authority at exact commit `afec86a`. The current
+  subject-scoped workflow report graph projects exact workflow/report/assertion, support/conflict,
+  citation, outcome/version, and immutable review state; Contradictions requires explicit conflict
+  chunks and never infers from prose. Collision-safe native identity preserves the same assertion
+  across distinct reviewed report graphs.
+- 2026-08-03: Exact commit `afec86a` passed the complete gate with 1,501 Python tests, one optional
+  ONNX skip, all 113 Swift tests, the Swift product build, lock validation, Ruff/format, strict mypy
+  across 185 source files, and parser governance. PostgreSQL facade restart returned an approved
+  cited Claim and empty Contradictions. A separate authenticated `0600` UDS run returned three
+  Claims, reproduced them after engine restart, removed both sockets, stopped PostgreSQL, and
+  trashed its bounded runtime root. Its temporary runtime status was unsafe, so this is read/restart
+  evidence rather than production-runtime proof.
+- 2026-08-03: Next: compose Tokenomics, Security, Governance, Treasury, and Development from
+  governed subject-scoped stores. Production data/models, literal native accessibility/appearance,
+  and exact signed-artifact gates remain separate; criterion 4 stays `not_proven`.
 
 ## Rollback / Recovery
 

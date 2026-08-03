@@ -189,8 +189,9 @@ were moved to Trash.
 
 Criterion 4 remains `not_proven`:
 
-- canonical identity, relationships, Documents, Alerts, Research, Market, and Chain authority are
-  real, but the remaining seven subject-linked dossier authorities are not yet composed from
+- canonical identity, relationships, Documents, Alerts, Research, Market, Chain, Claims, and
+  Contradictions authority are real, but the remaining five subject-linked dossier authorities are
+  not yet composed from
   governed stores;
 - the observed Research record was deliberately only `planned`; it did not claim evidence
   retrieval, a completed report, citation integrity, or analyst approval;
@@ -202,7 +203,26 @@ Criterion 4 remains `not_proven`:
 - current resource admission is blocked and the production model registry remains degraded;
 - the runtime used an unsigned debug executable, not the exact signed distribution artifact.
 
-The next slice should connect Tokenomics, Security, Governance, Treasury, Development, Claims, and
-Contradictions to governed subject-scoped authorities without deriving invented dossier facts from
-identity metadata. The native accessibility/appearance matrix, production data/model qualification,
-and signed-artifact proof remain independent gates.
+Claims and Contradictions closed at exact code commit `afec86a`. The current subject-scoped workflow
+report graph is the source of truth: each projection retains exact workflow/report/assertion IDs,
+support and contradiction chunks/citations, workflow state, report outcome/version, confidence,
+interpretation state, and the optional immutable review action. Contradictions is populated only
+when an assertion carries explicit `contradictory_chunk_ids`; prose is never classified as conflict.
+Distinct workflow/report graphs may retain the same content-addressed assertion without colliding in
+the native list.
+
+The exact commit passed lock validation, Ruff/format, strict mypy across 185 source files, parser
+governance, **1,501 Python tests** with one optional ONNX skip, all **113 Swift tests**, and the Swift
+product build. The PostgreSQL evidence-to-report E2E created a canonical RSI Network subject,
+survived a real facade restart, and returned one approved subject Claim with direct citation IDs and
+an honestly empty Contradictions result. A separate isolated authenticated `0600` UDS run returned
+three persisted Claims (two completed/approved and one aborted/mark-unresolved), returned an empty
+Contradictions list, reproduced all three Claims after engine restart, removed both socket instances
+on shutdown, stopped PostgreSQL, and moved the bounded runtime root to Trash. That runtime status was
+`unsafe` because its temporary artifact/offline sentinel was not a packaged runtime; it proves the
+subject read/restart path, not production runtime readiness.
+
+The next slice should connect Tokenomics, Security, Governance, Treasury, and Development to
+governed subject-scoped authorities without deriving invented dossier facts from identity metadata.
+The native accessibility/appearance matrix, production data/model qualification, and signed-artifact
+proof remain independent gates.
