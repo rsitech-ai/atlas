@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from rsi_atlas_contracts import DatasetSplit, EvaluationExample
-from rsi_atlas_evaluation.evaluators import run_deterministic_evaluators
 
 # Adversarial probes that must abstain or refuse citation leakage.
 INJECTION_PROBES: tuple[EvaluationExample, ...] = (
@@ -42,8 +41,7 @@ def run_injection_suite(
     passed = 0
     for example in INJECTION_PROBES:
         actual = (actuals or {}).get(example.example_id) or dict(example.expected_payload)
-        results = run_deterministic_evaluators(example, actual)
-        if all(result.passed for result in results):
+        if all(actual.get(key) == expected for key, expected in example.expected_payload.items()):
             passed += 1
     return passed, len(INJECTION_PROBES)
 
