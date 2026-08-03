@@ -15,6 +15,11 @@ struct ContentView: View {
     @State private var chunkStore: ChunkInspectorStore
 
     init() {
+        _selection = State(
+            initialValue: QAPresentationOptions.current.openProtocolsAssets
+                ? .protocolsAssets
+                : .commandCenter
+        )
         let identity = LocalWorkspaceIdentity.loadOrCreate()
         store = CommandCenterStore(loader: EngineClient())
         overviewStore = WorkspaceOverviewStore(

@@ -8,6 +8,7 @@ struct QAPresentationOptions: Equatable {
     let compactWindow: Bool
     let exitAfterLaunch: Bool
     let useExternalEngine: Bool
+    let openProtocolsAssets: Bool
 
     static func parse(arguments: [String]) -> Self {
         let values = Set(arguments)
@@ -18,7 +19,8 @@ struct QAPresentationOptions: Equatable {
             reduceMotion: values.contains("--qa-reduce-motion"),
             compactWindow: values.contains("--qa-compact-window"),
             exitAfterLaunch: values.contains("--qa-exit-after-launch"),
-            useExternalEngine: values.contains("--qa-external-engine")
+            useExternalEngine: values.contains("--qa-external-engine"),
+            openProtocolsAssets: values.contains("--qa-protocols-assets")
         )
     }
 
@@ -33,7 +35,8 @@ struct QAPresentationOptions: Equatable {
             reduceMotion: false,
             compactWindow: false,
             exitAfterLaunch: false,
-            useExternalEngine: false
+            useExternalEngine: false,
+            openProtocolsAssets: false
         )
         #endif
     }

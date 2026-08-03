@@ -263,7 +263,13 @@ struct SubjectRegistryView: View {
                     ForEach(relationships) { relationship in
                         Divider()
                         HStack {
-                            Text(relationship.relationshipType.displayName)
+                            Text(
+                                SubjectRelationshipPresentation.directionLabel(
+                                    type: relationship.relationshipType,
+                                    selectedIsSource: relationship.sourceSubjectID
+                                        == snapshot.selectedSubjectID
+                                )
+                            )
                                 .font(.body.weight(.medium))
                             Spacer()
                             Text(relatedName(relationship, in: snapshot))

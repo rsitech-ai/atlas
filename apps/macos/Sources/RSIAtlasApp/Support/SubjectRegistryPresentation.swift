@@ -55,4 +55,33 @@ enum SubjectRelationshipPresentation {
             "Unavailable"
         }
     }
+
+    static func directionLabel(
+        type: SubjectRelationshipType,
+        selectedIsSource: Bool
+    ) -> String {
+        if selectedIsSource {
+            switch type {
+            case .operatesOn: "Operates on"
+            case .issues: "Issues"
+            case .governedBy: "Governed by"
+            case .developedIn: "Developed in"
+            case .deployedAs: "Deployed as"
+            case .controlledBy: "Controlled by"
+            case .auditedIn: "Audited in"
+            case .competesWith: "Competes with"
+            }
+        } else {
+            switch type {
+            case .operatesOn: "Operated on by"
+            case .issues: "Issued by"
+            case .governedBy: "Governs"
+            case .developedIn: "Development home for"
+            case .deployedAs: "Deployment target for"
+            case .controlledBy: "Controls"
+            case .auditedIn: "Audit evidence for"
+            case .competesWith: "Competes with"
+            }
+        }
+    }
 }

@@ -37,4 +37,32 @@ struct SubjectRegistryPresentationTests {
         #expect(SubjectRegistryAccessibility.stale == "subjects.stale")
         #expect(SubjectRegistryAccessibility.retry == "subjects.retry")
     }
+
+    @Test
+    func relationshipLabelsPreserveDirectionFromTheSelectedSubject() {
+        #expect(
+            SubjectRelationshipPresentation.directionLabel(
+                type: .operatesOn,
+                selectedIsSource: true
+            ) == "Operates on"
+        )
+        #expect(
+            SubjectRelationshipPresentation.directionLabel(
+                type: .operatesOn,
+                selectedIsSource: false
+            ) == "Operated on by"
+        )
+        #expect(
+            SubjectRelationshipPresentation.directionLabel(
+                type: .governedBy,
+                selectedIsSource: false
+            ) == "Governs"
+        )
+        #expect(
+            SubjectRelationshipPresentation.directionLabel(
+                type: .competesWith,
+                selectedIsSource: false
+            ) == "Competes with"
+        )
+    }
 }
