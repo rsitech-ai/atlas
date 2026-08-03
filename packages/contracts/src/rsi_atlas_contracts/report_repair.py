@@ -149,6 +149,20 @@ class FrozenReportSection(DocumentContractModel):
     section_hash: str = Field(pattern=_SHA256_PATTERN)
 
 
+class ReportRepairSectionEdit(DocumentContractModel):
+    schema_version: Literal["1.0.0"] = "1.0.0"
+    section_id: str = Field(pattern=_IDENTIFIER_PATTERN)
+    title: str = Field(min_length=1, max_length=120)
+    prose: str = Field(min_length=1, max_length=8_000)
+
+    @field_validator("title", "prose")
+    @classmethod
+    def edited_text_is_visible(cls, value: str) -> str:
+        if not value.strip() or "\x00" in value:
+            raise ValueError("repair section edit text is invalid")
+        return value
+
+
 def report_repair_task_hash(
     *,
     original_report_id: str,
@@ -421,6 +435,7 @@ __all__ = [
     "ReportRepairRetrievalStrategy",
     "ReportRepairRevalidation",
     "ReportRepairRevalidationOutcome",
+    "ReportRepairSectionEdit",
     "ReportRepairTask",
     "report_repair_assessment_hash",
     "report_repair_retrieval_expansion_hash",

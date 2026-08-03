@@ -358,30 +358,17 @@ def test_evidence_to_cited_report_survives_facade_restart_and_one_review(
     )
     assert evidence_task_response.status_code == 200, evidence_task_response.text
     evidence_task_id = evidence_task_response.json()["task"]["task_id"]
-    same_run_candidate = ReportDraft.model_validate(
-        evidence_original.model_copy(
-            update={
-                "report_id": report_draft_id(
-                    run_id=evidence_original.run_id,
-                    title=evidence_original.title,
-                    version=2,
-                    assertions=evidence_original.assertions,
-                    citations=evidence_original.citations,
-                ),
-                "sections": (
-                    evidence_original.sections[0].model_copy(
-                        update={"title": "Unsupported same-run repair"}
-                    ),
-                ),
-                "version": 2,
-            }
-        )
-    )
+    repair_edit = {
+        "schema_version": "1.0.0",
+        "section_id": evidence_original.sections[0].section_id,
+        "title": "Evidence-expanded findings",
+        "prose": evidence_original.sections[0].prose,
+    }
     blocked_same_run = restarted_client.post(
         f"/v1/workspaces/{context.workspace_id}/research/workflows/"
-        f"{evidence_workflow_id}/repairs/{evidence_task_id}:submit",
+        f"{evidence_workflow_id}/repairs/{evidence_task_id}:submit-edits",
         headers=headers,
-        json={"candidate": same_run_candidate.model_dump(mode="json")},
+        json={"edits": [repair_edit]},
     )
     assert blocked_same_run.status_code == 409
 
@@ -457,31 +444,14 @@ def test_evidence_to_cited_report_survives_facade_restart_and_one_review(
         json={"query": fifth_variant.model_dump(mode="json")},
     )
     assert fifth_response.status_code == 422
-    expanded_candidate = ReportDraft.model_validate(
-        evidence_original.model_copy(
-            update={
-                "report_id": report_draft_id(
-                    run_id=expansion["expanded_run_id"],
-                    title=evidence_original.title,
-                    version=2,
-                    assertions=evidence_original.assertions,
-                    citations=evidence_original.citations,
-                ),
-                "run_id": expansion["expanded_run_id"],
-                "sections": (
-                    evidence_original.sections[0].model_copy(
-                        update={"title": "Evidence-expanded findings"}
-                    ),
-                ),
-                "version": 2,
-            }
-        )
-    )
     expanded_submitted = restarted_client.post(
         f"/v1/workspaces/{context.workspace_id}/research/workflows/"
-        f"{evidence_workflow_id}/repairs/{evidence_task_id}:submit",
+        f"{evidence_workflow_id}/repairs/{evidence_task_id}:submit-edits",
         headers=headers,
-        json={"candidate": expanded_candidate.model_dump(mode="json")},
+        json={
+            "edits": [repair_edit],
+            "expanded_run_id": expansion["expanded_run_id"],
+        },
     )
     assert expanded_submitted.status_code == 200, expanded_submitted.text
     assert expanded_submitted.json()["revalidation"]["next_action"] == ("review_repaired_report")

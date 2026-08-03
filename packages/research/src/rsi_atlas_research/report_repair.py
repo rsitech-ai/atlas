@@ -19,11 +19,13 @@ from rsi_atlas_contracts import (
     ReportRepairRetrievalStrategy,
     ReportRepairRevalidation,
     ReportRepairRevalidationOutcome,
+    ReportRepairSectionEdit,
     ReportRepairTask,
     ReportSection,
     ResearchQuery,
     RetrievalExecutionSnapshot,
     RetrievalOutcome,
+    report_draft_id,
     report_numerical_content_hash,
     report_repair_assessment_hash,
     report_repair_retrieval_expansion_hash,
@@ -247,6 +249,67 @@ def create_report_repair_task(
     )
 
 
+def build_report_repair_candidate(
+    *,
+    task: ReportRepairTask,
+    original: ReportDraft,
+    edits: tuple[ReportRepairSectionEdit, ...],
+    candidate_run_id: str | None,
+    recorded_at: datetime,
+) -> ReportDraft:
+    """Apply only task-authorized section text edits and derive immutable report scope."""
+
+    frozen_task = ReportRepairTask.model_validate_json(task.model_dump_json())
+    frozen_original = ReportDraft.model_validate_json(original.model_dump_json())
+    frozen_edits = tuple(
+        ReportRepairSectionEdit.model_validate_json(item.model_dump_json()) for item in edits
+    )
+    if (
+        frozen_original.report_id != frozen_task.original_report_id
+        or report_numerical_content_hash(frozen_original) != frozen_task.original_content_hash
+    ):
+        raise ReportRepairError("repair task does not match original report")
+    if not frozen_edits or len({item.section_id for item in frozen_edits}) != len(frozen_edits):
+        raise ReportRepairError("repair section edits must be non-empty and unique")
+    if not {item.section_id for item in frozen_edits}.issubset(frozen_task.affected_section_ids):
+        raise ReportRepairError("repair section edit is outside affected scope")
+    edit_by_id = {item.section_id: item for item in frozen_edits}
+    sections = tuple(
+        section.model_copy(
+            update={
+                "title": edit_by_id[section.section_id].title,
+                "prose": edit_by_id[section.section_id].prose,
+            }
+        )
+        if section.section_id in edit_by_id
+        else section
+        for section in frozen_original.sections
+    )
+    run_id = candidate_run_id if candidate_run_id is not None else frozen_original.run_id
+    version = frozen_original.version + 1
+    candidate = ReportDraft(
+        report_id=report_draft_id(
+            run_id=run_id,
+            title=frozen_original.title,
+            version=version,
+            assertions=frozen_original.assertions,
+            citations=frozen_original.citations,
+        ),
+        run_id=run_id,
+        context=frozen_original.context,
+        title=frozen_original.title,
+        sections=sections,
+        assertions=frozen_original.assertions,
+        citations=frozen_original.citations,
+        outcome=frozen_original.outcome,
+        version=version,
+        recorded_at=recorded_at,
+    )
+    if candidate.sections == frozen_original.sections:
+        raise ReportRepairError("repair section edits do not change the report")
+    return candidate
+
+
 def assess_report_repair_candidate(
     *,
     task: ReportRepairTask,
@@ -394,6 +457,7 @@ def record_report_repair_revalidation(
 __all__ = [
     "ReportRepairError",
     "assess_report_repair_candidate",
+    "build_report_repair_candidate",
     "create_report_repair_task",
     "record_report_repair_revalidation",
 ]

@@ -30,6 +30,7 @@ from rsi_atlas_contracts import (
     ReportRepairNextAction,
     ReportRepairRetrievalExpansion,
     ReportRepairRetrievalStrategy,
+    ReportRepairSectionEdit,
     ReportSection,
     ResearchAssertion,
     ResearchQuery,
@@ -65,6 +66,7 @@ from rsi_atlas_recovery import SafeModeBlocked, SafeModeController, SafeModeStor
 from rsi_atlas_research import (
     ReportRepairWorkflowResult,
     assess_report_repair_candidate,
+    build_report_repair_candidate,
     create_report_repair_task,
     record_report_repair_revalidation,
 )
@@ -525,6 +527,30 @@ class FakeResearchService:
             task=self.repair_task,
             assessment=assessment,
             revalidation=revalidation,
+        )
+
+    def submit_workflow_repair_edits(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        workflow_id: UUID,
+        task_id: str,
+        edits: tuple[ReportRepairSectionEdit, ...],
+        expanded_run_id: str | None,
+    ) -> ReportRepairWorkflowResult:
+        assert expanded_run_id is None
+        candidate = build_report_repair_candidate(
+            task=self.repair_task,
+            original=self.repair_original,
+            edits=edits,
+            candidate_run_id=None,
+            recorded_at=NOW,
+        )
+        return self.submit_workflow_repair_candidate(
+            context=context,
+            workflow_id=workflow_id,
+            task_id=task_id,
+            candidate=candidate,
         )
 
     def expand_workflow_repair_retrieval(
@@ -1344,6 +1370,54 @@ def test_research_workflow_repair_routes_are_typed_and_server_authoritative() ->
         f"/v1/workspaces/{WORKSPACE_ID}/research/workflows/{workflow_id}/repairs:start",
         headers=_headers(),
         json={"failure_kind": "overstrong_wording"},
+    )
+    assert malformed.status_code == 422
+
+
+def test_research_workflow_scoped_repair_edit_route_derives_candidate_server_side() -> None:
+    service = FakeResearchService()
+    client = TestClient(create_app(research_service=service))
+    workflow_id = workflow_id_for_query(query_id=QUERY_ID)
+    started = client.post(
+        f"/v1/workspaces/{WORKSPACE_ID}/research/workflows/{workflow_id}/repairs:start",
+        headers=_headers(),
+        json={
+            "failure_kind": "overstrong_wording",
+            "affected_section_ids": ["findings"],
+            "deterministic_failure_codes": ["unsupported_claim"],
+        },
+    )
+    assert started.status_code == 200, started.text
+    task_id = started.json()["task"]["task_id"]
+    original_section = service.repair_original.sections[0]
+
+    submitted = client.post(
+        f"/v1/workspaces/{WORKSPACE_ID}/research/workflows/{workflow_id}/repairs/"
+        f"{task_id}:submit-edits",
+        headers=_headers(),
+        json={
+            "edits": [
+                {
+                    "schema_version": "1.0.0",
+                    "section_id": "findings",
+                    "title": "Qualified findings",
+                    "prose": original_section.prose,
+                }
+            ]
+        },
+    )
+
+    assert submitted.status_code == 200, submitted.text
+    assert submitted.json()["assessment"]["candidate_report_id"] != (
+        service.repair_original.report_id
+    )
+    assert submitted.json()["revalidation"]["next_action"] == "review_repaired_report"
+
+    malformed = client.post(
+        f"/v1/workspaces/{WORKSPACE_ID}/research/workflows/{workflow_id}/repairs/"
+        f"{task_id}:submit-edits",
+        headers=_headers(),
+        json={"edits": [], "candidate": service.repair_original.model_dump(mode="json")},
     )
     assert malformed.status_code == 422
 
