@@ -12,7 +12,8 @@ struct SubjectRegistryStoreTests {
         let first = SubjectRegistrySnapshot(
             subjects: [subject],
             selectedSubjectID: subject.subjectID,
-            relationships: .empty
+            relationships: .empty,
+            documents: .empty
         )
         let loader = ControlledSubjectLoader()
         let store = SubjectRegistryStore(loader: loader)
@@ -49,7 +50,8 @@ struct SubjectRegistryStoreTests {
         let snapshot = SubjectRegistrySnapshot(
             subjects: [subject],
             selectedSubjectID: subject.subjectID,
-            relationships: .empty
+            relationships: .empty,
+            documents: .empty
         )
         let loader = ControlledSubjectLoader()
         let store = SubjectRegistryStore(loader: loader)

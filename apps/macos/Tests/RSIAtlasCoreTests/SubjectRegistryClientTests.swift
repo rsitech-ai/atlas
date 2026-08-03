@@ -19,6 +19,9 @@ struct SubjectRegistryClientTests {
             if request.url?.path.hasSuffix("/subjects") == true {
                 return (try subjectFixtureData(), try subjectResponse(for: request))
             }
+            if request.url?.path.hasSuffix("/documents") == true {
+                return (subjectDocumentFixtureData(), try subjectResponse(for: request))
+            }
             #expect(
                 request.url?.path.hasSuffix(
                     "/subjects/subject:55555555555545558555555555555555/relationships"
@@ -32,6 +35,11 @@ struct SubjectRegistryClientTests {
         #expect(snapshot.subjects.count == 1)
         #expect(snapshot.selectedSubjectID == "subject:55555555555545558555555555555555")
         #expect(snapshot.relationships == .empty)
+        guard case let .available(documents) = snapshot.documents else {
+            Issue.record("Expected active subject document authority")
+            return
+        }
+        #expect(documents.map(\.title) == ["Uniswap evidence"])
     }
 
     @Test

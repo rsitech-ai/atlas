@@ -306,6 +306,94 @@ public struct SubjectRelationship: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
+public enum SubjectDocumentRole: String, Codable, Sendable, Equatable {
+    case primary
+    case supporting
+    case mention
+
+    public var displayName: String { rawValue.capitalized }
+}
+
+public struct SubjectDocumentBinding: Codable, Sendable, Equatable, Identifiable {
+    public let schemaVersion: String
+    public let context: WorkspaceCommandContext
+    public let bindingID: String
+    public let subjectID: String
+    public let documentVersionID: String
+    public let chunkSetID: String
+    public let indexVersionID: UUID
+    public let publicationID: String
+    public let title: String
+    public let sourceFilename: String?
+    public let chunkCount: Int
+    public let activatedAt: Date
+    public let role: SubjectDocumentRole
+    public let resolutionConfidence: Double
+    public let evidenceRefs: [String]
+    public let recordedAt: Date
+
+    public var id: String { bindingID }
+
+    private enum CodingKeys: String, CodingKey, CaseIterable {
+        case schemaVersion = "schema_version"
+        case context
+        case bindingID = "binding_id"
+        case subjectID = "subject_id"
+        case documentVersionID = "document_version_id"
+        case chunkSetID = "chunk_set_id"
+        case indexVersionID = "index_version_id"
+        case publicationID = "publication_id"
+        case title
+        case sourceFilename = "source_filename"
+        case chunkCount = "chunk_count"
+        case activatedAt = "activated_at"
+        case role
+        case resolutionConfidence = "resolution_confidence"
+        case evidenceRefs = "evidence_refs"
+        case recordedAt = "recorded_at"
+    }
+
+    public init(from decoder: Decoder) throws {
+        try decoder.rejectUnknownKeys(allowed: CodingKeys.self)
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try container.decode(String.self, forKey: .schemaVersion)
+        context = try container.decode(WorkspaceCommandContext.self, forKey: .context)
+        bindingID = try container.decode(String.self, forKey: .bindingID)
+        subjectID = try container.decode(String.self, forKey: .subjectID)
+        documentVersionID = try container.decode(String.self, forKey: .documentVersionID)
+        chunkSetID = try container.decode(String.self, forKey: .chunkSetID)
+        indexVersionID = try container.decode(UUID.self, forKey: .indexVersionID)
+        publicationID = try container.decode(String.self, forKey: .publicationID)
+        title = try container.decode(String.self, forKey: .title)
+        sourceFilename = try container.decodeIfPresent(String.self, forKey: .sourceFilename)
+        chunkCount = try container.decode(Int.self, forKey: .chunkCount)
+        activatedAt = try decodeSubjectUTCDate(container, forKey: .activatedAt)
+        role = try container.decode(SubjectDocumentRole.self, forKey: .role)
+        resolutionConfidence = try container.decode(Double.self, forKey: .resolutionConfidence)
+        evidenceRefs = try container.decode([String].self, forKey: .evidenceRefs)
+        recordedAt = try decodeSubjectUTCDate(container, forKey: .recordedAt)
+        guard schemaVersion == "1.0.0",
+              subjectMatches(bindingID, #"^subjectdoc:[0-9a-f]{64}$"#),
+              subjectMatches(subjectID, #"^subject:[0-9a-f]{32}$"#),
+              subjectMatches(documentVersionID, #"^canonical:[0-9a-f]{64}$"#),
+              subjectMatches(chunkSetID, #"^chunkset:[0-9a-f]{64}$"#),
+              subjectMatches(publicationID, #"^publication:[0-9a-f]{64}$"#),
+              subjectSafeText(title, maximumLength: 200),
+              sourceFilename.map({ subjectSafeText($0, maximumLength: 255) }) ?? true,
+              (1 ... 1_000_000).contains(chunkCount),
+              (0 ... 1).contains(resolutionConfidence),
+              !evidenceRefs.isEmpty,
+              evidenceRefs.count <= 64,
+              Set(evidenceRefs).count == evidenceRefs.count,
+              evidenceRefs.allSatisfy({
+                  subjectMatches($0, #"^[a-z][a-z0-9_-]{0,31}:[0-9a-f]{64}$"#)
+              })
+        else {
+            throw subjectContractError(decoder, "Subject document binding violates its contract")
+        }
+    }
+}
+
 private func subjectMatches(_ value: String, _ pattern: String) -> Bool {
     value.range(of: pattern, options: .regularExpression) != nil
 }

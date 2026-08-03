@@ -85,3 +85,27 @@ enum SubjectRelationshipPresentation {
         }
     }
 }
+
+enum SubjectDocumentPresentation {
+    static func value(for evidence: SubjectDocumentEvidence) -> String {
+        switch evidence {
+        case .empty:
+            "No linked documents"
+        case let .available(documents):
+            documents.count == 1 ? "1 active document" : "\(documents.count) active documents"
+        case .unavailable:
+            "Unavailable"
+        }
+    }
+
+    static func detail(for evidence: SubjectDocumentEvidence) -> String {
+        switch evidence {
+        case .empty:
+            "No active publication is bound to this canonical subject."
+        case .available:
+            "Exact active publications confirmed for this subject."
+        case .unavailable:
+            "Subject-linked document authority could not be loaded."
+        }
+    }
+}

@@ -6,19 +6,28 @@ public enum SubjectRelationshipEvidence: Sendable, Equatable {
     case unavailable
 }
 
+public enum SubjectDocumentEvidence: Sendable, Equatable {
+    case empty
+    case available([SubjectDocumentBinding])
+    case unavailable
+}
+
 public struct SubjectRegistrySnapshot: Sendable, Equatable {
     public let subjects: [SubjectRecord]
     public let selectedSubjectID: String?
     public let relationships: SubjectRelationshipEvidence
+    public let documents: SubjectDocumentEvidence
 
     public init(
         subjects: [SubjectRecord],
         selectedSubjectID: String?,
-        relationships: SubjectRelationshipEvidence
+        relationships: SubjectRelationshipEvidence,
+        documents: SubjectDocumentEvidence
     ) {
         self.subjects = subjects
         self.selectedSubjectID = selectedSubjectID
         self.relationships = relationships
+        self.documents = documents
     }
 
     public var selectedSubject: SubjectRecord? {
@@ -70,7 +79,8 @@ public struct SubjectRegistryClient: SubjectRegistryLoading {
             return SubjectRegistrySnapshot(
                 subjects: [],
                 selectedSubjectID: nil,
-                relationships: .empty
+                relationships: .empty,
+                documents: .empty
             )
         }
         guard subjects.allSatisfy({ scoped($0.context) }) else {
@@ -101,10 +111,29 @@ public struct SubjectRegistryClient: SubjectRegistryLoading {
         } catch {
             relationships = .unavailable
         }
+        let documents: SubjectDocumentEvidence
+        do {
+            let records: [SubjectDocumentBinding] = try await load(
+                path: "v1/workspaces/\(workspacePath)/subjects/\(selectedID)/documents"
+            )
+            guard records.count <= 200,
+                  Set(records.map(\.bindingID)).count == records.count,
+                  Set(records.map(\.documentVersionID)).count == records.count,
+                  records.allSatisfy({ scoped($0.context) && $0.subjectID == selectedID })
+            else {
+                throw EngineClientError.incompatibleContract
+            }
+            documents = records.isEmpty ? .empty : .available(records)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            documents = .unavailable
+        }
         return SubjectRegistrySnapshot(
             subjects: subjects,
             selectedSubjectID: selectedID,
-            relationships: relationships
+            relationships: relationships,
+            documents: documents
         )
     }
 

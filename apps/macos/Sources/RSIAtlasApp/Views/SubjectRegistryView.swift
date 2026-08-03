@@ -158,8 +158,9 @@ struct SubjectRegistryView: View {
                         alignment: .leading,
                         spacing: 12
                     ) {
+                        documentsCard(snapshot.documents)
                         ForEach(
-                            SubjectDossierCategoryPresentation.cards,
+                            SubjectDossierCategoryPresentation.cards.dropFirst(),
                             id: \.accessibilityIdentifier
                         ) { card in
                             dossierCard(card)
@@ -315,6 +316,41 @@ struct SubjectRegistryView: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(card.accessibilityIdentifier)
+    }
+
+    private func documentsCard(_ evidence: SubjectDocumentEvidence) -> some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 7) {
+                Label("Documents", systemImage: "doc.text.magnifyingglass")
+                    .font(.headline)
+                Text(SubjectDocumentPresentation.value(for: evidence))
+                    .font(.title3.weight(.semibold))
+                Text(SubjectDocumentPresentation.detail(for: evidence))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                if case let .available(documents) = evidence {
+                    ForEach(documents) { document in
+                        Divider()
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(document.title)
+                                .font(.body.weight(.medium))
+                            Text(
+                                "\(document.role.displayName) · \(document.chunkCount) chunks · \(document.resolutionConfidence.formatted(.percent.precision(.fractionLength(0))))"
+                            )
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            Text(document.documentVersionID)
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("subjects.category.documents")
     }
 
     private var isRefreshing: Bool {
