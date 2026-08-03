@@ -111,6 +111,52 @@ struct SubjectRegistryDecodingTests {
             try SubjectRecord.decoder.decode([SubjectMarketRecord].self, from: Data(unknown.utf8))
         }
     }
+
+    @Test
+    func decodesStrictSubjectClaimAndContradictionProjections() throws {
+        let claims = try SubjectRecord.decoder.decode(
+            [SubjectClaimRecord].self,
+            from: subjectClaimFixtureData()
+        )
+        let contradictions = try SubjectRecord.decoder.decode(
+            [SubjectContradictionRecord].self,
+            from: subjectContradictionFixtureData()
+        )
+
+        #expect(claims.first?.statement == "Protocol fees increased after the upgrade.")
+        #expect(claims.first?.workflowStep == .awaitingHuman)
+        #expect(claims.first?.reviewAction == .approveWithQualification)
+        #expect(claims.first?.directSupportCitationIDs.count == 1)
+        #expect(contradictions.first?.contradictoryChunkIDs.count == 1)
+
+        let repeatedGraph = String(decoding: subjectClaimFixtureData(), as: UTF8.self)
+            .replacingOccurrences(
+                of: "77777777-7777-4777-8777-777777777777",
+                with: "88888888-8888-4888-8888-888888888888"
+            )
+            .replacingOccurrences(
+                of: "report:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                with: "report:9999999999999999999999999999999999999999999999999999999999999999"
+            )
+        let repeated = try SubjectRecord.decoder.decode(
+            [SubjectClaimRecord].self,
+            from: Data(repeatedGraph.utf8)
+        )
+        #expect(claims.first?.assertionID == repeated.first?.assertionID)
+        #expect(claims.first?.id != repeated.first?.id)
+
+        let invented = String(decoding: subjectContradictionFixtureData(), as: UTF8.self)
+            .replacingOccurrences(
+                of: "\"contradictory_chunk_ids\":[\"chunk:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"]",
+                with: "\"contradictory_chunk_ids\":[]"
+            )
+        #expect(throws: DecodingError.self) {
+            try SubjectRecord.decoder.decode(
+                [SubjectContradictionRecord].self,
+                from: Data(invented.utf8)
+            )
+        }
+    }
 }
 
 func subjectFixtureData() throws -> Data {
@@ -266,5 +312,48 @@ func subjectChainFixtureData() -> Data {
           "measurement_value":"15000000"
         }]
         """.utf8
+    )
+}
+
+func subjectClaimFixtureData() -> Data {
+    Data(
+        """
+        [{
+          "schema_version":"1.0.0",
+          "context":{
+            "tenant_id":"11111111-1111-4111-8111-111111111111",
+            "workspace_id":"22222222-2222-4222-8222-222222222222",
+            "actor_id":"33333333-3333-4333-8333-333333333333",
+            "trace_id":"44444444-4444-4444-8444-444444444444"
+          },
+          "subject_id":"subject:55555555555545558555555555555555",
+          "workflow_id":"77777777-7777-4777-8777-777777777777",
+          "workflow_step":"awaiting_human",
+          "report_id":"report:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "report_version":3,
+          "report_outcome":"await_analyst_review",
+          "assertion_id":"assertion:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "statement":"Protocol fees increased after the upgrade.",
+          "is_interpretation":false,
+          "confidence":0.8,
+          "supporting_chunk_ids":["chunk:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"],
+          "direct_support_citation_ids":["citation:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"],
+          "contradictory_chunk_ids":["chunk:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"],
+          "contradiction_citation_ids":["citation:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"],
+          "review_action":"approve_with_qualification",
+          "recorded_at":"2026-08-03T18:00:00Z"
+        }]
+        """.utf8
+    )
+}
+
+func subjectContradictionFixtureData() -> Data {
+    Data(
+        String(decoding: subjectClaimFixtureData(), as: UTF8.self)
+            .replacingOccurrences(
+                of: "\"direct_support_citation_ids\":[\"citation:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\"],",
+                with: ""
+            )
+            .utf8
     )
 }

@@ -8,10 +8,13 @@ from rsi_atlas_collectors import import_fixture
 from rsi_atlas_contracts import (
     AlertLifecycle,
     ArtifactCommandContext,
+    CitationRole,
     MaterialityOutcome,
     QueryFamily,
+    ReportPublicationOutcome,
     ResearchQuery,
     ResolutionDecision,
+    ReviewAction,
     SubjectAlertBinding,
     SubjectDocumentBinding,
     SubjectDocumentRole,
@@ -394,6 +397,55 @@ def test_subject_dossier_lists_only_exact_research_and_alert_authority() -> None
         latency_budget_ms=5_000,
         context_budget_tokens=2_048,
     )
+    report_id = "report:" + ("c" * 64)
+    assertion_id = "assertion:" + ("1" * 64)
+    support_chunk_id = "chunk:" + ("2" * 64)
+    contradictory_chunk_id = "chunk:" + ("3" * 64)
+    report_authority = SimpleNamespace(
+        checkpoint=SimpleNamespace(
+            workflow_id=workflow_id,
+            step=WorkflowStep.AWAITING_HUMAN,
+            report_id=report_id,
+        ),
+        query=query,
+        report=SimpleNamespace(
+            context=_context(),
+            report_id=report_id,
+            version=1,
+            outcome=ReportPublicationOutcome.AWAIT_ANALYST_REVIEW,
+            recorded_at=NOW,
+            assertions=(
+                SimpleNamespace(
+                    assertion_id=assertion_id,
+                    statement="Protocol fees increased after the upgrade.",
+                    subject_ids=(subject.subject_id,),
+                    supporting_chunk_ids=(support_chunk_id,),
+                    contradictory_chunk_ids=(contradictory_chunk_id,),
+                    is_interpretation=False,
+                    confidence=0.8,
+                ),
+            ),
+            citations=(
+                SimpleNamespace(
+                    citation_id="citation:" + ("4" * 64),
+                    assertion_id=assertion_id,
+                    chunk_id=support_chunk_id,
+                    role=CitationRole.DIRECT_SUPPORT,
+                ),
+                SimpleNamespace(
+                    citation_id="citation:" + ("5" * 64),
+                    assertion_id=assertion_id,
+                    chunk_id=contradictory_chunk_id,
+                    role=CitationRole.CONTRADICTION,
+                ),
+            ),
+        ),
+        review=SimpleNamespace(
+            context=_context(),
+            report_id=report_id,
+            action=ReviewAction.APPROVE_WITH_QUALIFICATION,
+        ),
+    )
 
     class ResearchStub:
         def list_workflows(
@@ -420,6 +472,18 @@ def test_subject_dossier_lists_only_exact_research_and_alert_authority() -> None
                 ),
                 SimpleNamespace(query=query.model_copy(update={"subject_ids": ()})),
             ]
+
+        def list_subject_report_authority(
+            self,
+            *,
+            context: ArtifactCommandContext,
+            subject_id: str,
+            limit: int,
+        ) -> list[object]:
+            assert context == _context()
+            assert subject_id == subject.subject_id
+            assert limit == 200
+            return [report_authority]
 
     alert_id = "alert:" + ("d" * 64)
 
@@ -461,6 +525,14 @@ def test_subject_dossier_lists_only_exact_research_and_alert_authority() -> None
         f"/v1/workspaces/{WORKSPACE_ID}/subjects/{subject.subject_id}/alerts",
         headers=_headers(),
     )
+    claims = client.get(
+        f"/v1/workspaces/{WORKSPACE_ID}/subjects/{subject.subject_id}/claims",
+        headers=_headers(),
+    )
+    contradictions = client.get(
+        f"/v1/workspaces/{WORKSPACE_ID}/subjects/{subject.subject_id}/contradictions",
+        headers=_headers(),
+    )
 
     assert research.status_code == 200
     assert research.json()[0]["workflow_id"] == str(workflow_id)
@@ -473,6 +545,13 @@ def test_subject_dossier_lists_only_exact_research_and_alert_authority() -> None
     assert alerts.json()[0]["subject_id"] == subject.subject_id
     assert alerts.json()[0]["source_subject_id"] == "instrument:btc-usd"
     assert alerts.json()[0]["status"] == "validated"
+    assert claims.status_code == 200
+    assert claims.json()[0]["assertion_id"] == assertion_id
+    assert claims.json()[0]["review_action"] == "approve_with_qualification"
+    assert claims.json()[0]["direct_support_citation_ids"] == ["citation:" + ("4" * 64)]
+    assert contradictions.status_code == 200
+    assert contradictions.json()[0]["assertion_id"] == assertion_id
+    assert contradictions.json()[0]["contradictory_chunk_ids"] == [contradictory_chunk_id]
 
 
 def test_subject_dossier_registers_and_lists_exact_market_observation() -> None:
@@ -561,6 +640,9 @@ def test_subject_dossier_authority_requires_registered_subject_and_sanitizes_fai
         def list_workflows(self, **_kwargs: object) -> list[object]:
             raise RuntimeError("private database path")
 
+        def list_subject_report_authority(self, **_kwargs: object) -> list[object]:
+            raise RuntimeError("private report authority path")
+
     service = SubjectStub()
     subject = _subject()
     service.subjects = [subject]
@@ -579,11 +661,33 @@ def test_subject_dossier_authority_requires_registered_subject_and_sanitizes_fai
         f"/v1/workspaces/{WORKSPACE_ID}/subjects/{subject.subject_id}/research",
         headers=_headers(),
     )
+    missing_claims = client.get(
+        f"/v1/workspaces/{WORKSPACE_ID}/subjects/subject:{'f' * 32}/claims",
+        headers=_headers(),
+    )
+    failed_claims = client.get(
+        f"/v1/workspaces/{WORKSPACE_ID}/subjects/{subject.subject_id}/claims",
+        headers=_headers(),
+    )
+    failed_contradictions = client.get(
+        f"/v1/workspaces/{WORKSPACE_ID}/subjects/{subject.subject_id}/contradictions",
+        headers=_headers(),
+    )
 
     assert missing.status_code == 404
     assert missing.json() == {"detail": "Subject was not found."}
     assert failed.status_code == 503
     assert failed.json() == {"detail": "Subject research authority is temporarily unavailable."}
+    assert missing_claims.status_code == 404
+    assert missing_claims.json() == {"detail": "Subject was not found."}
+    assert failed_claims.status_code == 503
+    assert failed_claims.json() == {
+        "detail": "Subject claims authority is temporarily unavailable."
+    }
+    assert failed_contradictions.status_code == 503
+    assert failed_contradictions.json() == {
+        "detail": "Subject contradiction authority is temporarily unavailable."
+    }
 
 
 def test_workflow_start_rejects_unregistered_canonical_subject_scope() -> None:

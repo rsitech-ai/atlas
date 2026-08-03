@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
 from uuid import UUID
@@ -12,6 +13,7 @@ from rsi_atlas_contracts import (
     AlertLifecycle,
     ArtifactCommandContext,
     BitcoinBlockObservation,
+    CitationRole,
     EvmBlockObservation,
     MarketTick,
     MaterialityOutcome,
@@ -19,6 +21,8 @@ from rsi_atlas_contracts import (
     ObservationPayloadKind,
     ObservationQuality,
     ProviderQualityState,
+    ReportPublicationOutcome,
+    ReviewAction,
     SolanaSlotObservation,
     SourceFamily,
     SubjectObservationAuthority,
@@ -29,6 +33,9 @@ from rsi_atlas_research import WorkflowStep
 _SUBJECT_PATTERN = r"^subject:[0-9a-f]{32}$"
 _SOURCE_SUBJECT_PATTERN = r"^[a-z0-9][a-z0-9:_./-]{0,127}$"
 _REPORT_PATTERN = r"^report:[0-9a-f]{64}$"
+_ASSERTION_PATTERN = r"^assertion:[0-9a-f]{64}$"
+_CHUNK_PATTERN = r"^chunk:[0-9a-f]{64}$"
+_CITATION_PATTERN = r"^citation:[0-9a-f]{64}$"
 _ALERT_PATTERN = r"^alert:[0-9a-f]{64}$"
 _RULE_PATTERN = r"^rule:[a-z0-9][a-z0-9._-]{0,63}$"
 _CANONICAL_PATTERN = r"^canonical:[0-9a-f]{64}$"
@@ -55,6 +62,46 @@ class ResearchWorkflowEvidence(Protocol):
     checkpoint: _WorkflowCheckpointEvidence
     title: str
     query: _ResearchQueryEvidence | None
+
+
+class _SubjectAssertionEvidence(Protocol):
+    assertion_id: str
+    statement: str
+    subject_ids: tuple[str, ...]
+    supporting_chunk_ids: tuple[str, ...]
+    contradictory_chunk_ids: tuple[str, ...]
+    is_interpretation: bool
+    confidence: float
+
+
+class _SubjectCitationEvidence(Protocol):
+    citation_id: str
+    assertion_id: str
+    chunk_id: str
+    role: CitationRole
+
+
+class _SubjectReportEvidence(Protocol):
+    context: ArtifactCommandContext
+    report_id: str
+    version: int
+    outcome: ReportPublicationOutcome
+    recorded_at: datetime
+    assertions: tuple[_SubjectAssertionEvidence, ...]
+    citations: tuple[_SubjectCitationEvidence, ...]
+
+
+class _SubjectReviewEvidence(Protocol):
+    context: ArtifactCommandContext
+    report_id: str
+    action: ReviewAction
+
+
+class SubjectReportAuthorityEvidence(Protocol):
+    checkpoint: _WorkflowCheckpointEvidence
+    query: _ResearchQueryEvidence
+    report: _SubjectReportEvidence
+    review: _SubjectReviewEvidence | None
 
 
 class AlertEvidence(Protocol):
@@ -107,6 +154,51 @@ class SubjectAlertProjection(BaseModel):
     event_time: datetime
     change_summary: str = Field(min_length=1, max_length=512)
     affected_report_ids: tuple[str, ...] = Field(max_length=64)
+
+
+class SubjectClaimProjection(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    schema_version: str = Field(default="1.0.0", pattern=r"^1\.0\.0$")
+    context: ArtifactCommandContext
+    subject_id: str = Field(pattern=_SUBJECT_PATTERN)
+    workflow_id: UUID
+    workflow_step: WorkflowStep
+    report_id: str = Field(pattern=_REPORT_PATTERN)
+    report_version: int = Field(ge=1, le=10_000)
+    report_outcome: ReportPublicationOutcome
+    assertion_id: str = Field(pattern=_ASSERTION_PATTERN)
+    statement: str = Field(min_length=1, max_length=2_000)
+    is_interpretation: bool
+    confidence: float = Field(ge=0.0, le=1.0)
+    supporting_chunk_ids: tuple[str, ...] = Field(min_length=1, max_length=32)
+    direct_support_citation_ids: tuple[str, ...] = Field(min_length=1, max_length=256)
+    contradictory_chunk_ids: tuple[str, ...] = Field(max_length=32)
+    contradiction_citation_ids: tuple[str, ...] = Field(max_length=256)
+    review_action: ReviewAction | None = None
+    recorded_at: datetime
+
+
+class SubjectContradictionProjection(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    schema_version: str = Field(default="1.0.0", pattern=r"^1\.0\.0$")
+    context: ArtifactCommandContext
+    subject_id: str = Field(pattern=_SUBJECT_PATTERN)
+    workflow_id: UUID
+    workflow_step: WorkflowStep
+    report_id: str = Field(pattern=_REPORT_PATTERN)
+    report_version: int = Field(ge=1, le=10_000)
+    report_outcome: ReportPublicationOutcome
+    assertion_id: str = Field(pattern=_ASSERTION_PATTERN)
+    statement: str = Field(min_length=1, max_length=2_000)
+    is_interpretation: bool
+    confidence: float = Field(ge=0.0, le=1.0)
+    supporting_chunk_ids: tuple[str, ...] = Field(min_length=1, max_length=32)
+    contradictory_chunk_ids: tuple[str, ...] = Field(min_length=1, max_length=32)
+    contradiction_citation_ids: tuple[str, ...] = Field(max_length=256)
+    review_action: ReviewAction | None = None
+    recorded_at: datetime
 
 
 class SubjectMarketProjection(BaseModel):
@@ -243,6 +335,191 @@ def build_subject_alert_projection(
         if len(records) == _MAX_RECORDS:
             break
     return tuple(records)
+
+
+@dataclass(frozen=True, slots=True)
+class _SubjectAssertionAuthority:
+    workflow_id: UUID
+    workflow_step: WorkflowStep
+    report_id: str
+    report_version: int
+    report_outcome: ReportPublicationOutcome
+    assertion: _SubjectAssertionEvidence
+    direct_support_citation_ids: tuple[str, ...]
+    contradiction_citation_ids: tuple[str, ...]
+    review_action: ReviewAction | None
+    recorded_at: datetime
+
+
+def build_subject_claim_projection(
+    *,
+    context: ArtifactCommandContext,
+    subject_id: str,
+    reports: Iterable[SubjectReportAuthorityEvidence],
+) -> tuple[SubjectClaimProjection, ...]:
+    """Project atomic report assertions with exact evidence and review authority."""
+
+    command = ArtifactCommandContext.model_validate(context)
+    records: list[SubjectClaimProjection] = []
+    seen: set[tuple[UUID, str, str]] = set()
+    for authority in _subject_assertion_authority(
+        context=command,
+        subject_id=subject_id,
+        reports=reports,
+    ):
+        assertion = authority.assertion
+        identity = (authority.workflow_id, authority.report_id, assertion.assertion_id)
+        if identity in seen:
+            raise ValueError("subject claim identity is duplicated")
+        seen.add(identity)
+        records.append(
+            SubjectClaimProjection(
+                context=command,
+                subject_id=subject_id,
+                workflow_id=authority.workflow_id,
+                workflow_step=authority.workflow_step,
+                report_id=authority.report_id,
+                report_version=authority.report_version,
+                report_outcome=authority.report_outcome,
+                assertion_id=assertion.assertion_id,
+                statement=assertion.statement,
+                is_interpretation=assertion.is_interpretation,
+                confidence=assertion.confidence,
+                supporting_chunk_ids=assertion.supporting_chunk_ids,
+                direct_support_citation_ids=authority.direct_support_citation_ids,
+                contradictory_chunk_ids=assertion.contradictory_chunk_ids,
+                contradiction_citation_ids=authority.contradiction_citation_ids,
+                review_action=authority.review_action,
+                recorded_at=authority.recorded_at,
+            )
+        )
+        if len(records) == _MAX_RECORDS:
+            break
+    return tuple(records)
+
+
+def build_subject_contradiction_projection(
+    *,
+    context: ArtifactCommandContext,
+    subject_id: str,
+    reports: Iterable[SubjectReportAuthorityEvidence],
+) -> tuple[SubjectContradictionProjection, ...]:
+    """Project only assertions carrying explicit contradictory evidence."""
+
+    command = ArtifactCommandContext.model_validate(context)
+    records: list[SubjectContradictionProjection] = []
+    seen: set[tuple[UUID, str, str]] = set()
+    for authority in _subject_assertion_authority(
+        context=command,
+        subject_id=subject_id,
+        reports=reports,
+    ):
+        assertion = authority.assertion
+        if not assertion.contradictory_chunk_ids:
+            continue
+        identity = (authority.workflow_id, authority.report_id, assertion.assertion_id)
+        if identity in seen:
+            raise ValueError("subject contradiction identity is duplicated")
+        seen.add(identity)
+        records.append(
+            SubjectContradictionProjection(
+                context=command,
+                subject_id=subject_id,
+                workflow_id=authority.workflow_id,
+                workflow_step=authority.workflow_step,
+                report_id=authority.report_id,
+                report_version=authority.report_version,
+                report_outcome=authority.report_outcome,
+                assertion_id=assertion.assertion_id,
+                statement=assertion.statement,
+                is_interpretation=assertion.is_interpretation,
+                confidence=assertion.confidence,
+                supporting_chunk_ids=assertion.supporting_chunk_ids,
+                contradictory_chunk_ids=assertion.contradictory_chunk_ids,
+                contradiction_citation_ids=authority.contradiction_citation_ids,
+                review_action=authority.review_action,
+                recorded_at=authority.recorded_at,
+            )
+        )
+        if len(records) == _MAX_RECORDS:
+            break
+    return tuple(records)
+
+
+def _subject_assertion_authority(
+    *,
+    context: ArtifactCommandContext,
+    subject_id: str,
+    reports: Iterable[SubjectReportAuthorityEvidence],
+) -> Iterator[_SubjectAssertionAuthority]:
+    for authority in reports:
+        query = authority.query
+        if subject_id not in query.subject_ids:
+            continue
+        report = authority.report
+        checkpoint = authority.checkpoint
+        if (
+            query.context.tenant_id != context.tenant_id
+            or query.context.workspace_id != context.workspace_id
+            or report.context.tenant_id != context.tenant_id
+            or report.context.workspace_id != context.workspace_id
+        ):
+            raise ValueError("subject report has mismatched workspace context")
+        if checkpoint.report_id != report.report_id:
+            raise ValueError("subject report does not match workflow checkpoint")
+        review = authority.review
+        if review is not None and (
+            review.context.tenant_id != context.tenant_id
+            or review.context.workspace_id != context.workspace_id
+            or review.report_id != report.report_id
+        ):
+            raise ValueError("subject report review does not match report authority")
+        assertion_ids = tuple(assertion.assertion_id for assertion in report.assertions)
+        if len(set(assertion_ids)) != len(assertion_ids):
+            raise ValueError("subject report assertion identity is duplicated")
+        if any(citation.assertion_id not in assertion_ids for citation in report.citations):
+            raise ValueError("subject report citation references an unknown assertion")
+        for assertion in report.assertions:
+            if subject_id not in assertion.subject_ids:
+                continue
+            direct_support = tuple(
+                citation
+                for citation in report.citations
+                if citation.assertion_id == assertion.assertion_id
+                and citation.role is CitationRole.DIRECT_SUPPORT
+            )
+            if not direct_support or any(
+                citation.chunk_id not in assertion.supporting_chunk_ids
+                for citation in direct_support
+            ):
+                raise ValueError("subject claim direct support does not match assertion evidence")
+            contradiction = tuple(
+                citation
+                for citation in report.citations
+                if citation.assertion_id == assertion.assertion_id
+                and citation.role is CitationRole.CONTRADICTION
+            )
+            if any(
+                citation.chunk_id not in assertion.contradictory_chunk_ids
+                for citation in contradiction
+            ):
+                raise ValueError("subject contradiction citation does not match conflict evidence")
+            yield _SubjectAssertionAuthority(
+                workflow_id=checkpoint.workflow_id,
+                workflow_step=checkpoint.step,
+                report_id=report.report_id,
+                report_version=report.version,
+                report_outcome=report.outcome,
+                assertion=assertion,
+                direct_support_citation_ids=tuple(
+                    citation.citation_id for citation in direct_support
+                ),
+                contradiction_citation_ids=tuple(
+                    citation.citation_id for citation in contradiction
+                ),
+                review_action=review.action if review is not None else None,
+                recorded_at=report.recorded_at,
+            )
 
 
 def build_subject_market_projection(
@@ -401,10 +678,15 @@ def _validate_observation_binding(
 __all__ = [
     "SubjectAlertProjection",
     "SubjectChainProjection",
+    "SubjectClaimProjection",
+    "SubjectContradictionProjection",
     "SubjectMarketProjection",
+    "SubjectReportAuthorityEvidence",
     "SubjectResearchProjection",
     "build_subject_alert_projection",
     "build_subject_chain_projection",
+    "build_subject_claim_projection",
+    "build_subject_contradiction_projection",
     "build_subject_market_projection",
     "build_subject_research_projection",
 ]

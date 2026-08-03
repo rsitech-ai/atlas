@@ -191,6 +191,14 @@ class ResearchServices:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class SubjectReportAuthority:
+    checkpoint: WorkflowCheckpoint
+    query: ResearchQuery
+    report: ReportDraft
+    review: ReviewDecision | None
+
+
 class ResearchFacade:
     """ResearchPort + workflow start/resume over durable Postgres attempts."""
 
@@ -951,6 +959,58 @@ class ResearchFacade:
     ) -> list[WorkflowAttempt]:
         return self._services.workflow_for(context).list(limit=limit, subject_id=subject_id)
 
+    def list_subject_report_authority(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        subject_id: str,
+        limit: int = 200,
+    ) -> list[SubjectReportAuthority]:
+        command = ArtifactCommandContext.model_validate(context)
+        rows = self._services.workflow_repository.list_subject_report_authority(
+            context=command,
+            subject_id=subject_id,
+            limit=limit,
+        )
+        records: list[SubjectReportAuthority] = []
+        for row in rows:
+            checkpoint = WorkflowCheckpoint.model_validate_json(dumps(row["checkpoint"]))
+            query = ResearchQuery.model_validate_json(dumps(row["query_payload"]))
+            report = ReportDraft.model_validate_json(dumps(row["report_payload"]))
+            review = (
+                ReviewDecision.model_validate_json(dumps(row["review_payload"]))
+                if row.get("review_payload") is not None
+                else None
+            )
+            if row["workflow_id"] != checkpoint.workflow_id:
+                raise ValueError("subject report workflow identity is inconsistent")
+            if subject_id not in query.subject_ids:
+                raise ValueError("subject report query scope is inconsistent")
+            if checkpoint.report_id != report.report_id:
+                raise ValueError("subject report checkpoint is inconsistent")
+            if (
+                query.context.tenant_id != command.tenant_id
+                or query.context.workspace_id != command.workspace_id
+                or report.context.tenant_id != command.tenant_id
+                or report.context.workspace_id != command.workspace_id
+            ):
+                raise ValueError("subject report workspace context is inconsistent")
+            if review is not None and (
+                review.context.tenant_id != command.tenant_id
+                or review.context.workspace_id != command.workspace_id
+                or review.report_id != report.report_id
+            ):
+                raise ValueError("subject report review authority is inconsistent")
+            records.append(
+                SubjectReportAuthority(
+                    checkpoint=checkpoint,
+                    query=query,
+                    report=report,
+                    review=review,
+                )
+            )
+        return records
+
 
 def _workflow_response(*, checkpoint: WorkflowCheckpoint, interrupted: bool) -> dict[str, Any]:
     return {
@@ -975,4 +1035,4 @@ def _same_review_intent(
     )
 
 
-__all__ = ["ResearchFacade", "ResearchServices"]
+__all__ = ["ResearchFacade", "ResearchServices", "SubjectReportAuthority"]
