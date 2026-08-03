@@ -254,6 +254,12 @@ from rsi_atlas_contracts.release import (
     release_check_id,
     sbom_id,
 )
+from rsi_atlas_contracts.report_lineage import (
+    ReportLineageValidation,
+    ReportSentenceBinding,
+    report_lineage_validation_hash,
+    report_sentence_binding_id,
+)
 from rsi_atlas_contracts.research import (
     BLOCKED_SPECIALISTS,
     DEVELOPMENT_SPECIALISTS,
@@ -498,11 +504,13 @@ __all__ = [
     "ReleaseCheckReport",
     "ReleaseClaim",
     "ReportDraft",
+    "ReportLineageValidation",
     "ReportNumberBinding",
     "ReportNumberSource",
     "ReportNumericalValidation",
     "ReportPublicationOutcome",
     "ReportSection",
+    "ReportSentenceBinding",
     "ResearchAssertion",
     "ResearchInvalidation",
     "ResearchQuery",
@@ -595,7 +603,9 @@ __all__ = [
     "raw_envelope_id",
     "release_check_id",
     "report_draft_id",
+    "report_lineage_validation_hash",
     "report_number_binding_id",
+    "report_sentence_binding_id",
     "report_numerical_content_hash",
     "report_numerical_validation_hash",
     "reproduction_bundle_id",
