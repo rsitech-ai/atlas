@@ -158,10 +158,17 @@ struct SubjectRegistryView: View {
                         alignment: .leading,
                         spacing: 12
                     ) {
-                        alertsCard(snapshot.alerts)
-                        researchCard(snapshot.research)
-                        marketCard(snapshot.market)
-                        chainCard(snapshot.chain)
+                        ForEach(
+                            SubjectDynamicAuthorityPresentation.ordered(
+                                alerts: snapshot.alerts,
+                                research: snapshot.research,
+                                market: snapshot.market,
+                                chain: snapshot.chain
+                            ),
+                            id: \.self
+                        ) { authority in
+                            dynamicAuthorityCard(authority, snapshot: snapshot)
+                        }
                     }
 
                     documentsCard(snapshot.documents)
@@ -325,6 +332,23 @@ struct SubjectRegistryView: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(card.accessibilityIdentifier)
+    }
+
+    @ViewBuilder
+    private func dynamicAuthorityCard(
+        _ authority: SubjectDynamicAuthorityPresentation,
+        snapshot: SubjectRegistrySnapshot
+    ) -> some View {
+        switch authority {
+        case .alerts:
+            alertsCard(snapshot.alerts)
+        case .research:
+            researchCard(snapshot.research)
+        case .market:
+            marketCard(snapshot.market)
+        case .chain:
+            chainCard(snapshot.chain)
+        }
     }
 
     private func documentsCard(_ evidence: SubjectDocumentEvidence) -> some View {
