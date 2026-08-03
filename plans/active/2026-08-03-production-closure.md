@@ -274,9 +274,20 @@
   Runtime inspection widened the Documents panel so its complete canonical identifier remains
   visible. Exact code commit `2c487cd` passed 1,476 Python tests with one optional skip, all 107
   Swift tests, the product build, lock, Ruff/format, strict mypy, and parser governance.
-- 2026-08-03: Next: connect subject-scoped Research and Alerts projections, preserving the eleven
-  remaining unavailable authorities and keeping criterion 4 `not_proven` until all categories,
-  production data, accessibility/restart, and exact signed-artifact gates close.
+- 2026-08-03: Completed subject-scoped Alerts and Research projections. Research freezes canonical
+  subject scope in the durable query and filters before bounds. Alerts retain their original source
+  subject and join to canonical identity only through an append-only evidenced binding. Exact
+  domain commit `6cc8143` passed the complete gate with 1,486 Python tests, one optional skip, all
+  109 Swift tests, the product build, lock, Ruff/format, strict mypy, and parser governance. Native
+  ordering through `adbf06c` passed all 109 Swift tests and rebuilt the product.
+- 2026-08-03: A real authenticated owner-private UDS run registered one canonical market subject,
+  API-bound one fixture-derived validated alert with source identity `instrument:btc-usd`, and
+  projected one honestly planned workflow with no report. Clean app/engine shutdown and restart
+  reproduced both exact records and the app rendered the persisted subject/alert. Resource policy
+  remained blocked and the production model registry degraded; neither gate was bypassed.
+- 2026-08-03: Next: connect immutable Market and Chain observation authority, then the remaining
+  seven dossier categories. Criterion 4 remains `not_proven` until all categories, production
+  data/models, accessibility/appearance, and exact signed-artifact gates close.
 
 ## Rollback / Recovery
 
