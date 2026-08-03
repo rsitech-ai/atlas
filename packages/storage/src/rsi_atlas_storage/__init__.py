@@ -19,6 +19,7 @@ from rsi_atlas_storage.monitoring_repository import MonitoringRepository
 from rsi_atlas_storage.observation_repository import ObservationRepository
 from rsi_atlas_storage.retrieval_research_repository import (
     RetrievalResearchRepository,
+    RetrievalRunConflictError,
     RetrievalRunIntegrityError,
 )
 from rsi_atlas_storage.workflow_repository import WorkflowRepository
@@ -42,6 +43,7 @@ __all__ = [
     "ObservationRepository",
     "PostgresDatabase",
     "RetrievalResearchRepository",
+    "RetrievalRunConflictError",
     "RetrievalRunIntegrityError",
     "WorkflowRepository",
 ]
