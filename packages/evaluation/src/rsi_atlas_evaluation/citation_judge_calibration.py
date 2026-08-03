@@ -5,32 +5,132 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal
+from pathlib import Path
 
+from pydantic import TypeAdapter
 from rsi_atlas_contracts import (
     CitationEntailmentLabel,
     CitationJudgeCalibrationDataset,
+    CitationJudgeCalibrationExample,
     CitationJudgeCalibrationOutcome,
     CitationJudgeCalibrationResult,
+    CitationJudgeLabelMetrics,
     CitationJudgePrediction,
     DatasetSplit,
     citation_judge_calibration_result_hash,
     citation_judge_prediction_hash,
 )
 
+from rsi_atlas_evaluation.errors import CitationJudgeCalibrationLoadError
+
 _MINIMUM_OWNER_SEALED_EXAMPLES = 100
 _REQUIRED_SPLITS = frozenset(
     {DatasetSplit.CALIBRATION, DatasetSplit.ADVERSARIAL, DatasetSplit.HOLDOUT}
 )
+_RATE_QUANTUM = Decimal("0.000000000001")
+_WILSON_Z = Decimal("1.95996398454")
+_MAX_DATASET_BYTES = 64 * 1024 * 1024
+_MAX_PREDICTIONS_BYTES = 16 * 1024 * 1024
+
+
+def _read_bounded(path: Path, *, limit: int, kind: str) -> bytes:
+    try:
+        with path.open("rb") as handle:
+            payload = handle.read(limit + 1)
+    except OSError as error:
+        raise CitationJudgeCalibrationLoadError(f"cannot read {kind}: {path}") from error
+    if len(payload) > limit:
+        raise CitationJudgeCalibrationLoadError(f"{kind} exceeds bounded file size")
+    return payload
+
+
+def load_citation_judge_calibration_dataset(
+    path: Path,
+) -> CitationJudgeCalibrationDataset:
+    payload = _read_bounded(path, limit=_MAX_DATASET_BYTES, kind="calibration dataset")
+    try:
+        dataset = CitationJudgeCalibrationDataset.model_validate_json(payload)
+    except ValueError as error:
+        raise CitationJudgeCalibrationLoadError("invalid dataset json") from error
+    if dataset.owner_seal_hash is None:
+        raise CitationJudgeCalibrationLoadError("calibration dataset has no owner seal")
+    return dataset
+
+
+def load_citation_judge_predictions(path: Path) -> tuple[CitationJudgePrediction, ...]:
+    payload = _read_bounded(path, limit=_MAX_PREDICTIONS_BYTES, kind="judge predictions")
+    try:
+        predictions = TypeAdapter(tuple[CitationJudgePrediction, ...]).validate_json(payload)
+    except ValueError as error:
+        raise CitationJudgeCalibrationLoadError("invalid predictions json") from error
+    if not predictions:
+        raise CitationJudgeCalibrationLoadError("at least one prediction is required")
+    return predictions
+
+
+def _format_rate(value: Decimal) -> str:
+    bounded = min(Decimal(1), max(Decimal(0), value))
+    rendered = bounded.quantize(_RATE_QUANTUM, rounding=ROUND_HALF_UP)
+    return format(rendered, "f").rstrip("0").rstrip(".") or "0"
 
 
 def _rate(numerator: int, denominator: int) -> str:
     if denominator == 0:
         return "0"
-    value = (Decimal(numerator) / Decimal(denominator)).quantize(
-        Decimal("0.000000000001"),
-        rounding=ROUND_HALF_UP,
+    return _format_rate(Decimal(numerator) / Decimal(denominator))
+
+
+def _wilson_bounds(numerator: int, denominator: int) -> tuple[str, str]:
+    if denominator == 0:
+        return "0", "0"
+    count = Decimal(denominator)
+    proportion = Decimal(numerator) / count
+    z_squared = _WILSON_Z * _WILSON_Z
+    denominator_term = Decimal(1) + (z_squared / count)
+    center = (proportion + (z_squared / (Decimal(2) * count))) / denominator_term
+    margin = (
+        _WILSON_Z
+        * (
+            (
+                (proportion * (Decimal(1) - proportion) / count)
+                + (z_squared / (Decimal(4) * count * count))
+            ).sqrt()
+        )
+        / denominator_term
     )
-    return format(value, "f").rstrip("0").rstrip(".") or "0"
+    return _format_rate(center - margin), _format_rate(center + margin)
+
+
+def _label_metrics(
+    *,
+    expected_by_id: dict[str, CitationJudgeCalibrationExample],
+    predictions: tuple[CitationJudgePrediction, ...],
+) -> tuple[CitationJudgeLabelMetrics, ...]:
+    metrics: list[CitationJudgeLabelMetrics] = []
+    for label in CitationEntailmentLabel:
+        expected_count = sum(
+            1
+            for prediction in predictions
+            if expected_by_id[prediction.example_id].expected_label is label
+        )
+        predicted_count = sum(1 for prediction in predictions if prediction.label is label)
+        true_positive_count = sum(
+            1
+            for prediction in predictions
+            if prediction.label is label
+            and expected_by_id[prediction.example_id].expected_label is label
+        )
+        metrics.append(
+            CitationJudgeLabelMetrics(
+                label=label,
+                expected_count=expected_count,
+                predicted_count=predicted_count,
+                true_positive_count=true_positive_count,
+                precision=_rate(true_positive_count, predicted_count),
+                recall=_rate(true_positive_count, expected_count),
+            )
+        )
+    return tuple(metrics)
 
 
 def evaluate_citation_judge_calibration(
@@ -54,6 +154,20 @@ def evaluate_citation_judge_calibration(
             false_acceptance_rate="0",
             false_rejection_rate="0",
             stability_rate="0",
+            agreement_ci_low="0",
+            agreement_ci_high="0",
+            false_acceptance_ci_high="0",
+            label_metrics=tuple(
+                CitationJudgeLabelMetrics(
+                    label=label,
+                    expected_count=0,
+                    predicted_count=0,
+                    true_positive_count=0,
+                    precision="0",
+                    recall="0",
+                )
+                for label in CitationEntailmentLabel
+            ),
             reasons=("deterministic_failure_precedes_judge",),
             evaluated_at=evaluated_at,
         )
@@ -110,6 +224,18 @@ def evaluate_citation_judge_calibration(
     )
     false_rejection_rate = _rate(false_rejection_count, false_rejection_denominator)
     stability_rate = _rate(stable_count, len(predictions_by_example))
+    agreement_ci_low, agreement_ci_high = _wilson_bounds(
+        agreement_count,
+        len(frozen_predictions),
+    )
+    _, false_acceptance_ci_high = _wilson_bounds(
+        false_acceptance_count,
+        false_acceptance_denominator,
+    )
+    label_metrics = _label_metrics(
+        expected_by_id=expected_by_id,
+        predictions=frozen_predictions,
+    )
 
     reasons: list[str] = []
     outcome = CitationJudgeCalibrationOutcome.CONTINUE_SHADOW
@@ -140,6 +266,10 @@ def evaluate_citation_judge_calibration(
         false_acceptance_rate=false_acceptance_rate,
         false_rejection_rate=false_rejection_rate,
         stability_rate=stability_rate,
+        agreement_ci_low=agreement_ci_low,
+        agreement_ci_high=agreement_ci_high,
+        false_acceptance_ci_high=false_acceptance_ci_high,
+        label_metrics=label_metrics,
         reasons=tuple(reasons),
         evaluated_at=evaluated_at,
     )
@@ -155,6 +285,10 @@ def _result(
     false_acceptance_rate: str,
     false_rejection_rate: str,
     stability_rate: str,
+    agreement_ci_low: str,
+    agreement_ci_high: str,
+    false_acceptance_ci_high: str,
+    label_metrics: tuple[CitationJudgeLabelMetrics, ...],
     reasons: tuple[str, ...],
     evaluated_at: datetime,
 ) -> CitationJudgeCalibrationResult:
@@ -168,6 +302,10 @@ def _result(
         false_acceptance_rate=false_acceptance_rate,
         false_rejection_rate=false_rejection_rate,
         stability_rate=stability_rate,
+        agreement_ci_low=agreement_ci_low,
+        agreement_ci_high=agreement_ci_high,
+        false_acceptance_ci_high=false_acceptance_ci_high,
+        label_metrics=label_metrics,
         reasons=reasons,
     )
     identity = (
@@ -188,6 +326,10 @@ def _result(
         false_acceptance_rate=false_acceptance_rate,
         false_rejection_rate=false_rejection_rate,
         stability_rate=stability_rate,
+        agreement_ci_low=agreement_ci_low,
+        agreement_ci_high=agreement_ci_high,
+        false_acceptance_ci_high=false_acceptance_ci_high,
+        label_metrics=label_metrics,
         outcome=outcome,
         shadow_only=True,
         reasons=reasons,
@@ -195,4 +337,8 @@ def _result(
     )
 
 
-__all__ = ["evaluate_citation_judge_calibration"]
+__all__ = [
+    "evaluate_citation_judge_calibration",
+    "load_citation_judge_calibration_dataset",
+    "load_citation_judge_predictions",
+]

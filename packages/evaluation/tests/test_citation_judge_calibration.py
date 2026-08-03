@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from json import dumps
+from pathlib import Path
 
 import pytest
 from rsi_atlas_contracts import (
@@ -14,7 +16,12 @@ from rsi_atlas_contracts import (
     DatasetSplit,
     citation_judge_calibration_dataset_hash,
 )
-from rsi_atlas_evaluation import evaluate_citation_judge_calibration
+from rsi_atlas_evaluation import (
+    CitationJudgeCalibrationLoadError,
+    evaluate_citation_judge_calibration,
+    load_citation_judge_calibration_dataset,
+    load_citation_judge_predictions,
+)
 
 NOW = datetime(2026, 8, 3, 14, 0, tzinfo=UTC)
 
@@ -139,6 +146,21 @@ def test_perfect_fixture_remains_shadow_only_and_requires_owner_breadth() -> Non
     assert result.outcome is CitationJudgeCalibrationOutcome.CONTINUE_SHADOW
     assert result.shadow_only is True
     assert "insufficient_owner_sealed_breadth" in result.reasons
+    assert result.agreement_ci_low == "0.342380227507"
+    assert result.agreement_ci_high == "1"
+    assert result.false_acceptance_ci_high == "0.793450685623"
+    supported = next(
+        item
+        for item in result.label_metrics
+        if item.label is CitationEntailmentLabel.FULLY_SUPPORTED
+    )
+    contradicted = next(
+        item for item in result.label_metrics if item.label is CitationEntailmentLabel.CONTRADICTED
+    )
+    assert supported.precision == "1"
+    assert supported.recall == "1"
+    assert contradicted.precision == "1"
+    assert contradicted.recall == "1"
 
 
 def test_deterministic_failure_prevents_judge_evaluation_or_override() -> None:
@@ -171,6 +193,47 @@ def test_missing_owner_seal_or_prediction_fails_closed() -> None:
             deterministic_failure_count=0,
             evaluated_at=NOW,
         )
+
+
+def test_read_only_file_loaders_validate_frozen_wire_contracts(tmp_path: Path) -> None:
+    example = _example(
+        example_id="supported",
+        expected=CitationEntailmentLabel.FULLY_SUPPORTED,
+    )
+    dataset = _dataset((example,))
+    prediction = _prediction("supported", CitationEntailmentLabel.FULLY_SUPPORTED)
+    dataset_path = tmp_path / "dataset.json"
+    predictions_path = tmp_path / "predictions.json"
+    dataset_path.write_text(dataset.model_dump_json(indent=2), encoding="utf-8")
+    predictions_path.write_text(
+        dumps([prediction.model_dump(mode="json")], indent=2),
+        encoding="utf-8",
+    )
+
+    assert load_citation_judge_calibration_dataset(dataset_path) == dataset
+    assert load_citation_judge_predictions(predictions_path) == (prediction,)
+
+    predictions_path.write_text("[]", encoding="utf-8")
+    with pytest.raises(CitationJudgeCalibrationLoadError, match="at least one prediction"):
+        load_citation_judge_predictions(predictions_path)
+
+
+def test_dataset_loader_rejects_unsealed_or_malformed_files(tmp_path: Path) -> None:
+    example = _example(
+        example_id="supported",
+        expected=CitationEntailmentLabel.FULLY_SUPPORTED,
+    )
+    dataset_path = tmp_path / "dataset.json"
+    dataset_path.write_text(
+        _dataset((example,), owner_seal_hash=None).model_dump_json(),
+        encoding="utf-8",
+    )
+    with pytest.raises(CitationJudgeCalibrationLoadError, match="owner seal"):
+        load_citation_judge_calibration_dataset(dataset_path)
+
+    dataset_path.write_text("not-json", encoding="utf-8")
+    with pytest.raises(CitationJudgeCalibrationLoadError, match="invalid dataset"):
+        load_citation_judge_calibration_dataset(dataset_path)
     with pytest.raises(ValueError, match="missing prediction"):
         evaluate_citation_judge_calibration(
             dataset=_dataset((example,)),
