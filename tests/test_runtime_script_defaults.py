@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,3 +27,12 @@ def test_ipc_waiter_defers_to_the_engine_runtime_default() -> None:
     script = (ROOT / "script" / "wait_engine_ipc.py").read_text(encoding="utf-8")
 
     assert 'os.environ.setdefault("RSI_ATLAS_DATA_ROOT"' not in script
+
+
+def test_release_ipc_wait_budget_exceeds_launchd_restart_throttle() -> None:
+    script = (ROOT / "script" / "build_and_run.sh").read_text(encoding="utf-8")
+
+    match = re.search(r'ENGINE_START_TIMEOUT_SECONDS="([0-9]+)"', script)
+    assert match is not None
+    assert int(match.group(1)) >= 15
+    assert '--timeout-seconds "$ENGINE_START_TIMEOUT_SECONDS"' in script

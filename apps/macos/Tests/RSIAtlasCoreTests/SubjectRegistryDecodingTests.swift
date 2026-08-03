@@ -113,6 +113,34 @@ struct SubjectRegistryDecodingTests {
     }
 
     @Test
+    func decodesStrictSubjectGovernanceAndDevelopmentProjections() throws {
+        let governance = try SubjectRecord.decoder.decode(
+            [SubjectGovernanceRecord].self,
+            from: subjectGovernanceFixtureData()
+        )
+        let development = try SubjectRecord.decoder.decode(
+            [SubjectDevelopmentRecord].self,
+            from: subjectDevelopmentFixtureData()
+        )
+
+        #expect(governance.first?.proposalID == "prop-42")
+        #expect(governance.first?.status == .executed)
+        #expect(governance.first?.participationBPS == 4_200)
+        #expect(development.first?.repository == "rsi/atlas")
+        #expect(development.first?.eventType == .release)
+        #expect(development.first?.ref == "v0.1.0")
+
+        let mismatched = String(decoding: subjectDevelopmentFixtureData(), as: UTF8.self)
+            .replacingOccurrences(of: "\"source_family\":\"github\"", with: "\"source_family\":\"market\"")
+        #expect(throws: DecodingError.self) {
+            try SubjectRecord.decoder.decode(
+                [SubjectDevelopmentRecord].self,
+                from: Data(mismatched.utf8)
+            )
+        }
+    }
+
+    @Test
     func decodesStrictSubjectClaimAndContradictionProjections() throws {
         let claims = try SubjectRecord.decoder.decode(
             [SubjectClaimRecord].self,
@@ -310,6 +338,69 @@ func subjectChainFixtureData() -> Data {
           "transaction_count":120,
           "measurement_name":"gas_used",
           "measurement_value":"15000000"
+        }]
+        """.utf8
+    )
+}
+
+func subjectGovernanceFixtureData() -> Data {
+    Data(
+        """
+        [{
+          "schema_version":"1.0.0",
+          "context":{
+            "tenant_id":"11111111-1111-4111-8111-111111111111",
+            "workspace_id":"22222222-2222-4222-8222-222222222222",
+            "actor_id":"33333333-3333-4333-8333-333333333333",
+            "trace_id":"44444444-4444-4444-8444-444444444444"
+          },
+          "subject_id":"subject:55555555555545558555555555555555",
+          "source_subject_id":"protocol:uniswap",
+          "observation_id":"observation:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "observation_type":"governance_proposal",
+          "source_family":"governance",
+          "quality":"valid",
+          "provider_quality":"single_source",
+          "event_time":"2026-08-03T17:59:00Z",
+          "available_time":"2026-08-03T18:00:00Z",
+          "proposal_id":"prop-42",
+          "on_chain_execution_id":"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "off_chain_discussion_id":"forum-42",
+          "status":"executed",
+          "quorum_reached":true,
+          "participation_bps":4200
+        }]
+        """.utf8
+    )
+}
+
+func subjectDevelopmentFixtureData() -> Data {
+    Data(
+        """
+        [{
+          "schema_version":"1.0.0",
+          "context":{
+            "tenant_id":"11111111-1111-4111-8111-111111111111",
+            "workspace_id":"22222222-2222-4222-8222-222222222222",
+            "actor_id":"33333333-3333-4333-8333-333333333333",
+            "trace_id":"44444444-4444-4444-8444-444444444444"
+          },
+          "subject_id":"subject:55555555555545558555555555555555",
+          "source_subject_id":"repo:rsi/atlas",
+          "observation_id":"observation:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "observation_type":"github_release",
+          "source_family":"github",
+          "quality":"valid",
+          "provider_quality":"single_source",
+          "event_time":"2026-08-03T17:59:00Z",
+          "available_time":"2026-08-03T18:00:00Z",
+          "repository":"rsi/atlas",
+          "event_type":"release",
+          "cursor":"cursor-42",
+          "rate_limit_remaining":4999,
+          "rate_limit_reset_at":"2026-08-03T19:00:00Z",
+          "ref":"v0.1.0",
+          "is_bot":false
         }]
         """.utf8
     )

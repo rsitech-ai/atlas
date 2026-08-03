@@ -10,6 +10,7 @@ ENGINE_HOST="${RSI_ATLAS_ENGINE_HOST:-127.0.0.1}"
 ENGINE_PORT="${RSI_ATLAS_ENGINE_PORT:-8765}"
 ENGINE_SERVICE_LABEL="ai.rsitech.RSIAtlas.engine"
 ENGINE_SERVICE_DOMAIN="gui/$(id -u)"
+ENGINE_START_TIMEOUT_SECONDS="20"
 
 case "$MODE" in
   run|--debug|debug|--logs|logs|--telemetry|telemetry|--verify|verify|--release-ipc)
@@ -47,15 +48,7 @@ else
 fi
 
 owned_app_pids() {
-  local app_pid
-  local app_command
-  while IFS= read -r app_pid; do
-    [[ -n "$app_pid" ]] || continue
-    app_command="$(ps -p "$app_pid" -o command= 2>/dev/null || true)"
-    if [[ "$app_command" == "$APP_BINARY" ]]; then
-      printf '%s\n' "$app_pid"
-    fi
-  done < <(pgrep -x "$APP_PROCESS" 2>/dev/null || true)
+  /usr/bin/python3 "$ROOT_DIR/script/owned_app_processes.py" --executable "$APP_BINARY"
 }
 
 stop_owned_app() {
@@ -101,7 +94,7 @@ stop_owned_engine() {
 wait_for_engine() {
   if [[ "$RELEASE_IPC" -eq 1 ]]; then
     if ! "$ROOT_DIR/.venv/bin/python" "$ROOT_DIR/script/wait_engine_ipc.py" \
-      --timeout-seconds 8 --require-auth; then
+      --timeout-seconds "$ENGINE_START_TIMEOUT_SECONDS" --require-auth; then
       echo "RSI Atlas Engine did not become ready on Unix-domain IPC." >&2
       tail -n 30 "$ENGINE_LOG" >&2 || true
       exit 1

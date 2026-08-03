@@ -34,6 +34,12 @@ struct SubjectRegistryClientTests {
             if request.url?.path.hasSuffix("/chain") == true {
                 return (subjectChainFixtureData(), try subjectResponse(for: request))
             }
+            if request.url?.path.hasSuffix("/governance") == true {
+                return (subjectGovernanceFixtureData(), try subjectResponse(for: request))
+            }
+            if request.url?.path.hasSuffix("/development") == true {
+                return (subjectDevelopmentFixtureData(), try subjectResponse(for: request))
+            }
             if request.url?.path.hasSuffix("/claims") == true {
                 return (subjectClaimFixtureData(), try subjectResponse(for: request))
             }
@@ -80,6 +86,18 @@ struct SubjectRegistryClientTests {
             return
         }
         #expect(chain.map(\.height) == [20_000_000])
+        guard case let .available(governance) = snapshot.governance else {
+            Issue.record("Expected subject governance authority")
+            return
+        }
+        #expect(governance.map(\.proposalID) == ["prop-42"])
+        #expect(governance.map(\.status) == [.executed])
+        guard case let .available(development) = snapshot.development else {
+            Issue.record("Expected subject development authority")
+            return
+        }
+        #expect(development.map(\.repository) == ["rsi/atlas"])
+        #expect(development.map(\.eventType) == [.release])
         guard case let .available(claims) = snapshot.claims else {
             Issue.record("Expected subject claim authority")
             return
@@ -131,6 +149,8 @@ struct SubjectRegistryClientTests {
         #expect(snapshot.alerts == .unavailable)
         #expect(snapshot.market == .unavailable)
         #expect(snapshot.chain == .unavailable)
+        #expect(snapshot.governance == .unavailable)
+        #expect(snapshot.development == .unavailable)
         #expect(snapshot.claims == .unavailable)
         #expect(snapshot.contradictions == .unavailable)
 

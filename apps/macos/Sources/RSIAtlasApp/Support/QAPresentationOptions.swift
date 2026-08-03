@@ -40,6 +40,12 @@ struct QAPresentationOptions: Equatable {
         )
         #endif
     }
+
+    func initialDestination(
+        overriding restoredDestination: WorkspaceDestination?
+    ) -> WorkspaceDestination? {
+        openProtocolsAssets ? .protocolsAssets : restoredDestination
+    }
 }
 
 struct QAPresentationModifier: ViewModifier {

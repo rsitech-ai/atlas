@@ -281,11 +281,49 @@ def test_subject_observation_binding_freezes_category_and_source_authority() -> 
 
 
 @pytest.mark.parametrize(
+    ("authority", "observation_type", "source_subject_id"),
+    [
+        (
+            SubjectObservationAuthority.GOVERNANCE,
+            ObservationPayloadKind.GOVERNANCE_PROPOSAL,
+            "protocol:uniswap",
+        ),
+        (
+            SubjectObservationAuthority.DEVELOPMENT,
+            ObservationPayloadKind.GITHUB_RELEASE,
+            "repo:rsi/atlas",
+        ),
+    ],
+)
+def test_subject_observation_binding_accepts_governance_and_development_authority(
+    authority: SubjectObservationAuthority,
+    observation_type: ObservationPayloadKind,
+    source_subject_id: str,
+) -> None:
+    binding = build_subject_observation_binding(
+        context=CONTEXT,
+        subject_id="subject:" + ("5" * 32),
+        authority=authority,
+        observation_id="observation:" + ("a" * 64),
+        observation_type=observation_type,
+        source_subject_id=source_subject_id,
+        resolution_confidence=1.0,
+        evidence_refs=("observation:" + ("a" * 64),),
+        recorded_at=NOW,
+    )
+
+    assert binding.authority is authority
+    assert binding.observation_type is observation_type
+
+
+@pytest.mark.parametrize(
     ("authority", "observation_type"),
     [
         (SubjectObservationAuthority.MARKET, ObservationPayloadKind.EVM_BLOCK),
         (SubjectObservationAuthority.CHAIN, ObservationPayloadKind.MARKET_TICK),
         (SubjectObservationAuthority.CHAIN, ObservationPayloadKind.GOVERNANCE_PROPOSAL),
+        (SubjectObservationAuthority.GOVERNANCE, ObservationPayloadKind.GITHUB_RELEASE),
+        (SubjectObservationAuthority.DEVELOPMENT, ObservationPayloadKind.GOVERNANCE_PROPOSAL),
     ],
 )
 def test_subject_observation_binding_rejects_category_type_drift(

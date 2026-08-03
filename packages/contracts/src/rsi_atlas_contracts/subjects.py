@@ -90,6 +90,8 @@ class SubjectDocumentRole(StrEnum):
 class SubjectObservationAuthority(StrEnum):
     MARKET = "market"
     CHAIN = "chain"
+    GOVERNANCE = "governance"
+    DEVELOPMENT = "development"
 
 
 def _canonical_json(payload: object) -> str:
@@ -393,6 +395,12 @@ class _SubjectObservationBindingBody(DocumentContractModel):
                 ObservationPayloadKind.BITCOIN_BLOCK,
                 ObservationPayloadKind.EVM_BLOCK,
                 ObservationPayloadKind.SOLANA_SLOT,
+            },
+            SubjectObservationAuthority.GOVERNANCE: {
+                ObservationPayloadKind.GOVERNANCE_PROPOSAL,
+            },
+            SubjectObservationAuthority.DEVELOPMENT: {
+                ObservationPayloadKind.GITHUB_RELEASE,
             },
         }
         if self.observation_type not in allowed[self.authority]:

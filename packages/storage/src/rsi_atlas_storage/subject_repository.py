@@ -630,6 +630,8 @@ class SubjectRepository:
                     "evm_block",
                     "solana_slot",
                 },
+                SubjectObservationAuthority.GOVERNANCE: {"governance_proposal"},
+                SubjectObservationAuthority.DEVELOPMENT: {"github_release"},
             }
             if observation.header.observation_type.value not in allowed_types[category]:
                 raise SubjectObservationEndpointError(
