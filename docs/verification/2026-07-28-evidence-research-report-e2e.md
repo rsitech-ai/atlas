@@ -2,18 +2,19 @@
 
 ## Verdict
 
-The evidence-to-cited-report slice is repository-green and substantially runtime-proven on the
-feature branch. The native app imported, processed, chunked, indexed, and published a bundled
-three-page PDF over authenticated Unix-domain IPC. A durable research workflow survived an
-engine/app restart, its cited report rendered after a Swift contract correction, and the same
-review decision completed idempotently with three resolved citations and zero lineage issues.
+The evidence-to-cited-report foundation is repository-green on `main`, and the production-closure
+branch adds a fresh 2026-08-03 runtime rerun. The native app imported, processed, chunked, indexed,
+and published a bundled three-page PDF over authenticated Unix-domain IPC. A durable research
+workflow survived an engine/app restart, and the same review decision completed idempotently with
+three resolved citations and zero lineage issues.
 
 This evidence supported the later source merge, but it is **not a production-release verdict**.
-The Command Center remained
-`Runtime blocked` because host swap exceeded the 16 GiB policy ceiling, the production model
-registry remained honestly degraded, and the final native rationale/Approve click was not
-exercised because Codex Computer Use raised a macOS screen-capture permission prompt. The same
-authenticated local review route and the Swift decision client/store are covered separately.
+The 2026-08-03 run started with the resource policy healthy, then correctly changed to
+`Runtime blocked` after the host reached serious thermal pressure. Swap remained below the 16 GiB
+ceiling. The production model registry remains honestly degraded, and the final native
+rationale/Approve click is still not proven: the UI-control pipe closed whenever Research Canvas
+was exposed, while the app and engine remained healthy. The same authenticated local review route
+and the Swift decision client/store are covered separately.
 
 ## Source and isolation
 
@@ -72,6 +73,31 @@ research-context → awaiting-human cited report → facade restart → approve 
 | Review decision and retry | Passed through authenticated local contract | Approve with rationale reached `completed`; the identical decision retry returned `completed` with the same decision ID. |
 | Exact native Approve click | Not proven | A macOS screen-capture permission prompt blocked further Codex UI control. It was not accepted automatically. |
 
+## Production-closure rerun — 2026-08-03
+
+- `build_and_run.sh --release-ipc` initially failed because its legacy `.local` default violated
+  the engine's newer separation between writable runtime data and read-only resources. A RED-first
+  script-contract regression now aligns the native launcher, IPC waiter, and recovery harness on
+  the per-user Application Support root without weakening the engine check.
+- The corrected launcher returned `ipc_ready mode=unix_domain status=200`; Command Center showed
+  database, artifact store, offline policy, trace store, engine, and contract components healthy,
+  with only the intentionally unavailable production model degraded.
+- Native UI actions imported `crypto_technical_three_page.pdf`, displayed its immutable SHA-256,
+  canonicalized three pages, and published six chunks to one active local index.
+- A fresh workflow (`94c21c5b-5288-95e5-bc34-1d0e740503fe`) reached `awaiting_human` with one
+  assertion, three citations resolving to pages 3, 1, and 3, zero lineage issues, and no abstention.
+- The owned native app and engine were restarted through the corrected launcher. New app and engine
+  processes rehydrated the same waiting workflow and retained one published document/index.
+- Approval with decision ID `66666666-6666-4666-8666-666666666666` completed after restart. An
+  identical retry returned the same completed checkpoint and preserved the same action, rationale,
+  and decision ID.
+- The native Research navigation itself issued successful context/list requests, but the
+  Computer Use accessibility pipe closed while reading that surface. The app process and engine
+  remained running, so this is recorded as an interaction-evidence gap rather than an app crash.
+- After restart, the runtime resource gate changed to blocked because the sampler reported
+  `ThermalState.SERIOUS`; sampled free-memory and swap values remained within their numeric limits.
+  No gate was weakened and no further heavy build was started under that state.
+
 ## Defects found and closed
 
 1. The Evidence surface stopped at canonical pages and could not make evidence research-ready.
@@ -90,11 +116,10 @@ research-context → awaiting-human cited report → facade restart → approve 
 
 ## Remaining gates and risks
 
-- Host resource policy remains blocked: at the final check, encrypted swap was
-  `20,059.94 MiB used` of `21,504 MiB`, above the 16 GiB ceiling. Re-run the packaged runtime
+- Host resource policy remains blocked in the latest run because thermal state is serious. Re-run
   after normal host pressure clears; do not weaken the policy.
-- Re-run the last rationale/Approve action through the native UI after the user explicitly
-  resolves or declines the macOS Computer Use screen-capture prompt.
+- Re-run the last rationale/Approve action through the native UI after the UI-control/accessibility
+  pipe can inspect Research Canvas reliably.
 - The complete light mode, increased contrast, reduced motion, VoiceOver, keyboard-only, and
   860×600/1120×760 matrix remains open. Dark compact and expanded layouts were inspected.
 - Production-qualified models, owner-sealed corpus acceptance, signing, notarization,

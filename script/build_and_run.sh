@@ -21,7 +21,7 @@ case "$MODE" in
 esac
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-RSI_ATLAS_DATA_ROOT="${RSI_ATLAS_DATA_ROOT:-$ROOT_DIR/.local}"
+RSI_ATLAS_DATA_ROOT="${RSI_ATLAS_DATA_ROOT:-${HOME:?Home directory is required}/Library/Application Support/ai.rsitech.RSIAtlas}"
 export RSI_ATLAS_DATA_ROOT
 DIST_DIR="$ROOT_DIR/dist"
 APP_BUNDLE="$DIST_DIR/$APP_PROCESS.app"
