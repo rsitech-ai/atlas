@@ -156,6 +156,15 @@ struct SubjectRegistryView: View {
                     documentsCard(snapshot.documents)
 
                     LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: 320), spacing: 12)],
+                        alignment: .leading,
+                        spacing: 12
+                    ) {
+                        alertsCard(snapshot.alerts)
+                        researchCard(snapshot.research)
+                    }
+
+                    LazyVGrid(
                         columns: [GridItem(.adaptive(minimum: 210), spacing: 12)],
                         alignment: .leading,
                         spacing: 12
@@ -163,15 +172,6 @@ struct SubjectRegistryView: View {
                         ForEach(SubjectDossierCategoryPresentation.cards, id: \.accessibilityIdentifier) { card in
                             dossierCard(card)
                         }
-                    }
-
-                    LazyVGrid(
-                        columns: [GridItem(.adaptive(minimum: 320), spacing: 12)],
-                        alignment: .leading,
-                        spacing: 12
-                    ) {
-                        alertsCard(snapshot.alerts)
-                        researchCard(snapshot.research)
                     }
                 }
                 .padding(24)
