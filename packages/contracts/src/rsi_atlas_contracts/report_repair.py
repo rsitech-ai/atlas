@@ -12,16 +12,20 @@ from typing import Literal, Self
 from pydantic import Field, StrictBool, StrictInt, field_validator, model_validator
 
 from rsi_atlas_contracts.document_parsing import DocumentContractModel
+from rsi_atlas_contracts.retrieval import RetrievalOutcome
 
 _SHA256_PATTERN = r"^[0-9a-f]{64}$"
 _REPORT_ID_PATTERN = r"^report:[0-9a-f]{64}$"
 _TASK_ID_PATTERN = r"^report-repair:[0-9a-f]{64}$"
 _ASSESSMENT_ID_PATTERN = r"^report-repair-assessment:[0-9a-f]{64}$"
 _REVALIDATION_ID_PATTERN = r"^report-repair-revalidation:[0-9a-f]{64}$"
+_RETRIEVAL_EXPANSION_ID_PATTERN = r"^report-repair-retrieval:[0-9a-f]{64}$"
 _NUMERICAL_VALIDATION_ID_PATTERN = r"^report-numerical-validation:[0-9a-f]{64}$"
 _CITATION_VALIDATION_ID_PATTERN = r"^citation-dependency-validation:[0-9a-f]{64}$"
 _LINEAGE_VALIDATION_ID_PATTERN = r"^report-lineage-validation:[0-9a-f]{64}$"
 _CALCULATION_ID_PATTERN = r"^calculation:[0-9a-f]{64}$"
+_RUN_ID_PATTERN = r"^retrievalrun:[0-9a-f]{64}$"
+_PACKET_ID_PATTERN = r"^evidencepacket:[0-9a-f]{64}$"
 _IDENTIFIER_PATTERN = r"^[a-z][a-z0-9_]{0,63}$"
 
 
@@ -52,6 +56,91 @@ class ReportRepairNextAction(StrEnum):
     START_SECOND_REPAIR = "start_second_repair"
     REVIEW_REPAIRED_REPORT = "review_repaired_report"
     REVIEW_REPEATED_FAILURE = "review_repeated_failure"
+
+
+class ReportRepairRetrievalStrategy(StrEnum):
+    EXACT_CITATION_SEARCH = "exact_citation_search"
+    CONTRADICTION_PROBE = "contradiction_probe"
+    FRESHNESS_REFRESH = "freshness_refresh"
+    ENTITY_RESOLUTION_PROBE = "entity_resolution_probe"
+
+
+def report_repair_retrieval_expansion_hash(
+    *,
+    task_id: str,
+    original_report_id: str,
+    original_run_id: str,
+    original_snapshot_hash: str,
+    expanded_query_hash: str,
+    expanded_run_id: str,
+    expanded_snapshot_hash: str,
+    strategy: ReportRepairRetrievalStrategy,
+    outcome: RetrievalOutcome,
+    packet_id: str | None,
+) -> str:
+    return sha256(
+        _canonical_json(
+            {
+                "expanded_query_hash": expanded_query_hash,
+                "expanded_run_id": expanded_run_id,
+                "expanded_snapshot_hash": expanded_snapshot_hash,
+                "original_report_id": original_report_id,
+                "original_run_id": original_run_id,
+                "original_snapshot_hash": original_snapshot_hash,
+                "outcome": outcome.value,
+                "packet_id": packet_id,
+                "strategy": strategy.value,
+                "task_id": task_id,
+            }
+        ).encode()
+    ).hexdigest()
+
+
+class ReportRepairRetrievalExpansion(DocumentContractModel):
+    """Immutable authority binding an evidence-changing repair to one frozen run."""
+
+    schema_version: Literal["1.0.0"] = "1.0.0"
+    expansion_id: str = Field(pattern=_RETRIEVAL_EXPANSION_ID_PATTERN)
+    task_id: str = Field(pattern=_TASK_ID_PATTERN)
+    original_report_id: str = Field(pattern=_REPORT_ID_PATTERN)
+    original_run_id: str = Field(pattern=_RUN_ID_PATTERN)
+    original_snapshot_hash: str = Field(pattern=_SHA256_PATTERN)
+    expanded_query_hash: str = Field(pattern=_SHA256_PATTERN)
+    expanded_run_id: str = Field(pattern=_RUN_ID_PATTERN)
+    expanded_snapshot_hash: str = Field(pattern=_SHA256_PATTERN)
+    strategy: ReportRepairRetrievalStrategy
+    outcome: RetrievalOutcome
+    packet_id: str | None = Field(default=None, pattern=_PACKET_ID_PATTERN)
+    created_at: datetime
+
+    @field_validator("created_at")
+    @classmethod
+    def created_at_is_utc(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() != timedelta(0):
+            raise ValueError("created_at must be timezone-aware UTC")
+        return value
+
+    @model_validator(mode="after")
+    def expansion_is_self_verifying(self) -> Self:
+        if (self.outcome is RetrievalOutcome.PACKET) != (self.packet_id is not None):
+            raise ValueError("only packet retrieval expansion requires packet_id")
+        if self.expanded_run_id == self.original_run_id:
+            raise ValueError("retrieval expansion requires a new frozen run")
+        expected = report_repair_retrieval_expansion_hash(
+            task_id=self.task_id,
+            original_report_id=self.original_report_id,
+            original_run_id=self.original_run_id,
+            original_snapshot_hash=self.original_snapshot_hash,
+            expanded_query_hash=self.expanded_query_hash,
+            expanded_run_id=self.expanded_run_id,
+            expanded_snapshot_hash=self.expanded_snapshot_hash,
+            strategy=self.strategy,
+            outcome=self.outcome,
+            packet_id=self.packet_id,
+        )
+        if self.expansion_id != f"report-repair-retrieval:{expected}":
+            raise ValueError("expansion_id does not match repair retrieval expansion")
+        return self
 
 
 class FrozenReportSection(DocumentContractModel):
@@ -328,10 +417,13 @@ __all__ = [
     "ReportRepairDisposition",
     "ReportRepairFailureKind",
     "ReportRepairNextAction",
+    "ReportRepairRetrievalExpansion",
+    "ReportRepairRetrievalStrategy",
     "ReportRepairRevalidation",
     "ReportRepairRevalidationOutcome",
     "ReportRepairTask",
     "report_repair_assessment_hash",
+    "report_repair_retrieval_expansion_hash",
     "report_repair_revalidation_hash",
     "report_repair_task_hash",
 ]

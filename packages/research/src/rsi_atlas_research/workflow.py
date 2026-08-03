@@ -389,11 +389,12 @@ class ResearchWorkflow:
         *,
         query: ResearchQuery,
         title: str,
+        workflow_id: UUID | None = None,
         now: datetime | None = None,
         human_decision: ReviewDecision | None = None,
     ) -> WorkflowCheckpoint:
         recorded = now or datetime.now(UTC)
-        wf_id = workflow_id_for_query(query_id=query.query_id)
+        wf_id = workflow_id or workflow_id_for_query(query_id=query.query_id)
         attempt = self._store.get(wf_id)
         if attempt is None:
             checkpoint = WorkflowCheckpoint(

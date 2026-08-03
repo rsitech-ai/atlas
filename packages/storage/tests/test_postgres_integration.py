@@ -73,6 +73,7 @@ from rsi_atlas_research import (
     WorkflowStep,
     assess_report_repair_candidate,
     bind_exact_assertion_sentences,
+    create_report_repair_retrieval_expansion,
     create_report_repair_task,
     record_report_repair_revalidation,
 )
@@ -1129,12 +1130,16 @@ def _retrieval_abstention(*, query_id: UUID) -> RetrievalAbstention:
     )
 
 
-def _retrieval_snapshot(*, context: ArtifactCommandContext) -> RetrievalExecutionSnapshot:
+def _retrieval_snapshot(
+    *,
+    context: ArtifactCommandContext,
+    query_text: str = "missing evidence question",
+) -> RetrievalExecutionSnapshot:
     result = _retrieval_abstention(query_id=uuid4())
     query = ResearchQuery(
         context=context,
         query_id=result.query_id,
-        text="missing evidence question",
+        text=query_text,
         document_version_ids=("canonical:" + ("1" * 64),),
         chunk_set_ids=("chunkset:" + ("2" * 64),),
         as_of=result.cutoff.effective_as_of,
@@ -1493,6 +1498,7 @@ def test_research_artifact_tables_install_append_only_triggers(
                   'report_repair_tasks',
                   'report_repair_assessments',
                   'report_repair_revalidations',
+                  'report_repair_retrieval_expansions',
                   'report_lineage_validations',
                   'report_lineage_sentences'
               )
@@ -1547,6 +1553,14 @@ def test_research_artifact_tables_install_append_only_triggers(
         ("report_repair_assessments", "report_repair_assessments_reject_truncate"),
         ("report_repair_revalidations", "report_repair_revalidations_are_append_only"),
         ("report_repair_revalidations", "report_repair_revalidations_reject_truncate"),
+        (
+            "report_repair_retrieval_expansions",
+            "report_repair_retrieval_expansions_are_append_only",
+        ),
+        (
+            "report_repair_retrieval_expansions",
+            "report_repair_retrieval_expansions_reject_truncate",
+        ),
         (
             "report_lineage_validations",
             "report_lineage_validations_are_append_only",
@@ -1730,7 +1744,7 @@ def test_report_repair_artifacts_are_append_only_replayable_and_workspace_isolat
     task = create_report_repair_task(
         report=report,
         round_number=1,
-        failure_kind=ReportRepairFailureKind.OVERSTRONG_WORDING,
+        failure_kind=ReportRepairFailureKind.MISSING_CITATION,
         affected_section_ids=(report.sections[0].section_id,),
         numerical_bindings=(),
         deterministic_failure_codes=("unsupported_claim",),
@@ -1741,16 +1755,98 @@ def test_report_repair_artifacts_are_append_only_replayable_and_workspace_isolat
     repository.save_repair_task(context=context, task=task)
     assert repository.get_repair_task(context=context, task_id=task.task_id) == task
 
+    expanded_snapshot, _ = _citation_snapshot(context=context)
+    expanded_query = expanded_snapshot.query.model_copy(
+        update={"text": "Find exact primary support for the cited statement"}
+    )
+    expanded_plan = expanded_snapshot.plan.model_copy(
+        update={
+            "query_id": expanded_query.query_id,
+            "steps": tuple(
+                step.model_copy(update={"query_text": expanded_query.text})
+                for step in expanded_snapshot.plan.steps
+            ),
+        }
+    )
+    expanded_plan = expanded_plan.model_copy(
+        update={
+            "plan_hash": retrieval_plan_hash(
+                query_id=expanded_plan.query_id,
+                query_family=expanded_plan.query_family,
+                steps=expanded_plan.steps,
+            )
+        }
+    )
+    expanded_result = expanded_snapshot.result.model_copy(
+        update={
+            "run_id": retrieval_run_id(
+                query_id=expanded_query.query_id,
+                plan_hash=expanded_plan.plan_hash,
+                cutoff_hash=expanded_snapshot.result.cutoff.manifest_hash,
+            ),
+            "plan_hash": expanded_plan.plan_hash,
+        }
+    )
+    expanded_result = expanded_result.model_copy(
+        update={
+            "packet_id": evidence_packet_id(
+                run_id=expanded_result.run_id,
+                plan_hash=expanded_result.plan_hash,
+                cutoff_hash=expanded_result.cutoff.manifest_hash,
+                items=expanded_result.items,
+            )
+        }
+    )
+    expanded_replay = expanded_snapshot.replay.model_copy(
+        update={
+            "run_id": expanded_result.run_id,
+            "query_hash": research_query_hash(expanded_query),
+            "plan_hash": expanded_plan.plan_hash,
+            "packet_id": expanded_result.packet_id,
+        }
+    )
+    expanded_snapshot = RetrievalExecutionSnapshot(
+        query=expanded_query,
+        plan=expanded_plan,
+        replay=expanded_replay,
+        candidate_batches=expanded_snapshot.candidate_batches,
+        unavailable_planes=expanded_snapshot.unavailable_planes,
+        result=expanded_result,
+        snapshot_hash=retrieval_snapshot_hash(
+            query=expanded_query,
+            plan=expanded_plan,
+            replay=expanded_replay,
+            candidate_batches=expanded_snapshot.candidate_batches,
+            unavailable_planes=expanded_snapshot.unavailable_planes,
+            result=expanded_result,
+        ),
+    )
+    repository.save_run(context=context, snapshot=expanded_snapshot)
+    expansion = create_report_repair_retrieval_expansion(
+        task=task,
+        original_report=report,
+        original_snapshot=snapshot,
+        expanded_snapshot=expanded_snapshot,
+        created_at=packet.recorded_at,
+    )
+    repository.save_repair_retrieval_expansion(context=context, expansion=expansion)
+    repository.save_repair_retrieval_expansion(context=context, expansion=expansion)
+    assert repository.list_repair_retrieval_expansions_for_task(
+        context=context,
+        task_id=task.task_id,
+    ) == (expansion,)
+
     candidate = ReportDraft.model_validate(
         report.model_copy(
             update={
                 "report_id": report_draft_id(
-                    run_id=report.run_id,
+                    run_id=expanded_snapshot.result.run_id,
                     title=report.title,
                     version=2,
                     assertions=report.assertions,
                     citations=report.citations,
                 ),
+                "run_id": expanded_snapshot.result.run_id,
                 "sections": (report.sections[0].model_copy(update={"title": "Repaired findings"}),),
                 "version": 2,
             }
@@ -1763,6 +1859,7 @@ def test_report_repair_artifacts_are_append_only_replayable_and_workspace_isolat
         candidate=candidate,
         original_numerical_bindings=(),
         candidate_numerical_bindings=(),
+        authorized_candidate_run_id=expanded_snapshot.result.run_id,
         evaluated_at=packet.recorded_at,
     )
     repository.save_repair_assessment(context=context, assessment=assessment)

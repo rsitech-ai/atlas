@@ -15,19 +15,120 @@ from rsi_atlas_contracts import (
     ReportRepairDisposition,
     ReportRepairFailureKind,
     ReportRepairNextAction,
+    ReportRepairRetrievalExpansion,
+    ReportRepairRetrievalStrategy,
     ReportRepairRevalidation,
     ReportRepairRevalidationOutcome,
     ReportRepairTask,
     ReportSection,
+    ResearchQuery,
+    RetrievalExecutionSnapshot,
+    RetrievalOutcome,
     report_numerical_content_hash,
     report_repair_assessment_hash,
+    report_repair_retrieval_expansion_hash,
     report_repair_revalidation_hash,
     report_repair_task_hash,
+    research_query_hash,
 )
 
 
 class ReportRepairError(ValueError):
     """A proposed repair violates a frozen deterministic dependency."""
+
+
+_RETRIEVAL_STRATEGY_BY_FAILURE = {
+    ReportRepairFailureKind.MISSING_CITATION: ReportRepairRetrievalStrategy.EXACT_CITATION_SEARCH,
+    ReportRepairFailureKind.MISSING_CONTRADICTION: (
+        ReportRepairRetrievalStrategy.CONTRADICTION_PROBE
+    ),
+    ReportRepairFailureKind.STALE_EVIDENCE: ReportRepairRetrievalStrategy.FRESHNESS_REFRESH,
+    ReportRepairFailureKind.ENTITY_MISMATCH: (
+        ReportRepairRetrievalStrategy.ENTITY_RESOLUTION_PROBE
+    ),
+}
+
+
+def create_report_repair_retrieval_expansion(
+    *,
+    task: ReportRepairTask,
+    original_report: ReportDraft,
+    original_snapshot: RetrievalExecutionSnapshot,
+    expanded_snapshot: RetrievalExecutionSnapshot,
+    created_at: datetime,
+) -> ReportRepairRetrievalExpansion:
+    """Bind an evidence-changing repair to one broader, frozen retrieval run."""
+
+    frozen_task = ReportRepairTask.model_validate_json(task.model_dump_json())
+    frozen_report = ReportDraft.model_validate_json(original_report.model_dump_json())
+    original_query = ResearchQuery.model_validate(original_snapshot.query)
+    expanded_query = ResearchQuery.model_validate(expanded_snapshot.query)
+    strategy = _RETRIEVAL_STRATEGY_BY_FAILURE.get(frozen_task.failure_kind)
+    if strategy is None:
+        raise ReportRepairError("repair failure does not authorize retrieval expansion")
+    if (
+        frozen_task.original_report_id != frozen_report.report_id
+        or original_snapshot.result.run_id != frozen_report.run_id
+    ):
+        raise ReportRepairError("repair retrieval expansion does not match original report")
+    if (
+        original_query.context.tenant_id != frozen_report.context.tenant_id
+        or original_query.context.workspace_id != frozen_report.context.workspace_id
+        or expanded_query.context.tenant_id != original_query.context.tenant_id
+        or expanded_query.context.workspace_id != original_query.context.workspace_id
+        or expanded_query.subject_ids != original_query.subject_ids
+    ):
+        raise ReportRepairError("repair retrieval expansion changes immutable research scope")
+    if not set(original_query.document_version_ids).issubset(
+        expanded_query.document_version_ids
+    ) or not set(original_query.chunk_set_ids).issubset(expanded_query.chunk_set_ids):
+        raise ReportRepairError("repair retrieval expansion must retain original evidence scope")
+    if expanded_query.as_of < original_query.as_of:
+        raise ReportRepairError("repair retrieval expansion cannot move the cutoff backward")
+    if expanded_query.query_id == original_query.query_id:
+        raise ReportRepairError("repair retrieval expansion requires a new query identity")
+    if (
+        expanded_query.text == original_query.text
+        and expanded_query.document_version_ids == original_query.document_version_ids
+        and expanded_query.chunk_set_ids == original_query.chunk_set_ids
+        and expanded_query.as_of == original_query.as_of
+        and expanded_query.query_family is original_query.query_family
+    ):
+        raise ReportRepairError("repair retrieval expansion does not expand retrieval")
+    outcome = RetrievalOutcome(expanded_snapshot.result.outcome)
+    packet_id = (
+        getattr(expanded_snapshot.result, "packet_id", None)
+        if outcome is RetrievalOutcome.PACKET
+        else None
+    )
+    if outcome is RetrievalOutcome.PACKET and packet_id is None:
+        raise ReportRepairError("packet repair retrieval expansion is missing packet identity")
+    expansion_hash = report_repair_retrieval_expansion_hash(
+        task_id=frozen_task.task_id,
+        original_report_id=frozen_report.report_id,
+        original_run_id=frozen_report.run_id,
+        original_snapshot_hash=original_snapshot.snapshot_hash,
+        expanded_query_hash=research_query_hash(expanded_query),
+        expanded_run_id=expanded_snapshot.result.run_id,
+        expanded_snapshot_hash=expanded_snapshot.snapshot_hash,
+        strategy=strategy,
+        outcome=outcome,
+        packet_id=packet_id,
+    )
+    return ReportRepairRetrievalExpansion(
+        expansion_id=f"report-repair-retrieval:{expansion_hash}",
+        task_id=frozen_task.task_id,
+        original_report_id=frozen_report.report_id,
+        original_run_id=frozen_report.run_id,
+        original_snapshot_hash=original_snapshot.snapshot_hash,
+        expanded_query_hash=research_query_hash(expanded_query),
+        expanded_run_id=expanded_snapshot.result.run_id,
+        expanded_snapshot_hash=expanded_snapshot.snapshot_hash,
+        strategy=strategy,
+        outcome=outcome,
+        packet_id=packet_id,
+        created_at=created_at,
+    )
 
 
 def _section_hash(section: ReportSection) -> str:
@@ -153,6 +254,7 @@ def assess_report_repair_candidate(
     candidate: ReportDraft,
     original_numerical_bindings: tuple[ReportNumberBinding, ...],
     candidate_numerical_bindings: tuple[ReportNumberBinding, ...],
+    authorized_candidate_run_id: str | None = None,
     evaluated_at: datetime,
 ) -> ReportRepairAssessment:
     frozen_task = ReportRepairTask.model_validate_json(task.model_dump_json())
@@ -165,10 +267,11 @@ def assess_report_repair_candidate(
         or report_numerical_content_hash(original) != frozen_task.original_content_hash
     ):
         raise ReportRepairError("repair task does not match original report")
+    expected_candidate_run_id = authorized_candidate_run_id or original.run_id
     if (
         candidate.context.tenant_id != original.context.tenant_id
         or candidate.context.workspace_id != original.context.workspace_id
-        or candidate.run_id != original.run_id
+        or candidate.run_id != expected_candidate_run_id
         or candidate.title != original.title
         or candidate.version != original.version + 1
     ):

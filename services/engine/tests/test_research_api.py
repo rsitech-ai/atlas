@@ -28,11 +28,14 @@ from rsi_atlas_contracts import (
     ReportPublicationOutcome,
     ReportRepairFailureKind,
     ReportRepairNextAction,
+    ReportRepairRetrievalExpansion,
+    ReportRepairRetrievalStrategy,
     ReportSection,
     ResearchAssertion,
     ResearchQuery,
     RetrievalAbstention,
     RetrievalDataPlane,
+    RetrievalOutcome,
     RetrievalReplayComparison,
     ReviewAction,
     ReviewDecision,
@@ -42,7 +45,9 @@ from rsi_atlas_contracts import (
     data_cutoff_manifest_hash,
     evidence_packet_id,
     report_draft_id,
+    report_repair_retrieval_expansion_hash,
     research_assertion_id,
+    research_query_hash,
     retrieval_comparison_hash,
     retrieval_run_id,
     specialist_finding_id,
@@ -522,6 +527,46 @@ class FakeResearchService:
             revalidation=revalidation,
         )
 
+    def expand_workflow_repair_retrieval(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        workflow_id: UUID,
+        task_id: str,
+        query: ResearchQuery,
+    ) -> ReportRepairRetrievalExpansion:
+        assert context == _context()
+        assert workflow_id == workflow_id_for_query(query_id=QUERY_ID)
+        assert task_id == self.repair_task.task_id
+        expanded_run_id = "retrievalrun:" + ("f" * 64)
+        strategy = ReportRepairRetrievalStrategy.EXACT_CITATION_SEARCH
+        expansion_hash = report_repair_retrieval_expansion_hash(
+            task_id=task_id,
+            original_report_id=self.repair_original.report_id,
+            original_run_id=self.repair_original.run_id,
+            original_snapshot_hash="a" * 64,
+            expanded_query_hash=research_query_hash(query),
+            expanded_run_id=expanded_run_id,
+            expanded_snapshot_hash="b" * 64,
+            strategy=strategy,
+            outcome=RetrievalOutcome.PACKET,
+            packet_id="evidencepacket:" + ("c" * 64),
+        )
+        return ReportRepairRetrievalExpansion(
+            expansion_id=f"report-repair-retrieval:{expansion_hash}",
+            task_id=task_id,
+            original_report_id=self.repair_original.report_id,
+            original_run_id=self.repair_original.run_id,
+            original_snapshot_hash="a" * 64,
+            expanded_query_hash=research_query_hash(query),
+            expanded_run_id=expanded_run_id,
+            expanded_snapshot_hash="b" * 64,
+            strategy=strategy,
+            outcome=RetrievalOutcome.PACKET,
+            packet_id="evidencepacket:" + ("c" * 64),
+            created_at=NOW,
+        )
+
 
 def test_research_context_route_returns_active_evidence_and_requires_identity() -> None:
     client = TestClient(create_app(research_service=FakeResearchService()))
@@ -774,6 +819,13 @@ def test_workflow_detail_resolves_report_citations_to_persisted_chunks() -> None
             assert context == _context()
             assert task_id == repair_task.task_id
             return repair_revalidation
+
+        def list_repair_retrieval_expansions_for_task(
+            self, *, context: ArtifactCommandContext, task_id: str
+        ) -> tuple[object, ...]:
+            assert context == _context()
+            assert task_id == repair_task.task_id
+            return ()
 
     service = ResearchProjectionService(
         FakeProcessingRepository(),
@@ -1296,6 +1348,44 @@ def test_research_workflow_repair_routes_are_typed_and_server_authoritative() ->
     assert malformed.status_code == 422
 
 
+def test_research_workflow_repair_retrieval_expansion_route_is_typed() -> None:
+    service = FakeResearchService()
+    client = TestClient(create_app(research_service=service))
+    workflow_id = workflow_id_for_query(query_id=QUERY_ID)
+    started = client.post(
+        f"/v1/workspaces/{WORKSPACE_ID}/research/workflows/{workflow_id}/repairs:start",
+        headers=_headers(),
+        json={
+            "failure_kind": "missing_citation",
+            "affected_section_ids": ["findings"],
+            "deterministic_failure_codes": ["missing_citation"],
+        },
+    )
+    assert started.status_code == 200, started.text
+    task_id = started.json()["task"]["task_id"]
+    expanded_query = ResearchQuery(
+        context=_context(),
+        query_id=UUID("00000000-0000-4000-8000-0000000000ab"),
+        text="Find exact primary support for the Bitcoin unlock schedule",
+        document_version_ids=(DOCUMENT_VERSION,),
+        chunk_set_ids=(CHUNK_SET_ID,),
+        as_of=NOW,
+        query_family=QueryFamily.EXACT_LOOKUP,
+        latency_budget_ms=5_000,
+        context_budget_tokens=2_048,
+    )
+
+    expanded = client.post(
+        f"/v1/workspaces/{WORKSPACE_ID}/research/workflows/{workflow_id}/repairs/{task_id}/retrieval:expand",
+        headers=_headers(),
+        json={"query": expanded_query.model_dump(mode="json")},
+    )
+
+    assert expanded.status_code == 200, expanded.text
+    assert expanded.json()["expansion"]["task_id"] == task_id
+    assert expanded.json()["expansion"]["strategy"] == "exact_citation_search"
+
+
 def test_research_workflow_start_rejects_cross_tenant_query_context() -> None:
     client = TestClient(create_app(research_service=FakeResearchService()))
     query = ResearchQuery(
@@ -1572,11 +1662,13 @@ def test_research_facade_resumes_from_persisted_inputs_and_exact_decision_intent
             *,
             query: ResearchQuery,
             title: str,
+            workflow_id: UUID | None = None,
             human_decision: ReviewDecision | None = None,
             now: datetime | None = None,
         ) -> WorkflowCheckpoint:
             assert query == attempt.query
             assert title == attempt.title
+            assert workflow_id == attempt.checkpoint.workflow_id
             assert now == NOW
             self.decision = human_decision
             self.current_checkpoint = checkpoint.model_copy(
@@ -1807,10 +1899,12 @@ def test_research_facade_resolves_repeated_repair_failure_without_approval(
             *,
             query: ResearchQuery,
             title: str,
+            workflow_id: UUID | None = None,
             human_decision: ReviewDecision | None = None,
             now: datetime | None = None,
         ) -> WorkflowCheckpoint:
             assert title == "Unlock note"
+            assert workflow_id == self.current.checkpoint.workflow_id
             assert now == NOW
             assert human_decision is not None
             self.decision = human_decision
@@ -1960,6 +2054,10 @@ def test_research_facade_binds_second_failed_candidate_to_repair_review(
         def get_report(self, **kwargs: object) -> dict[str, object]:
             assert kwargs["report_id"] == original.report_id
             return original.model_dump(mode="json")
+
+        def list_repair_retrieval_expansions_for_task(self, **kwargs: object) -> tuple[object, ...]:
+            assert kwargs["task_id"] == task_id
+            return ()
 
     class FakeWorkflowRepository:
         saved: dict[str, object] | None = None

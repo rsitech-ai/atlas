@@ -11,6 +11,7 @@ from rsi_atlas_contracts import (
     ArtifactCommandContext,
     CitationBinding,
     CitationRole,
+    QueryFamily,
     ReportDraft,
     ReportNumberBinding,
     ReportNumberSource,
@@ -18,12 +19,17 @@ from rsi_atlas_contracts import (
     ReportRepairDisposition,
     ReportRepairFailureKind,
     ReportRepairNextAction,
+    ReportRepairRetrievalExpansion,
+    ReportRepairRetrievalStrategy,
     ReportRepairRevalidationOutcome,
     ReportSection,
     ResearchAssertion,
+    ResearchQuery,
+    RetrievalOutcome,
     citation_binding_id,
     report_draft_id,
     report_number_binding_id,
+    report_repair_retrieval_expansion_hash,
     research_assertion_id,
 )
 from rsi_atlas_research import (
@@ -31,6 +37,7 @@ from rsi_atlas_research import (
     ReportRepairError,
     ReportRepairRetrievalRequired,
     assess_report_repair_candidate,
+    create_report_repair_retrieval_expansion,
     create_report_repair_task,
     record_report_repair_revalidation,
 )
@@ -414,6 +421,7 @@ class _RepairStore:
         self.tasks = {}
         self.assessments = {}
         self.revalidations = {}
+        self.expansions = {}
 
     def get_report(self, *, context, report_id):
         del context
@@ -459,6 +467,15 @@ class _RepairStore:
     def save_repair_revalidation(self, *, context, revalidation):
         del context
         self.revalidations[revalidation.task_id] = revalidation
+
+    def list_repair_retrieval_expansions_for_task(self, *, context, task_id):
+        del context
+        expansion = self.expansions.get(task_id)
+        return (expansion,) if expansion is not None else ()
+
+    def save_repair_retrieval_expansion(self, *, context, expansion):
+        del context
+        self.expansions[expansion.task_id] = expansion
 
 
 class _RepairValidators:
@@ -592,3 +609,182 @@ def test_coordinator_routes_second_failure_to_review_and_blocks_retrieval_repair
             candidate=_report(version=2, findings_title="Revised findings"),
             now=NOW,
         )
+
+
+def test_evidence_repair_expansion_binds_old_and_new_frozen_snapshots() -> None:
+    original = _report()
+    task = create_report_repair_task(
+        report=original,
+        round_number=1,
+        failure_kind=ReportRepairFailureKind.MISSING_CITATION,
+        affected_section_ids=("findings",),
+        numerical_bindings=(_binding(),),
+        deterministic_failure_codes=("missing_citation",),
+        created_at=NOW,
+    )
+    original_query = ResearchQuery(
+        context=CONTEXT,
+        query_id=UUID("00000000-0000-4000-8000-000000000010"),
+        text="What supports the exact ratio?",
+        document_version_ids=("canonical:" + ("a" * 64),),
+        chunk_set_ids=("chunkset:" + ("b" * 64),),
+        as_of=NOW,
+        query_family=QueryFamily.NARRATIVE_EXPLANATION,
+        latency_budget_ms=5_000,
+        context_budget_tokens=2_048,
+    )
+    expanded_query = original_query.model_copy(
+        update={
+            "query_id": UUID("00000000-0000-4000-8000-000000000011"),
+            "text": "What primary evidence supports the exact ratio?",
+            "document_version_ids": (
+                "canonical:" + ("a" * 64),
+                "canonical:" + ("c" * 64),
+            ),
+            "chunk_set_ids": (
+                "chunkset:" + ("b" * 64),
+                "chunkset:" + ("d" * 64),
+            ),
+        }
+    )
+    original_snapshot = SimpleNamespace(
+        query=original_query,
+        result=SimpleNamespace(run_id=original.run_id),
+        snapshot_hash="e" * 64,
+    )
+    expanded_snapshot = SimpleNamespace(
+        query=expanded_query,
+        result=SimpleNamespace(
+            run_id="retrievalrun:" + ("f" * 64),
+            outcome=RetrievalOutcome.PACKET,
+            packet_id="evidencepacket:" + ("1" * 64),
+        ),
+        snapshot_hash="2" * 64,
+    )
+
+    expansion = create_report_repair_retrieval_expansion(
+        task=task,
+        original_report=original,
+        original_snapshot=original_snapshot,
+        expanded_snapshot=expanded_snapshot,
+        created_at=NOW,
+    )
+
+    assert isinstance(expansion, ReportRepairRetrievalExpansion)
+    assert expansion.strategy is ReportRepairRetrievalStrategy.EXACT_CITATION_SEARCH
+    assert expansion.original_run_id == original.run_id
+    assert expansion.expanded_run_id == expanded_snapshot.result.run_id
+    assert expansion.packet_id == expanded_snapshot.result.packet_id
+
+    expanded_candidate = original.model_copy(
+        update={
+            "report_id": report_draft_id(
+                run_id=expansion.expanded_run_id,
+                title=original.title,
+                version=2,
+                assertions=original.assertions,
+                citations=original.citations,
+            ),
+            "run_id": expansion.expanded_run_id,
+            "sections": (
+                original.sections[0],
+                original.sections[1].model_copy(update={"title": "Revised findings"}),
+            ),
+            "version": 2,
+        }
+    )
+    assessment = assess_report_repair_candidate(
+        task=task,
+        original=original,
+        candidate=expanded_candidate,
+        original_numerical_bindings=(_binding(),),
+        candidate_numerical_bindings=(_binding(),),
+        authorized_candidate_run_id=expansion.expanded_run_id,
+        evaluated_at=NOW,
+    )
+    assert assessment.candidate_report_id == expanded_candidate.report_id
+
+    with pytest.raises(ReportRepairError, match="must retain original evidence scope"):
+        create_report_repair_retrieval_expansion(
+            task=task,
+            original_report=original,
+            original_snapshot=original_snapshot,
+            expanded_snapshot=SimpleNamespace(
+                query=expanded_query.model_copy(
+                    update={
+                        "document_version_ids": ("canonical:" + ("c" * 64),),
+                        "chunk_set_ids": ("chunkset:" + ("d" * 64),),
+                    }
+                ),
+                result=expanded_snapshot.result,
+                snapshot_hash=expanded_snapshot.snapshot_hash,
+            ),
+            created_at=NOW,
+        )
+
+
+def test_coordinator_only_accepts_exact_packet_expansion_run() -> None:
+    original = _report()
+    store = _RepairStore(original)
+    coordinator = ReportRepairCoordinator(store=store, validators=_RepairValidators())
+    task = coordinator.start(
+        context=CONTEXT,
+        report=original,
+        failure_kind=ReportRepairFailureKind.MISSING_CITATION,
+        affected_section_ids=("findings",),
+        deterministic_failure_codes=("missing_citation",),
+        now=NOW,
+    )
+    expanded_run_id = "retrievalrun:" + ("f" * 64)
+    expansion_hash = report_repair_retrieval_expansion_hash(
+        task_id=task.task_id,
+        original_report_id=original.report_id,
+        original_run_id=original.run_id,
+        original_snapshot_hash="e" * 64,
+        expanded_query_hash="d" * 64,
+        expanded_run_id=expanded_run_id,
+        expanded_snapshot_hash="c" * 64,
+        strategy=ReportRepairRetrievalStrategy.EXACT_CITATION_SEARCH,
+        outcome=RetrievalOutcome.PACKET,
+        packet_id="evidencepacket:" + ("1" * 64),
+    )
+    store.expansions[task.task_id] = ReportRepairRetrievalExpansion(
+        expansion_id=f"report-repair-retrieval:{expansion_hash}",
+        task_id=task.task_id,
+        original_report_id=original.report_id,
+        original_run_id=original.run_id,
+        original_snapshot_hash="e" * 64,
+        expanded_query_hash="d" * 64,
+        expanded_run_id=expanded_run_id,
+        expanded_snapshot_hash="c" * 64,
+        strategy=ReportRepairRetrievalStrategy.EXACT_CITATION_SEARCH,
+        outcome=RetrievalOutcome.PACKET,
+        packet_id="evidencepacket:" + ("1" * 64),
+        created_at=NOW,
+    )
+    expanded_candidate = original.model_copy(
+        update={
+            "report_id": report_draft_id(
+                run_id=expanded_run_id,
+                title=original.title,
+                version=2,
+                assertions=original.assertions,
+                citations=original.citations,
+            ),
+            "run_id": expanded_run_id,
+            "sections": (
+                original.sections[0],
+                original.sections[1].model_copy(update={"title": "Revised findings"}),
+            ),
+            "version": 2,
+        }
+    )
+
+    result = coordinator.submit_candidate(
+        context=CONTEXT,
+        task_id=task.task_id,
+        candidate=expanded_candidate,
+        now=NOW,
+    )
+
+    assert result.assessment.candidate_report_id == expanded_candidate.report_id

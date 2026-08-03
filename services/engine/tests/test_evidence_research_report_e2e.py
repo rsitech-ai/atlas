@@ -327,6 +327,198 @@ def test_evidence_to_cited_report_survives_facade_restart_and_one_review(
         == 1
     )
 
+    evidence_repair_query = query.model_copy(update={"query_id": uuid4()})
+    evidence_started = restarted_client.post(
+        f"/v1/workspaces/{context.workspace_id}/research/workflows:start",
+        headers=headers,
+        json={
+            "query": evidence_repair_query.model_dump(mode="json"),
+            "title": "Evidence-changing repair",
+        },
+    )
+    assert evidence_started.status_code == 200, evidence_started.text
+    evidence_workflow_id = workflow_id_for_query(query_id=evidence_repair_query.query_id)
+    evidence_waiting = restarted_client.get(
+        f"/v1/workspaces/{context.workspace_id}/research/workflows/{evidence_workflow_id}",
+        headers=headers,
+    )
+    assert evidence_waiting.status_code == 200, evidence_waiting.text
+    evidence_original = ReportDraft.model_validate_json(
+        dumps(evidence_waiting.json()["workflow"]["report"])
+    )
+    evidence_task_response = restarted_client.post(
+        f"/v1/workspaces/{context.workspace_id}/research/workflows/"
+        f"{evidence_workflow_id}/repairs:start",
+        headers=headers,
+        json={
+            "failure_kind": "missing_citation",
+            "affected_section_ids": [evidence_original.sections[0].section_id],
+            "deterministic_failure_codes": ["missing_citation"],
+        },
+    )
+    assert evidence_task_response.status_code == 200, evidence_task_response.text
+    evidence_task_id = evidence_task_response.json()["task"]["task_id"]
+    same_run_candidate = ReportDraft.model_validate(
+        evidence_original.model_copy(
+            update={
+                "report_id": report_draft_id(
+                    run_id=evidence_original.run_id,
+                    title=evidence_original.title,
+                    version=2,
+                    assertions=evidence_original.assertions,
+                    citations=evidence_original.citations,
+                ),
+                "sections": (
+                    evidence_original.sections[0].model_copy(
+                        update={"title": "Unsupported same-run repair"}
+                    ),
+                ),
+                "version": 2,
+            }
+        )
+    )
+    blocked_same_run = restarted_client.post(
+        f"/v1/workspaces/{context.workspace_id}/research/workflows/"
+        f"{evidence_workflow_id}/repairs/{evidence_task_id}:submit",
+        headers=headers,
+        json={"candidate": same_run_candidate.model_dump(mode="json")},
+    )
+    assert blocked_same_run.status_code == 409
+
+    abstaining_query = evidence_repair_query.model_copy(
+        update={
+            "query_id": uuid4(),
+            "text": "Find exact primary evidence for the protocol explanation",
+            "query_family": QueryFamily.EXACT_LOOKUP,
+        }
+    )
+    abstaining_response = restarted_client.post(
+        f"/v1/workspaces/{context.workspace_id}/research/workflows/"
+        f"{evidence_workflow_id}/repairs/{evidence_task_id}/retrieval:expand",
+        headers=headers,
+        json={"query": abstaining_query.model_dump(mode="json")},
+    )
+    assert abstaining_response.status_code == 200, abstaining_response.text
+    abstaining_expansion = abstaining_response.json()["expansion"]
+    assert abstaining_expansion["outcome"] == "abstain"
+    repeated_abstention = restarted_client.post(
+        f"/v1/workspaces/{context.workspace_id}/research/workflows/"
+        f"{evidence_workflow_id}/repairs/{evidence_task_id}/retrieval:expand",
+        headers=headers,
+        json={"query": abstaining_query.model_dump(mode="json")},
+    )
+    assert repeated_abstention.status_code == 200, repeated_abstention.text
+    assert (
+        repeated_abstention.json()["expansion"]["expansion_id"]
+        == (abstaining_expansion["expansion_id"])
+    )
+
+    expanded_query = evidence_repair_query.model_copy(
+        update={
+            "query_id": uuid4(),
+            "text": "Find direct primary evidence for the protocol explanation",
+        }
+    )
+    expanded_response = restarted_client.post(
+        f"/v1/workspaces/{context.workspace_id}/research/workflows/"
+        f"{evidence_workflow_id}/repairs/{evidence_task_id}/retrieval:expand",
+        headers=headers,
+        json={"query": expanded_query.model_dump(mode="json")},
+    )
+    assert expanded_response.status_code == 200, expanded_response.text
+    expansion = expanded_response.json()["expansion"]
+    assert expansion["outcome"] == "packet"
+    assert expansion["expanded_run_id"] != evidence_original.run_id
+    for variant_number in (3, 4):
+        bounded_variant = evidence_repair_query.model_copy(
+            update={
+                "query_id": uuid4(),
+                "text": f"Alternative bounded evidence query {variant_number}",
+                "query_family": QueryFamily.EXACT_LOOKUP,
+            }
+        )
+        bounded_response = restarted_client.post(
+            f"/v1/workspaces/{context.workspace_id}/research/workflows/"
+            f"{evidence_workflow_id}/repairs/{evidence_task_id}/retrieval:expand",
+            headers=headers,
+            json={"query": bounded_variant.model_dump(mode="json")},
+        )
+        assert bounded_response.status_code == 200, bounded_response.text
+    fifth_variant = evidence_repair_query.model_copy(
+        update={
+            "query_id": uuid4(),
+            "text": "Fifth retrieval variant must be rejected",
+        }
+    )
+    fifth_response = restarted_client.post(
+        f"/v1/workspaces/{context.workspace_id}/research/workflows/"
+        f"{evidence_workflow_id}/repairs/{evidence_task_id}/retrieval:expand",
+        headers=headers,
+        json={"query": fifth_variant.model_dump(mode="json")},
+    )
+    assert fifth_response.status_code == 422
+    expanded_candidate = ReportDraft.model_validate(
+        evidence_original.model_copy(
+            update={
+                "report_id": report_draft_id(
+                    run_id=expansion["expanded_run_id"],
+                    title=evidence_original.title,
+                    version=2,
+                    assertions=evidence_original.assertions,
+                    citations=evidence_original.citations,
+                ),
+                "run_id": expansion["expanded_run_id"],
+                "sections": (
+                    evidence_original.sections[0].model_copy(
+                        update={"title": "Evidence-expanded findings"}
+                    ),
+                ),
+                "version": 2,
+            }
+        )
+    )
+    expanded_submitted = restarted_client.post(
+        f"/v1/workspaces/{context.workspace_id}/research/workflows/"
+        f"{evidence_workflow_id}/repairs/{evidence_task_id}:submit",
+        headers=headers,
+        json={"candidate": expanded_candidate.model_dump(mode="json")},
+    )
+    assert expanded_submitted.status_code == 200, expanded_submitted.text
+    assert expanded_submitted.json()["revalidation"]["next_action"] == ("review_repaired_report")
+
+    evidence_restart_services = ResearchServices.from_environment(
+        environ=environment,
+        database_conninfo=conninfo,
+        safe_mode=safe_mode,
+    )
+    evidence_restart_client = TestClient(
+        create_app(
+            research_service=ResearchFacade(evidence_restart_services),
+            require_ipc_auth=False,
+        )
+    )
+    evidence_after_restart = evidence_restart_client.get(
+        f"/v1/workspaces/{context.workspace_id}/research/workflows/{evidence_workflow_id}",
+        headers=headers,
+    )
+    assert evidence_after_restart.status_code == 200, evidence_after_restart.text
+    evidence_detail = evidence_after_restart.json()["workflow"]
+    assert evidence_detail["checkpoint"]["run_id"] == expansion["expanded_run_id"]
+    assert evidence_detail["query"]["query_id"] == str(expanded_query.query_id)
+    assert [item["version"] for item in evidence_detail["report_versions"]] == [1, 2]
+    assert evidence_detail["issues"] == []
+    evidence_approved = evidence_restart_client.post(
+        f"/v1/workspaces/{context.workspace_id}/research/workflows/{evidence_workflow_id}:resume",
+        headers=headers,
+        json={
+            "action": "approve",
+            "rationale": "Expanded frozen evidence resolves the repaired report.",
+            "decision_id": str(uuid4()),
+        },
+    )
+    assert evidence_approved.status_code == 200, evidence_approved.text
+    assert evidence_approved.json()["checkpoint"]["step"] == "completed"
+
     repeated_failure_query = query.model_copy(update={"query_id": uuid4()})
     repeated_started = restarted_client.post(
         f"/v1/workspaces/{context.workspace_id}/research/workflows:start",
