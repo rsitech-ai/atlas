@@ -57,6 +57,8 @@ struct ResearchCanvasPresentationTests {
         #expect(ResearchAccessibility.query == "research.workflow.query")
         #expect(ResearchAccessibility.start == "research.workflow.start")
         #expect(ResearchAccessibility.report == "research.report.detail")
+        #expect(ResearchAccessibility.reportVersions == "research.report.versions")
+        #expect(ResearchAccessibility.repairHistory == "research.report.repair-history")
         #expect(ResearchAccessibility.rationale == "research.report.rationale")
         #expect(ResearchAccessibility.approve == "research.report.approve")
     }
@@ -102,6 +104,8 @@ private func detail(step: ResearchWorkflowStep) -> ResearchWorkflowDetail {
         abstention: nil,
         finding: nil,
         report: nil,
+        reportVersions: [],
+        repairCycles: [],
         citations: [],
         issues: [],
         review: nil

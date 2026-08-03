@@ -901,6 +901,10 @@
         "packages/contracts/src/rsi_atlas_contracts/report_repair.py",
         "packages/research/tests/test_report_repair.py",
         "packages/storage/tests/test_postgres_integration.py",
+        "services/engine/src/rsi_atlas_engine/research_projection.py",
+        "services/engine/tests/test_evidence_research_report_e2e.py",
+        "apps/macos/Sources/RSIAtlasCore/Models/ResearchWorkspaceModels.swift",
+        "apps/macos/Sources/RSIAtlasApp/Views/ResearchCanvasView.swift",
         "migrations/0021_report_repair_artifacts.sql",
         "migrations/0022_report_repair_revalidation.sql",
         "docs/verification/2026-08-03-targeted-report-repair-audit.md"
@@ -908,11 +912,14 @@
       "automated_evidence": [
         "Content-addressed repair tasks cap rounds at two, freeze unaffected sections and authoritative calculations, and candidate assessment can only request full deterministic revalidation; it cannot clear a prior failure.",
         "PostgreSQL persists repair tasks, candidate assessments, and deterministic revalidation outcomes append-only with typed replay, immutable conflict rejection, stored report/validation dependencies, causal round-two linkage, and tenant/workspace isolation.",
-        "Only a failed round-one revalidation can authorize round two; a second failure deterministically requires analyst review, while a passing repaired candidate still requires review and cannot publish directly."
+        "Only a failed round-one revalidation can authorize round two; a second failure deterministically requires analyst review, while a passing repaired candidate still requires review and cannot publish directly.",
+        "The workflow detail projection returns every ordered report version and typed repair cycle; Swift decodes and visibly exposes expandable versions plus repair next actions with stable accessibility identifiers."
       ],
-      "runtime_evidence": [],
+      "runtime_evidence": [
+        "The PostgreSQL evidence-to-report E2E persists a repaired report and failed revalidation, recreates ResearchServices/ResearchFacade, and replays both report versions plus start_second_repair before completing one immutable review."
+      ],
       "artifact_evidence": [],
-      "next_action": "Integrate persisted repair state into workflow resume and API/native projections, route new evidence through retrieval, expose every version and edit/revalidation state, and prove restart and signed-artifact behavior.",
+      "next_action": "Make the production workflow create and advance repair cycles, route any new evidence through retrieval, bind review to the selected repaired version, then prove native interaction and signed-artifact behavior.",
       "owner_gate": null
     },
     {

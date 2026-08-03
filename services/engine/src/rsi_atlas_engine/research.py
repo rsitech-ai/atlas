@@ -185,6 +185,7 @@ class ResearchFacade:
                 services.processing_repository,
                 workflow_repository=services.workflow_repository,
                 research_repository=services.research_repository,
+                repair_repository=services.research_repository,
             )
             if services.processing_repository is not None
             else None

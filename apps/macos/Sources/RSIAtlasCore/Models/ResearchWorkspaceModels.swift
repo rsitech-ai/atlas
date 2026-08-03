@@ -208,14 +208,84 @@ public struct ResearchReportDraft: Codable, Sendable, Equatable, Identifiable {
     public var id: String { reportID }
     public let reportID: String
     public let title: String
+    public let version: Int
     public let sections: [ResearchReportSection]
     public let assertions: [ResearchReportAssertion]
     public let citations: [ResearchReportCitation]
 
     private enum CodingKeys: String, CodingKey {
         case reportID = "report_id"
-        case title, sections, assertions, citations
+        case title, version, sections, assertions, citations
     }
+}
+
+public enum ResearchRepairNextAction: String, Codable, Sendable, Equatable {
+    case startSecondRepair = "start_second_repair"
+    case reviewRepairedReport = "review_repaired_report"
+    case reviewRepeatedFailure = "review_repeated_failure"
+}
+
+public enum ResearchRepairRevalidationOutcome: String, Codable, Sendable, Equatable {
+    case passed
+    case failed
+}
+
+public struct ResearchRepairTask: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { taskID }
+    public let taskID: String
+    public let roundNumber: Int
+    public let failureKind: String
+    public let affectedSectionIDs: [String]
+    public let deterministicFailureCodes: [String]
+    public let priorRevalidationID: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case taskID = "task_id"
+        case roundNumber = "round_number"
+        case failureKind = "failure_kind"
+        case affectedSectionIDs = "affected_section_ids"
+        case deterministicFailureCodes = "deterministic_failure_codes"
+        case priorRevalidationID = "prior_revalidation_id"
+    }
+}
+
+public struct ResearchRepairAssessment: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { assessmentID }
+    public let assessmentID: String
+    public let candidateReportID: String
+    public let nextRoundAllowed: Bool
+    public let evaluatedAt: String
+
+    private enum CodingKeys: String, CodingKey {
+        case assessmentID = "assessment_id"
+        case candidateReportID = "candidate_report_id"
+        case nextRoundAllowed = "next_round_allowed"
+        case evaluatedAt = "evaluated_at"
+    }
+}
+
+public struct ResearchRepairRevalidation: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { revalidationID }
+    public let revalidationID: String
+    public let outcome: ResearchRepairRevalidationOutcome
+    public let nextAction: ResearchRepairNextAction
+    public let deterministicFailureCodes: [String]
+    public let evaluatedAt: String
+
+    private enum CodingKeys: String, CodingKey {
+        case revalidationID = "revalidation_id"
+        case outcome
+        case nextAction = "next_action"
+        case deterministicFailureCodes = "deterministic_failure_codes"
+        case evaluatedAt = "evaluated_at"
+    }
+}
+
+public struct ResearchRepairCycle: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { task.taskID }
+    public let task: ResearchRepairTask
+    public let assessment: ResearchRepairAssessment?
+    public let revalidation: ResearchRepairRevalidation?
 }
 
 public enum ResearchDataPlane: String, Codable, Sendable, Equatable {
@@ -310,9 +380,18 @@ public struct ResearchWorkflowDetail: Codable, Sendable, Equatable {
     public let abstention: ResearchAbstention?
     public let finding: ResearchFinding?
     public let report: ResearchReportDraft?
+    public let reportVersions: [ResearchReportDraft]
+    public let repairCycles: [ResearchRepairCycle]
     public let citations: [ResolvedResearchCitation]
     public let issues: [ResearchWorkflowIssue]
     public let review: ResearchReviewDecision?
+
+    private enum CodingKeys: String, CodingKey {
+        case checkpoint, title, query, packet, abstention, finding, report
+        case reportVersions = "report_versions"
+        case repairCycles = "repair_cycles"
+        case citations, issues, review
+    }
 }
 
 public struct ResearchWorkflowDetailResponse: Codable, Sendable, Equatable {

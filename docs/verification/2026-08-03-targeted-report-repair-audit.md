@@ -10,9 +10,12 @@ Migration `0021_report_repair_artifacts.sql` persists tasks and candidate assess
 
 Migration `0022_report_repair_revalidation.sql` adds append-only deterministic revalidation outcomes and a causal predecessor for round two. A round-two task is invalid unless its original report, exact content hash, and failure codes match a failed round-one candidate whose next action is `start_second_repair`. A second failure can only return `review_repeated_failure`; a fully revalidated repair returns `review_repaired_report`, so neither path can publish without analyst review.
 
+The workflow detail API now projects all report versions in version order and each typed task/assessment/revalidation cycle. The macOS contract decodes that history and Report Studio exposes expandable version content plus explicit next-action copy and stable accessibility identifiers. The PostgreSQL evidence-to-report E2E recreates `ResearchServices` and `ResearchFacade` after persisting a repair, then proves both versions and `start_second_repair` survive restart.
+
 ## Evidence boundary
 
 - Six focused contract tests cover section freezing, legacy round-one identity replay, round-three rejection, frozen-section and calculation mutation, full-revalidation disposition, round-two causal authority, and mandatory review after passing or repeated failure.
 - The PostgreSQL integration suite passes 73 tests, including idempotent task/assessment/revalidation replay, causal round-two persistence, workspace isolation, immutable conflict rejection, and append-only trigger installation.
+- Nineteen engine research/API tests pass; the real PostgreSQL evidence-to-report restart E2E passes with repair history; all 73 Swift tests pass.
 - This is a contract and pure-validation foundation, not a report-writing model, automatic workflow loop, native editing surface, or production proof.
-- Criterion 57 remains `not_proven` until the production workflow and API/native projections consume the durable repair state across restart, new evidence routes through retrieval, every version is exposed for inspection, and native/signed-artifact behavior is proven.
+- Criterion 57 remains `not_proven` until the production workflow itself creates and advances repair cycles, new evidence routes through retrieval, review binds to the intended repaired version, and native interaction/signed-artifact behavior is proven.

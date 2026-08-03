@@ -25,6 +25,10 @@ struct ResearchWorkspaceDecodingTests {
 
         #expect(detail.checkpoint.step == .awaitingHuman)
         #expect(detail.report?.assertions.count == 1)
+        #expect(detail.report?.version == 1)
+        #expect(detail.reportVersions.count == 1)
+        #expect(detail.repairCycles[0].task.roundNumber == 1)
+        #expect(detail.repairCycles[0].revalidation?.nextAction == .startSecondRepair)
         #expect(detail.citations[0].pageNumbers == [1])
         #expect(detail.citations[0].componentRanks[0].dataPlane == .denseDocument)
         #expect(detail.issues.isEmpty)

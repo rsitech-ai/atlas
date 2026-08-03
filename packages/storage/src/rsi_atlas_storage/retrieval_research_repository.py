@@ -323,6 +323,40 @@ class RetrievalResearchRepository:
             raise ReportDraftIntegrityError("stored report draft metadata mismatch")
         return report.model_dump(mode="json")
 
+    def list_report_versions(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        run_id: str,
+    ) -> tuple[ReportDraft, ...]:
+        command = ArtifactCommandContext.model_validate(context)
+        with self._database.connect(autocommit=True) as connection:
+            rows = connection.execute(
+                """
+                SELECT report_id, version
+                FROM atlas_research.report_drafts
+                WHERE tenant_id = %s AND workspace_id = %s AND run_id = %s
+                ORDER BY version ASC
+                LIMIT 10001
+                """,
+                (command.tenant_id, command.workspace_id, run_id),
+            ).fetchall()
+        if len(rows) > 10_000:
+            raise ReportDraftIntegrityError("stored report version history exceeds contract bound")
+        reports: list[ReportDraft] = []
+        for report_id, version in rows:
+            payload = self.get_report(
+                context=command,
+                report_id=str(report_id),
+            )
+            if payload is None:
+                raise ReportDraftIntegrityError("stored report version is missing")
+            report = ReportDraft.model_validate_json(dumps(payload))
+            if report.run_id != run_id or report.version != version:
+                raise ReportDraftIntegrityError("stored report version history mismatch")
+            reports.append(report)
+        return tuple(reports)
+
     def save_numerical_validation(
         self,
         *,
@@ -1302,6 +1336,93 @@ class RetrievalResearchRepository:
             revalidation=revalidation,
         )
         return revalidation
+
+    def list_repair_tasks_for_run(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        run_id: str,
+    ) -> tuple[ReportRepairTask, ...]:
+        command = ArtifactCommandContext.model_validate(context)
+        with self._database.connect(autocommit=True) as connection:
+            rows = connection.execute(
+                """
+                SELECT task.task_id
+                FROM atlas_research.report_repair_tasks AS task
+                JOIN atlas_research.report_drafts AS report
+                  ON report.tenant_id = task.tenant_id
+                 AND report.workspace_id = task.workspace_id
+                 AND report.report_id = task.original_report_id
+                WHERE task.tenant_id = %s AND task.workspace_id = %s
+                  AND report.run_id = %s
+                ORDER BY task.round_number ASC, task.created_at ASC, task.task_id ASC
+                LIMIT 129
+                """,
+                (command.tenant_id, command.workspace_id, run_id),
+            ).fetchall()
+        if len(rows) > 128:
+            raise ReportRepairIntegrityError("repair task history exceeds projection bound")
+        tasks: list[ReportRepairTask] = []
+        for row in rows:
+            task = self.get_repair_task(context=command, task_id=str(row[0]))
+            if task is None:
+                raise ReportRepairIntegrityError("repair task history is incomplete")
+            tasks.append(task)
+        return tuple(tasks)
+
+    def get_repair_assessment_for_task(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        task_id: str,
+    ) -> ReportRepairAssessment | None:
+        command = ArtifactCommandContext.model_validate(context)
+        with self._database.connect(autocommit=True) as connection:
+            rows = connection.execute(
+                """
+                SELECT assessment_id
+                FROM atlas_research.report_repair_assessments
+                WHERE tenant_id = %s AND workspace_id = %s AND task_id = %s
+                ORDER BY evaluated_at ASC, assessment_id ASC
+                LIMIT 2
+                """,
+                (command.tenant_id, command.workspace_id, task_id),
+            ).fetchall()
+        if len(rows) > 1:
+            raise ReportRepairIntegrityError("repair task has multiple candidate assessments")
+        if not rows:
+            return None
+        return self.get_repair_assessment(
+            context=command,
+            assessment_id=str(rows[0][0]),
+        )
+
+    def get_repair_revalidation_for_task(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        task_id: str,
+    ) -> ReportRepairRevalidation | None:
+        command = ArtifactCommandContext.model_validate(context)
+        with self._database.connect(autocommit=True) as connection:
+            rows = connection.execute(
+                """
+                SELECT revalidation_id
+                FROM atlas_research.report_repair_revalidations
+                WHERE tenant_id = %s AND workspace_id = %s AND task_id = %s
+                ORDER BY evaluated_at ASC, revalidation_id ASC
+                LIMIT 2
+                """,
+                (command.tenant_id, command.workspace_id, task_id),
+            ).fetchall()
+        if len(rows) > 1:
+            raise ReportRepairIntegrityError("repair task has multiple revalidations")
+        if not rows:
+            return None
+        return self.get_repair_revalidation(
+            context=command,
+            revalidation_id=str(rows[0][0]),
+        )
 
     def _validate_repair_round_chain(
         self,
