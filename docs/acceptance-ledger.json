@@ -73,14 +73,17 @@
     "automated_evidence": [
       "Strict contracts, append-only PostgreSQL migrations, workspace API, and Swift tests cover immutable canonical subject identity, collision rejection, typed evidenced relationships, exact context binding, response bounds, cancellation, stale-state preservation, and directional presentation.",
       "Presentation tests enumerate all twelve normative dossier categories and require every unconnected authority to remain explicitly unavailable.",
-      "Subject document tests freeze one exact active canonical document, chunk set, index, and publication per subject/document; reject inactive endpoints and conflicting rebinding; and distinguish active, empty, and unavailable native states."
+      "Subject document tests freeze one exact active canonical document, chunk set, index, and publication per subject/document; reject inactive endpoints and conflicting rebinding; and distinguish active, empty, and unavailable native states.",
+      "Subject Research tests retain immutable canonical query scope, filter before bounds, reject absent canonical subjects at workflow start, and preserve the frozen query through PostgreSQL replay.",
+      "Subject Alert tests keep provider/source identity separate from canonical identity through an append-only binding and verify exact workspace endpoints, conflicts, bounded projections, strict Swift decoding, cancellation, and independent active, empty, and unavailable states."
     ],
     "runtime_evidence": [
       "A 2026-08-03 debug app run used authenticated owner-private UDS IPC to load Ethereum and Uniswap plus an evidenced operates_on relationship; the repeated compact dark-mode observation verified the inverse Ethereum label as Operated on by Uniswap.",
-      "A second isolated run admitted, canonicalized, chunked, indexed, published, and subject-bound one Uniswap PDF; authenticated API registration/list returned 201/200 and the compact app rendered one active document with its exact canonical identity."
+      "A second isolated run admitted, canonicalized, chunked, indexed, published, and subject-bound one Uniswap PDF; authenticated API registration/list returned 201/200 and the compact app rendered one active document with its exact canonical identity.",
+      "A third authenticated UDS run registered Bitcoin spot market, API-bound one fixture-derived validated alert while preserving source subject instrument:btc-usd, and projected one honestly planned workflow with no report ID. After clean app and engine shutdown/restart, both exact records remained and the rebuilt app rendered the persisted subject and alert."
     ],
     "artifact_evidence": [],
-    "next_action": "Connect the remaining eleven dossier categories to governed subject-scoped authorities, exercise production-qualified data plus the full native restart/accessibility matrix, then repeat against the exact signed distribution artifact.",
+    "next_action": "Connect the remaining nine dossier categories, starting with immutable Market and Chain observation authority; exercise production-qualified data and models plus the full native accessibility/appearance matrix; then repeat against the exact signed distribution artifact.",
       "owner_gate": null
     },
     {
