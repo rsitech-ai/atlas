@@ -66,7 +66,8 @@ decisions append-only at the database boundary. `RetrievalResearchRepository.rep
 stored packet or abstention through its strict contract, rejects invalid or identity-mismatched
 payloads, binds the payload back to the relational run metadata, and preserves tenant/workspace
 isolation. The engine exposes that stored result through a read-only replay route and returns the
-original typed identity unchanged.
+original typed identity unchanged. Re-saving the exact same result is idempotent; reusing a
+deterministic run ID for a divergent result fails visibly instead of silently keeping one version.
 
 This is exact **result** replay, not full criterion 39. The current run row does not yet persist the
 raw pre-fusion candidates, full query/plan payloads, or the existing replay metadata record.

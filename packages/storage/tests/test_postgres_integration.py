@@ -39,6 +39,7 @@ from rsi_atlas_storage import (
 )
 from rsi_atlas_storage.retrieval_research_repository import (
     RetrievalResearchRepository,
+    RetrievalRunConflictError,
     RetrievalRunIntegrityError,
     ReviewDecisionConflictError,
 )
@@ -1201,6 +1202,21 @@ def test_exact_replay_rejects_relational_metadata_mismatch(
             context=context,
             run_id=result.run_id,
         )
+
+
+def test_retrieval_run_save_is_idempotent_but_rejects_divergent_payload(
+    postgres_database: PostgresDatabase,
+) -> None:
+    context = _context()
+    result = _retrieval_abstention(query_id=uuid4())
+    repository = RetrievalResearchRepository(postgres_database)
+
+    repository.save_run(context=context, result=result)
+    repository.save_run(context=context, result=result)
+
+    divergent = result.model_copy(update={"reason": "different abstention reason"})
+    with pytest.raises(RetrievalRunConflictError, match="different immutable result"):
+        repository.save_run(context=context, result=divergent)
 
 
 def test_review_decision_is_idempotent_and_conflicting_intent_is_rejected(

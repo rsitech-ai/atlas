@@ -26,6 +26,10 @@ class RetrievalRunIntegrityError(RuntimeError):
     """Stored retrieval evidence failed exact-replay validation."""
 
 
+class RetrievalRunConflictError(RuntimeError):
+    """A deterministic run identity already stores a different result."""
+
+
 class RetrievalResearchRepository:
     """Append-oriented persistence for Phase 3 research artifacts."""
 
@@ -40,8 +44,9 @@ class RetrievalResearchRepository:
     ) -> None:
         command = ArtifactCommandContext.model_validate(context)
         payload = result.model_dump(mode="json")
+        inserted = False
         with self._database.connect() as connection:
-            connection.execute(
+            cursor = connection.execute(
                 """
                 INSERT INTO atlas_research.research_runs (
                     tenant_id, workspace_id, run_id, query_id, outcome,
@@ -61,7 +66,14 @@ class RetrievalResearchRepository:
                     result.recorded_at,
                 ),
             )
+            inserted = cursor.rowcount == 1
             connection.commit()
+        if inserted:
+            return
+        existing = self.replay_exact(context=command, run_id=result.run_id)
+        if existing == result:
+            return
+        raise RetrievalRunConflictError("retrieval run already stores a different immutable result")
 
     def get_run(self, *, context: ArtifactCommandContext, run_id: str) -> dict[str, Any] | None:
         command = ArtifactCommandContext.model_validate(context)

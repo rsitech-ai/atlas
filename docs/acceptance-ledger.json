@@ -603,7 +603,7 @@
         "docs/verification/2026-08-03-retrieval-qualification-audit.md"
       ],
       "automated_evidence": [
-        "Stored packet and abstention payloads are append-only in PostgreSQL, strict-schema validated on replay, tenant/workspace scoped, and returned unchanged through a read-only exact-result replay API.",
+        "Stored packet and abstention payloads are append-only in PostgreSQL, strict-schema and relational-metadata validated on replay, tenant/workspace scoped, conflict-checked on duplicate save, and returned unchanged through a read-only exact-result replay API.",
         "Replay metadata pins query, plan, cutoff, fusion configuration, packet/outcome, and code-version identities, but that metadata and the raw pre-fusion candidates are not yet persisted with each run."
       ],
       "runtime_evidence": [],
