@@ -1,0 +1,158 @@
+# RSI Atlas Production Closure ExecPlan
+
+## Goal
+
+- User-visible outcome: RSI Atlas satisfies the approved production specification as a local-first macOS research product, with every applicable Section 33 criterion and Appendix D evidence row proven against the release artifact.
+- How to see it working: on a clean supported Mac, install and launch the signed/notarized app; import evidence; prepare and research it; inspect exact citations; survive quit, crash, and restart; record one immutable analyst decision; exercise monitoring, comparison, recovery, evaluation, and governed integrations; verify zero unexpected egress; and reproduce the result from the repository and release provenance.
+- Authority boundary: local inspection, code changes, isolated runtimes, builds, tests, scoped branches, and local commits are authorized. Pushes, PRs, public releases, account changes, purchases, external messages, and other external writes require explicit task-specific approval. Apple credentials, owner-sealed corpora, and real-device/account actions remain owner gates; local work continues until one is the first real blocker.
+
+## Current State
+
+- Relevant paths:
+  - Normative specification: `docs/superpowers/specs/2026-07-18-rsi-atlas-design.md`, especially Section 33 and Appendix D.
+  - Live ledger: `docs/acceptance-matrix.md`.
+  - Delivery roadmap: `docs/superpowers/plans/2026-07-18-full-product-delivery-roadmap.md`.
+  - Current native workflow plan: `plans/active/2026-07-28-evidence-research-report.md`.
+  - Runtime evidence: `docs/verification/2026-07-28-evidence-research-report-e2e.md`.
+- Existing behavior:
+  - PR #4 is merged at `14ed561`; source is clean on `main` and the production-closure branch starts from that commit.
+  - The complete repository gate last passed with 1,327 Python tests, one optional ONNX skip, 70 Swift tests, and a Swift product build.
+  - A real authenticated-UDS workflow imported, canonicalized, chunked, indexed, activated, researched, survived restart, rendered three resolved citations, and completed an idempotent review through the engine contract.
+  - The literal native Approve interaction, complete accessibility/layout matrix, and zero-egress capture remain open.
+  - The 2026-08-03 doctor state is `unsafe`: PostgreSQL is stopped, offline policy is unverified, resource policy is blocked, and the model registry is degraded.
+- Constraints:
+  - Strict Offline remains the default. No invented remote fallback.
+  - Raw evidence, derivations, reviews, and promotion decisions remain immutable and workspace/tenant scoped.
+  - Acceptance moves to `Proven` only from current source, automated, runtime, and release-artifact evidence appropriate to the criterion.
+  - Disk headroom is about 46 GiB; cold builds, model artifacts, and duplicate packages require an explicit capacity preflight and bounded cleanup.
+
+## Target State
+
+- Desired behavior:
+  - All 134 applicable criteria are expanded into an auditable ledger with an owner, implementation location, automated proof, runtime proof, artifact proof, and current verdict.
+  - Native evidence, research, reports, monitoring, comparison, evaluation, Codex, recovery, and settings flows are complete, accessible, restart-safe, and truthful.
+  - Parser/OCR, chunking, retrieval/reranking, numerical/citation integrity, models/judges, multi-chain/market ingestion, monitoring, observability, backup/recovery, and zero-egress policies are production-qualified using frozen governed evidence.
+  - The final app is reproducibly packaged, nested-code signed, notarized, stapled, Gatekeeper-accepted, clean-machine tested, and published only after explicit approval.
+- Non-goals:
+  - Weakening resource, privacy, licensing, model, evaluation, or release gates to obtain a green label.
+  - Treating synthetic fixtures, an unsigned app, loopback-only tests, or local API success as production acceptance.
+  - Performing external publication or account mutations without explicit approval.
+
+## Risks and Failure Modes
+
+- The grouped acceptance matrix can hide missing individual requirements; expand it before claiming coverage.
+- Host swap/disk pressure can make runtime and cold-package evidence invalid or incomplete.
+- A shared local IPC token does not replace tenant/workspace authorization; every query-bearing boundary must validate both.
+- Native automation can report API success without clicking the visible control or exercising accessibility focus.
+- Deterministic development models, synthetic corpora, and heuristic judges can be mislabeled as production-qualified.
+- Live providers can introduce egress, rate-limit, reorg, sequence-gap, timestamp, and licensing failures.
+- Packaging can pass while nested binaries, entitlements, embedded Python, PostgreSQL, or pgvector are unsigned or mutable.
+- External Apple/account gates can block final distribution even when repository and runtime work are complete.
+
+## Milestones
+
+### M0. Expand the truth ledger and capture a fresh baseline
+
+- Goal: map every Section 33 criterion and Appendix D row to exact current evidence and the next closing action.
+- Files / systems: normative spec, `docs/acceptance-matrix.md`, phase plans, runtime doctor, Git state, disk/resource state.
+- Changes: create a machine-checkable criterion ledger without promoting any status; reconcile stale pre-merge wording; record current exact-head and runtime state.
+- Verification: ledger row-count/schema check; no `Proven` row without required evidence links; `git diff --check`.
+- Expected result: an ordered backlog where every unproven criterion has a concrete code/test/runtime/artifact action or an explicit owner gate.
+
+### M1. Close the native evidence-to-review workflow
+
+- Goal: finish the two unchecked steps in the evidence/research plan and remove remaining authorization inconsistencies.
+- Files / systems: research API context validation, Swift accessibility identifiers/state, native UI automation, isolated Application Support runtime, PostgreSQL, authenticated UDS.
+- Changes: centralize tenant/workspace validation across research endpoints; add an automated native restart/review/idempotency scenario where platform tooling permits; exercise the literal rationale and Approve/Reject controls.
+- Verification: focused red-green API tests; Swift tests; native import-to-review run; post-decision relaunch; one decision row; engine/app logs clean.
+- Expected result: the native application, not only the API, proves the durable cited-review contract.
+
+### M2. Accessibility, adaptation, and zero-egress closure
+
+- Goal: prove the user workflow at required sizes and assistive settings with no unexpected network destination.
+- Files / systems: SwiftUI views/tests, macOS accessibility tooling, socket/process capture, runtime logs.
+- Changes: fix any focus, label, contrast, scaling, reduced-motion, clipping, or cancellation defects; add repeatable evidence capture.
+- Verification: 860x600 and 1120x760; Light/Dark; increased contrast; reduced motion; keyboard-only; VoiceOver; strict-offline socket capture.
+- Expected result: Product/UX and native/zero-egress evidence can advance only for the paths actually exercised.
+
+### M3. Production document intelligence and retrieval qualification
+
+- Goal: qualify born-digital and scanned PDF paths, five chunkers, retrieval, reranking, abstention, injection resistance, and citation/numerical integrity.
+- Files / systems: Phase 2B-2D and Phase 3 packages, frozen corpora, parser/model governance, evaluation harness.
+- Changes: close the two Phase 2B and one Phase 2D open steps; add OCR/interrupt-resume where licensed and offline; create owner-sealed promotion inputs; calibrate thresholds and rollback policies.
+- Verification: frozen development/calibration/holdout runs; corrupted/adversarial PDFs; retrieval and citation goldens; resource and zero-egress captures.
+- Expected result: document/retrieval components receive versioned production policies or remain explicitly blocked on owner-sealed evidence.
+
+### M4. Models, evaluation, numerical integrity, and citation judges
+
+- Goal: admit production-qualified local components with calibrated deterministic-first evaluation.
+- Files / systems: model registry, evaluation datasets, promotion gates, judge calibration, report calculations and revalidation.
+- Changes: freeze labelled datasets; evaluate model/resource/license candidates; add exact numerical manifests, units/as-of checks, citation entailment calibration, OOM/load/unload recovery, and rollback.
+- Verification: leakage-controlled holdout/shadow runs with confidence intervals and hardware-class evidence.
+- Expected result: selected models/judges are production-qualified for explicit tasks, or the product fails closed with an honest unavailable state.
+
+### M5. Live multi-chain, market-data, and monitoring qualification
+
+- Goal: prove governed Bitcoin, EVM, Solana, market, governance, and protocol ingestion plus continuous monitoring/comparison.
+- Files / systems: collectors, raw envelopes, bitemporal storage, reorg/gap handling, provider policies, monitoring and native comparison UI.
+- Changes: add licensed allowlisted providers; exact raw-first capture; finality/reorg/sequence-gap recovery; bounded retries/timeouts; DuckDB/Parquet durability if retained; calibrated alert lifecycle and useful native comparison cells.
+- Verification: provider contract fixtures plus monitored canaries; outage/rate-limit/reorg/gap simulations; zero-egress allowlist proof; no trading authority.
+- Expected result: live data and monitoring criteria are proven with raw provenance and operational failure evidence.
+
+### M6. Observability, Codex, recovery, privacy, and operations
+
+- Goal: close end-to-end trace joins, qualified local Codex behavior, encrypted recovery, operator monitoring, rollback, and kill-switch evidence.
+- Files / systems: Swift-to-engine traces, Codex App Server qualification, backup/restore/Keychain, Safe Mode, integrity scrub, service logs/metrics.
+- Changes: join native actions to publication traces; qualify the real local Codex binary under deny-network; add Keychain-wrapped backup keys; prove restore, corruption, crash, and kill-switch procedures.
+- Verification: restart/crash/restore drills, trace correlation, denied-authority tests, clean log review, recovery time and integrity evidence.
+- Expected result: unattended local operation is diagnosable, recoverable, bounded, and reversible.
+
+### M7. Package, sign, notarize, and clean-machine proof
+
+- Goal: produce the exact production artifact and prove its provenance and installability.
+- Files / systems: build/package scripts, SBOM/inventory, entitlements, Apple identities/profiles, notary service, Gatekeeper, clean supported Mac.
+- Changes: build from a clean source copy; sign nested code in dependency order; notarize/staple; verify bundle immutability, SBOM, licenses, privacy metadata, zero egress, update/rollback, and download checksum.
+- Verification: `codesign`, `spctl`, `stapler`, notary log, clean-user launch, crash/restart, full native acceptance, artifact hash/provenance.
+- Expected result: package-ready, signed/notarized, and release-ready are independently proven before publication approval is requested.
+
+### M8. Final 134/20 audit and release handoff
+
+- Goal: close the ledger without unsupported inference and prepare the explicitly approved release action.
+- Files / systems: acceptance matrix, production plan, verification reports, release notes, support/privacy/security docs, final artifact.
+- Changes: independently review every criterion and evidence row; archive completed plans; remove stale claims; prepare reproducible operator and rollback handoff.
+- Verification: fresh exact-tag regression, complete release-artifact E2E, clean-machine matrix, final diff/provenance review.
+- Expected result: every criterion is Proven or explicitly excluded by owner decision; publication is the only remaining approval-gated action.
+
+## Verification
+
+- `uv sync --locked --all-packages`
+- `./script/codex_full_regression.sh`
+- `RSI_ATLAS_TEST_DATABASE_URL="$(./infra/local/postgres.sh test-url)" uv run pytest services/engine/tests/test_evidence_research_report_e2e.py -q`
+- `swift test --package-path apps/macos`
+- `swift build --package-path apps/macos --product RSIAtlas`
+- `uv run atlas doctor --json`
+- `./script/build_and_run.sh --release-ipc`
+- Native manual/automated scenario from `plans/active/2026-07-28-evidence-research-report.md` Steps 6-7.
+- Release gates from `docs/superpowers/plans/2026-07-19-phase-6-engineering-release.md` and current signing/notarization scripts.
+- `git diff --check`
+
+## Decision Log
+
+- 2026-08-03: Production readiness means all applicable 134 criteria and 20 evidence rows, not only the merged evidence/research slice.
+- 2026-08-03: Keep hosted CI optional for now, but retain a reproducible full local gate and do not ignore ordinary local failures.
+- 2026-08-03: Work from small vertical slices on `feat/andrzej_production_closure`; external GitHub/release actions remain separately approved.
+- 2026-08-03: Do not lower the 16 GiB swap ceiling or use a shared `/private/tmp` ancestor for release IPC evidence.
+
+## Progress Log
+
+- 2026-08-03: Completed: active goal created; `main` and PR #4 state refreshed; repository clean at `14ed561`; current doctor and 46 GiB disk headroom recorded; legacy phase/open-step inventory reviewed.
+- 2026-08-03: Completed M0 baseline: added a machine-checkable ledger covering all 134 criteria and 20 Appendix D rows, a validator bound to normative requirement text, red-green tests, and reconciled stale pre-merge wording. Every ledger entry starts `not_proven`; no production status was inferred from grouped development evidence.
+- 2026-08-03: Current: M1 authorization-boundary hardening and native evidence-to-review closure.
+- 2026-08-03: Next: add failing cross-tenant boundary tests across the remaining research endpoints, centralize validation, and rerun the research API suite.
+
+## Rollback / Recovery
+
+- If a slice fails: stop its runtime, preserve logs and isolated data root, revert only the slice's intentional commit, and keep earlier verified evidence intact.
+- Safe fallback: leave the app in Strict Offline/Safe Mode with the affected capability unavailable; never substitute an unqualified parser, model, provider, transport, or signature.
+- If disk/resource pressure blocks work: stop bounded services, remove only verified rebuildable outputs, recheck headroom/policy, and resume from the last green commit.
+- If an external gate blocks: record the exact credential/account/device/artifact requirement and continue independent local milestones; do not mark the goal complete.
