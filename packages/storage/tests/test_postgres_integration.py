@@ -20,8 +20,14 @@ from psycopg.types.json import Jsonb
 from rsi_atlas_contracts import (
     ArtifactCommandContext,
     ArtifactIntegrityError,
+    CoverageCell,
+    CoverageStatus,
+    DataCutoffManifest,
+    RetrievalAbstention,
     ReviewAction,
     ReviewDecision,
+    data_cutoff_manifest_hash,
+    retrieval_run_id,
 )
 from rsi_atlas_storage import (
     ArtifactRepository,
@@ -33,6 +39,7 @@ from rsi_atlas_storage import (
 )
 from rsi_atlas_storage.retrieval_research_repository import (
     RetrievalResearchRepository,
+    RetrievalRunIntegrityError,
     ReviewDecisionConflictError,
 )
 
@@ -1021,6 +1028,179 @@ def test_registration_round_trip(postgres_database: PostgresDatabase, tmp_path: 
     repository.register(context=context, descriptor=descriptor)
 
     assert repository.find(context=context, artifact_id=descriptor.artifact_id) == descriptor
+
+
+def _retrieval_abstention(*, query_id: UUID) -> RetrievalAbstention:
+    recorded_at = datetime(2026, 8, 3, 12, 0, tzinfo=UTC)
+    publication_id = "publication:" + ("6" * 64)
+    index_version_id = UUID("00000000-0000-4000-8000-000000000006")
+    plan_hash = "7" * 64
+    cutoff_hash = data_cutoff_manifest_hash(
+        effective_as_of=recorded_at,
+        document_cutoff=recorded_at,
+        publication_ids=(publication_id,),
+        index_version_ids=(index_version_id,),
+        staleness_findings=(),
+    )
+    return RetrievalAbstention(
+        run_id=retrieval_run_id(
+            query_id=query_id,
+            plan_hash=plan_hash,
+            cutoff_hash=cutoff_hash,
+        ),
+        query_id=query_id,
+        plan_hash=plan_hash,
+        cutoff=DataCutoffManifest(
+            effective_as_of=recorded_at,
+            document_cutoff=recorded_at,
+            publication_ids=(publication_id,),
+            index_version_ids=(index_version_id,),
+            staleness_findings=(),
+            manifest_hash=cutoff_hash,
+        ),
+        coverage=(
+            CoverageCell(
+                requirement_id="primary_document_evidence",
+                status=CoverageStatus.MISSING,
+                detail="no matching evidence",
+            ),
+        ),
+        reason="insufficient evidence for material question",
+        recorded_at=recorded_at,
+    )
+
+
+def test_research_run_payload_is_database_immutable(
+    postgres_database: PostgresDatabase,
+) -> None:
+    context = _context()
+    result = _retrieval_abstention(query_id=uuid4())
+    RetrievalResearchRepository(postgres_database).save_run(context=context, result=result)
+
+    with (
+        pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState, match="append-only"),
+        postgres_database.connect() as connection,
+    ):
+        connection.execute(
+            """
+            UPDATE atlas_research.research_runs
+            SET payload = %s
+            WHERE tenant_id = %s AND workspace_id = %s AND run_id = %s
+            """,
+            (
+                Jsonb({"outcome": "tampered"}),
+                context.tenant_id,
+                context.workspace_id,
+                result.run_id,
+            ),
+        )
+
+
+def test_research_artifact_tables_install_append_only_triggers(
+    postgres_database: PostgresDatabase,
+) -> None:
+    with postgres_database.connect(autocommit=True) as connection:
+        rows = connection.execute(
+            """
+            SELECT relation.relname, trigger.tgname
+            FROM pg_trigger AS trigger
+            JOIN pg_class AS relation ON relation.oid = trigger.tgrelid
+            JOIN pg_namespace AS namespace ON namespace.oid = relation.relnamespace
+            WHERE namespace.nspname = 'atlas_research'
+              AND relation.relname IN ('research_runs', 'report_drafts', 'review_decisions')
+              AND NOT trigger.tgisinternal
+            """
+        ).fetchall()
+
+    expected = {
+        ("research_runs", "research_runs_are_append_only"),
+        ("research_runs", "research_runs_reject_truncate"),
+        ("report_drafts", "report_drafts_are_append_only"),
+        ("report_drafts", "report_drafts_reject_truncate"),
+        ("review_decisions", "review_decisions_are_append_only"),
+        ("review_decisions", "review_decisions_reject_truncate"),
+    }
+    assert expected <= {(str(row[0]), str(row[1])) for row in rows}
+
+
+def test_exact_replay_returns_typed_stored_result_with_workspace_isolation(
+    postgres_database: PostgresDatabase,
+) -> None:
+    context = _context()
+    result = _retrieval_abstention(query_id=uuid4())
+    repository = RetrievalResearchRepository(postgres_database)
+    repository.save_run(context=context, result=result)
+
+    assert repository.replay_exact(context=context, run_id=result.run_id) == result
+
+    other_workspace = context.model_copy(update={"workspace_id": uuid4()})
+    assert repository.replay_exact(context=other_workspace, run_id=result.run_id) is None
+
+
+def test_exact_replay_rejects_invalid_legacy_payload(
+    postgres_database: PostgresDatabase,
+) -> None:
+    context = _context()
+    run_id = "retrievalrun:" + ("8" * 64)
+    with postgres_database.connect() as connection:
+        connection.execute(
+            """
+            INSERT INTO atlas_research.research_runs (
+                tenant_id, workspace_id, run_id, query_id, outcome,
+                plan_hash, cutoff_hash, payload, recorded_at
+            ) VALUES (%s, %s, %s, %s, 'abstain', %s, %s, %s, %s)
+            """,
+            (
+                context.tenant_id,
+                context.workspace_id,
+                run_id,
+                uuid4(),
+                "9" * 64,
+                "a" * 64,
+                Jsonb({"outcome": "abstain", "run_id": "retrievalrun:" + ("0" * 64)}),
+                datetime(2026, 8, 3, 12, 0, tzinfo=UTC),
+            ),
+        )
+        connection.commit()
+
+    with pytest.raises(RetrievalRunIntegrityError, match="invalid"):
+        RetrievalResearchRepository(postgres_database).replay_exact(
+            context=context,
+            run_id=run_id,
+        )
+
+
+def test_exact_replay_rejects_relational_metadata_mismatch(
+    postgres_database: PostgresDatabase,
+) -> None:
+    context = _context()
+    result = _retrieval_abstention(query_id=uuid4())
+    with postgres_database.connect() as connection:
+        connection.execute(
+            """
+            INSERT INTO atlas_research.research_runs (
+                tenant_id, workspace_id, run_id, query_id, outcome,
+                plan_hash, cutoff_hash, payload, recorded_at
+            ) VALUES (%s, %s, %s, %s, 'abstain', %s, %s, %s, %s)
+            """,
+            (
+                context.tenant_id,
+                context.workspace_id,
+                result.run_id,
+                result.query_id,
+                "0" * 64,
+                result.cutoff.manifest_hash,
+                Jsonb(result.model_dump(mode="json")),
+                result.recorded_at,
+            ),
+        )
+        connection.commit()
+
+    with pytest.raises(RetrievalRunIntegrityError, match="metadata mismatch"):
+        RetrievalResearchRepository(postgres_database).replay_exact(
+            context=context,
+            run_id=result.run_id,
+        )
 
 
 def test_review_decision_is_idempotent_and_conflicting_intent_is_rejected(

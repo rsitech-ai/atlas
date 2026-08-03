@@ -183,6 +183,13 @@ class ResearchPort(Protocol):
 
     def retrieve(self, *, query: ResearchQuery) -> EvidencePacket | RetrievalAbstention: ...
 
+    def replay_exact(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        run_id: str,
+    ) -> EvidencePacket | RetrievalAbstention | None: ...
+
     def run_document_specialist(
         self,
         *,
@@ -744,6 +751,31 @@ def create_app(
             raise HTTPException(
                 status_code=503,
                 detail="Research retrieval is temporarily unavailable.",
+            ) from error
+
+    @application.get("/v1/workspaces/{workspace_id}/research/runs/{run_id}/replay")
+    async def research_replay_exact(
+        request: Request,
+        workspace_id: UUID,
+        run_id: str,
+    ) -> dict[str, object]:
+        context = _workspace_context(request, workspace_id)
+        try:
+            research = await run_in_threadpool(resolve_research)
+            result = await run_in_threadpool(
+                research.replay_exact,
+                context=context,
+                run_id=run_id,
+            )
+            if result is None:
+                raise HTTPException(status_code=404, detail="Research run was not found.")
+            return result.model_dump(mode="json")
+        except HTTPException:
+            raise
+        except Exception as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Research replay is temporarily unavailable.",
             ) from error
 
     @application.post(

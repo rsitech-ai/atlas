@@ -220,6 +220,17 @@ class FakeResearchService:
             )
         return _packet()
 
+    def replay_exact(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        run_id: str,
+    ) -> EvidencePacket | RetrievalAbstention | None:
+        packet = _packet()
+        if context.workspace_id == WORKSPACE_ID and run_id == packet.run_id:
+            return packet
+        return None
+
     def run_document_specialist(
         self,
         *,
@@ -850,6 +861,20 @@ def test_research_retrieve_and_report_routes() -> None:
     assert retrieved.status_code == 200
     assert retrieved.json()["outcome"] == "packet"
     packet = EvidencePacket.model_validate_json(dumps(retrieved.json()))
+
+    replayed = client.get(
+        f"/v1/workspaces/{WORKSPACE_ID}/research/runs/{packet.run_id}/replay",
+        headers=_headers(),
+    )
+    assert replayed.status_code == 200
+    assert EvidencePacket.model_validate_json(dumps(replayed.json())) == packet
+
+    missing_replay = client.get(
+        f"/v1/workspaces/{WORKSPACE_ID}/research/runs/retrievalrun:{'0' * 64}/replay",
+        headers=_headers(),
+    )
+    assert missing_replay.status_code == 404
+    assert missing_replay.json() == {"detail": "Research run was not found."}
 
     finding_response = client.post(
         f"/v1/workspaces/{WORKSPACE_ID}/research/specialist:document",

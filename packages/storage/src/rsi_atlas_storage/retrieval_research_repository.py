@@ -22,6 +22,10 @@ class ReviewDecisionConflictError(RuntimeError):
     """A report already has a different immutable review decision."""
 
 
+class RetrievalRunIntegrityError(RuntimeError):
+    """Stored retrieval evidence failed exact-replay validation."""
+
+
 class RetrievalResearchRepository:
     """Append-oriented persistence for Phase 3 research artifacts."""
 
@@ -72,6 +76,49 @@ class RetrievalResearchRepository:
         if row is None:
             return None
         return dict(row[0])
+
+    def replay_exact(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        run_id: str,
+    ) -> EvidencePacket | RetrievalAbstention | None:
+        command = ArtifactCommandContext.model_validate(context)
+        row = self._database.fetch_one(
+            """
+            SELECT query_id, outcome, plan_hash, cutoff_hash, recorded_at, payload
+            FROM atlas_research.research_runs
+            WHERE tenant_id = %s AND workspace_id = %s AND run_id = %s
+            """,
+            (command.tenant_id, command.workspace_id, run_id),
+        )
+        if row is None:
+            return None
+        payload = dict(row[5])
+        try:
+            outcome = payload.get("outcome")
+            if outcome == "packet":
+                result: EvidencePacket | RetrievalAbstention = EvidencePacket.model_validate_json(
+                    dumps(payload)
+                )
+            elif outcome == "abstain":
+                result = RetrievalAbstention.model_validate_json(dumps(payload))
+            else:
+                raise ValueError("stored retrieval outcome is invalid")
+        except (TypeError, ValueError) as error:
+            raise RetrievalRunIntegrityError("stored retrieval run is invalid") from error
+        if result.run_id != run_id:
+            raise RetrievalRunIntegrityError("stored retrieval run identity mismatch")
+        metadata_matches = (
+            result.query_id == row[0]
+            and result.outcome.value == row[1]
+            and result.plan_hash == row[2]
+            and result.cutoff.manifest_hash == row[3]
+            and result.recorded_at == row[4]
+        )
+        if not metadata_matches:
+            raise RetrievalRunIntegrityError("stored retrieval run metadata mismatch")
+        return result
 
     def save_report(self, *, context: ArtifactCommandContext, report: ReportDraft) -> None:
         command = ArtifactCommandContext.model_validate(context)
