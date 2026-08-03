@@ -23,7 +23,9 @@ struct RuntimePresentationTests {
             increaseContrast: false,
             useLargeText: false,
             reduceMotion: false,
-            compactWindow: false
+            compactWindow: false,
+            exitAfterLaunch: false,
+            useExternalEngine: false
         ))
         #expect(QAPresentationOptions.parse(arguments: [
             "RSIAtlas",
@@ -32,12 +34,16 @@ struct RuntimePresentationTests {
             "--qa-large-text",
             "--qa-reduce-motion",
             "--qa-compact-window",
+            "--qa-exit-after-launch",
+            "--qa-external-engine",
         ]) == QAPresentationOptions(
             forceLight: true,
             increaseContrast: true,
             useLargeText: true,
             reduceMotion: true,
-            compactWindow: true
+            compactWindow: true,
+            exitAfterLaunch: true,
+            useExternalEngine: true
         ))
     }
 

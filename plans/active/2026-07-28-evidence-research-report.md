@@ -818,12 +818,14 @@ With the bounded fixture:
 
 Exercise:
 
-- 860×600 and 1120×760 windows;
-- light, dark, increased contrast, and reduced motion;
-- keyboard traversal through evidence, question, start, citations, rationale, and decision;
-- VoiceOver labels for every pane/action;
-- engine/app logs after import, research, restart, and decision;
-- zero-egress verifier or equivalent process/socket capture proving no external destination.
+- [ ] 860×600 and 1120×760 windows;
+- [ ] light, dark, increased contrast, and reduced motion;
+- [ ] keyboard traversal through evidence, question, start, citations, rationale, and decision;
+- [ ] VoiceOver labels for every pane/action;
+- [ ] engine/app logs after import, research, restart, and decision;
+- [x] development-component zero-egress verifier: external TCP/mDNS denied, exact authenticated
+  owner-private UDS allowed, and the real debug SwiftUI app exited normally. Signed-artifact proof
+  remains a separate release gate.
 
 - [x] **Step 8: Record evidence and update truth docs**
 
@@ -877,6 +879,11 @@ git commit -m "test(research): prove native cited workflow"
 - 2026-07-28: M7 automated and packaged-runtime work completed except for the final native review click and full accessibility/appearance matrix. PostgreSQL vertical proof passes; the full local gate passes with 1326 Python tests plus 1 optional skip and 70 Swift tests. Native import, processing, explicit research preparation, discovery, restart, and persisted report rendering passed over authenticated UDS. The review contract completed idempotently with three citations and zero issues.
 - 2026-07-28: Runtime verification found and closed four defects: Evidence lacked a native chunk/index/publish bridge; the sandbox runner clobbered Uvicorn descriptor 3; Swift rejected canonical `dense_document`; and new publication paths were double-encoded. The Command Center still correctly blocks because host swap exceeds policy, and Codex Computer Use raised an unapproved macOS screen-capture permission prompt before the final native Approve click.
 - 2026-07-28: M7 implementation and regression evidence committed at `876bef9`; Steps 6–7 remain intentionally open until the native final-click and full accessibility/appearance/zero-egress runtime matrix are exercised under a healthy resource policy.
+- 2026-08-03: The real zero-egress attempt exposed Uvicorn's `0666` socket creation. Atlas now
+  pre-binds and verifies a `0600` release UDS before passing its descriptor to Uvicorn. The exact
+  debug app passed the offline sandbox using debug-only external-engine and timed-exit arguments;
+  external TCP and mDNS were denied and only the exact UDS was allowed. Step 7 remains open for
+  literal UI/accessibility/appearance and signed-artifact evidence.
 
 ## Rollback / Recovery
 

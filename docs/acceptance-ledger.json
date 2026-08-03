@@ -1695,13 +1695,14 @@
         "docs/acceptance-matrix.md",
         "packages/security/tests/test_ipc.py",
         "tests/test_wait_engine_ipc.py",
-        "docs/verification/2026-07-28-evidence-research-report-e2e.md"
+        "docs/verification/2026-07-28-evidence-research-report-e2e.md",
+        "docs/verification/2026-08-03-development-zero-egress.md"
       ],
       "automated_evidence": [
-        "IPC policy and authenticated readiness tests require Unix-domain release transport and reject missing authentication."
+        "IPC policy and authenticated readiness tests require Unix-domain release transport and reject missing authentication; server tests prove the listener is pre-bound at mode 0600 and passed by descriptor rather than Uvicorn's permissive UDS path."
       ],
       "runtime_evidence": [
-        "The 2026-08-03 production launcher reported ipc_ready mode=unix_domain status=200; the owned engine exposed only its owner-private socket during the native workflow and restart."
+        "The 2026-08-03 production launcher reported ipc_ready mode=unix_domain status=200; the owner-private socket and token were both mode 0600, and the development app zero-egress run allowed only that exact UDS while denying external TCP and mDNS."
       ],
       "artifact_evidence": [],
       "next_action": "Repeat a recorded socket/process inspection against the exact signed distribution artifact and prove no TCP listener exists.",
@@ -1712,12 +1713,19 @@
       "requirement": "Offline distribution performs no external network access.",
       "status": "not_proven",
       "evidence_refs": [
-        "docs/acceptance-matrix.md"
+        "docs/acceptance-matrix.md",
+        "infra/security/verify_zero_egress.py",
+        "packages/security/tests/test_zero_egress_verifier.py",
+        "docs/verification/2026-08-03-development-zero-egress.md"
       ],
-      "automated_evidence": [],
-      "runtime_evidence": [],
+      "automated_evidence": [
+        "The fail-closed verifier self-checks external TCP denial, mDNS denial, and exact local Unix-socket allowance before running the target executable."
+      ],
+      "runtime_evidence": [
+        "The exact 2026-08-03 debug RSIAtlas executable exited normally under the offline sandbox with external TCP and mDNS denied and only its authenticated owner-private engine socket allowed."
+      ],
       "artifact_evidence": [],
-      "next_action": "Implement or audit criterion 115, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "next_action": "Repeat the recorded zero-egress verifier against the exact signed, notarized distribution artifact and its nested runtime on a clean user account.",
       "owner_gate": null
     },
     {
