@@ -151,12 +151,18 @@
       "requirement": "Born-digital and scanned PDFs work.",
       "status": "not_proven",
       "evidence_refs": [
-        "docs/acceptance-matrix.md"
+        "docs/acceptance-matrix.md",
+        "packages/ingestion/tests/test_pdf_benchmark_corpus.py",
+        "docs/verification/2026-08-03-ingestion-qualification-audit.md"
       ],
-      "automated_evidence": [],
-      "runtime_evidence": [],
+      "automated_evidence": [
+        "The frozen PDF corpus validates born-digital, image-only, malformed, encrypted, and adversarial fixture integrity and expected routing."
+      ],
+      "runtime_evidence": [
+        "The 2026-08-03 native run processed a born-digital three-page PDF; the system-Tesseract helper is not connected to the ingestion graph, so scanned PDF support remains unproven."
+      ],
       "artifact_evidence": [],
-      "next_action": "Implement or audit criterion 11, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "next_action": "Implement governed OCR planning and worker execution, qualify image-only/scanned fixtures, and repeat in the signed native artifact.",
       "owner_gate": null
     },
     {
@@ -164,12 +170,17 @@
       "requirement": "Parser fallback is based on measured quality.",
       "status": "not_proven",
       "evidence_refs": [
-        "docs/acceptance-matrix.md"
+        "docs/acceptance-matrix.md",
+        "packages/ingestion/tests/test_parser_benchmark.py",
+        "packages/ingestion/tests/test_parser_service.py",
+        "docs/verification/2026-08-03-ingestion-qualification-audit.md"
       ],
-      "automated_evidence": [],
+      "automated_evidence": [
+        "The frozen benchmark measures pypdf, pdfminer.six, and blocked Docling outcomes; cache authorization is bound to schema, manifest, policy, parser version/source, and complete passing scores."
+      ],
       "runtime_evidence": [],
       "artifact_evidence": [],
-      "next_action": "Implement or audit criterion 12, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "next_action": "Implement the measured parser-plan/fallback graph, qualify governed Tier 1 and OCR candidates, and capture runtime plus signed-artifact evidence.",
       "owner_gate": null
     },
     {
@@ -196,12 +207,17 @@
       "requirement": "At least five chunking families are implemented; the framework supports the full strategy registry.",
       "status": "not_proven",
       "evidence_refs": [
-        "docs/acceptance-matrix.md"
+        "docs/acceptance-matrix.md",
+        "packages/ingestion/tests/test_chunkers.py",
+        "packages/ingestion/tests/test_chunk_benchmark.py",
+        "docs/verification/2026-08-03-ingestion-qualification-audit.md"
       ],
-      "automated_evidence": [],
+      "automated_evidence": [
+        "Fixed-token, recursive, page-based, parent-child, and table-aware families match frozen deterministic goldens and preserve source-element lineage."
+      ],
       "runtime_evidence": [],
       "artifact_evidence": [],
-      "next_action": "Implement or audit criterion 14, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "next_action": "Complete the normative strategy registry and prove selection, observability, rollback, and signed-artifact behavior beyond the five development families.",
       "owner_gate": null
     },
     {
@@ -209,12 +225,16 @@
       "requirement": "Parent-child and table-aware chunking are production-ready.",
       "status": "not_proven",
       "evidence_refs": [
-        "docs/acceptance-matrix.md"
+        "docs/acceptance-matrix.md",
+        "packages/ingestion/tests/test_chunk_benchmark.py",
+        "docs/verification/2026-08-03-ingestion-qualification-audit.md"
       ],
-      "automated_evidence": [],
+      "automated_evidence": [
+        "Parent-child and table-aware development goldens are deterministic and retain canonical source-element identifiers."
+      ],
       "runtime_evidence": [],
       "artifact_evidence": [],
-      "next_action": "Implement or audit criterion 15, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "next_action": "Add real-table and labelled retrieval holdouts, resource qualification, production policy selection, runtime inspection, and rollback evidence.",
       "owner_gate": null
     },
     {
@@ -309,12 +329,19 @@
       "requirement": "Parser and chunker benchmarks exist.",
       "status": "not_proven",
       "evidence_refs": [
-        "docs/acceptance-matrix.md"
+        "docs/acceptance-matrix.md",
+        "packages/ingestion/benchmarks/pdf/manifest.json",
+        "packages/ingestion/benchmarks/chunking/manifest.json",
+        "packages/ingestion/tests/test_parser_benchmark.py",
+        "packages/ingestion/tests/test_chunk_benchmark.py",
+        "docs/verification/2026-08-03-ingestion-qualification-audit.md"
       ],
-      "automated_evidence": [],
+      "automated_evidence": [
+        "Frozen parser and five-family chunking corpora pin fixtures, goldens, hashes, partitions, deterministic reruns, token preservation, and source lineage."
+      ],
       "runtime_evidence": [],
       "artifact_evidence": [],
-      "next_action": "Implement or audit criterion 22, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "next_action": "Extend benchmarks with OCR/layout, labelled retrieval outcomes, latency/memory/thermal measurements, sealed holdouts, and signed-artifact reproduction.",
       "owner_gate": null
     },
     {
