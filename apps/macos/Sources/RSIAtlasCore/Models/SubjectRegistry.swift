@@ -448,6 +448,221 @@ public struct SubjectResearchRecord: Codable, Sendable, Equatable, Identifiable 
     }
 }
 
+public enum SubjectReportOutcome: String, Codable, Sendable, Equatable {
+    case draft
+    case awaitAnalystReview = "await_analyst_review"
+    case rejected
+}
+
+public enum SubjectReviewAction: String, Codable, Sendable, Equatable {
+    case approve
+    case approveWithQualification = "approve_with_qualification"
+    case edit
+    case requestMoreEvidence = "request_more_evidence"
+    case reject
+    case markUnresolved = "mark_unresolved"
+    case supersedePreviousDecision = "supersede_previous_decision"
+
+    public var displayName: String {
+        rawValue.replacingOccurrences(of: "_", with: " ").capitalized
+    }
+}
+
+public struct SubjectClaimRecord: Codable, Sendable, Equatable, Identifiable {
+    public let schemaVersion: String
+    public let context: WorkspaceCommandContext
+    public let subjectID: String
+    public let workflowID: UUID
+    public let workflowStep: ResearchWorkflowStep
+    public let reportID: String
+    public let reportVersion: Int
+    public let reportOutcome: SubjectReportOutcome
+    public let assertionID: String
+    public let statement: String
+    public let isInterpretation: Bool
+    public let confidence: Double
+    public let supportingChunkIDs: [String]
+    public let directSupportCitationIDs: [String]
+    public let contradictoryChunkIDs: [String]
+    public let contradictionCitationIDs: [String]
+    public let reviewAction: SubjectReviewAction?
+    public let recordedAt: Date
+
+    public var id: String { "\(workflowID.uuidString.lowercased()):\(reportID):\(assertionID)" }
+
+    private enum CodingKeys: String, CodingKey, CaseIterable {
+        case schemaVersion = "schema_version"
+        case context
+        case subjectID = "subject_id"
+        case workflowID = "workflow_id"
+        case workflowStep = "workflow_step"
+        case reportID = "report_id"
+        case reportVersion = "report_version"
+        case reportOutcome = "report_outcome"
+        case assertionID = "assertion_id"
+        case statement
+        case isInterpretation = "is_interpretation"
+        case confidence
+        case supportingChunkIDs = "supporting_chunk_ids"
+        case directSupportCitationIDs = "direct_support_citation_ids"
+        case contradictoryChunkIDs = "contradictory_chunk_ids"
+        case contradictionCitationIDs = "contradiction_citation_ids"
+        case reviewAction = "review_action"
+        case recordedAt = "recorded_at"
+    }
+
+    public init(from decoder: Decoder) throws {
+        try decoder.rejectUnknownKeys(allowed: CodingKeys.self)
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try container.decode(String.self, forKey: .schemaVersion)
+        context = try container.decode(WorkspaceCommandContext.self, forKey: .context)
+        subjectID = try container.decode(String.self, forKey: .subjectID)
+        workflowID = try container.decode(UUID.self, forKey: .workflowID)
+        workflowStep = try container.decode(ResearchWorkflowStep.self, forKey: .workflowStep)
+        reportID = try container.decode(String.self, forKey: .reportID)
+        reportVersion = try container.decode(Int.self, forKey: .reportVersion)
+        reportOutcome = try container.decode(SubjectReportOutcome.self, forKey: .reportOutcome)
+        assertionID = try container.decode(String.self, forKey: .assertionID)
+        statement = try container.decode(String.self, forKey: .statement)
+        isInterpretation = try container.decode(Bool.self, forKey: .isInterpretation)
+        confidence = try container.decode(Double.self, forKey: .confidence)
+        supportingChunkIDs = try container.decode([String].self, forKey: .supportingChunkIDs)
+        directSupportCitationIDs = try container.decode(
+            [String].self,
+            forKey: .directSupportCitationIDs
+        )
+        contradictoryChunkIDs = try container.decode([String].self, forKey: .contradictoryChunkIDs)
+        contradictionCitationIDs = try container.decode(
+            [String].self,
+            forKey: .contradictionCitationIDs
+        )
+        reviewAction = try container.decodeIfPresent(SubjectReviewAction.self, forKey: .reviewAction)
+        recordedAt = try decodeSubjectUTCDate(container, forKey: .recordedAt)
+        guard schemaVersion == "1.0.0",
+              subjectMatches(subjectID, #"^subject:[0-9a-f]{32}$"#),
+              subjectMatches(reportID, #"^report:[0-9a-f]{64}$"#),
+              subjectMatches(assertionID, #"^assertion:[0-9a-f]{64}$"#),
+              (1 ... 10_000).contains(reportVersion),
+              subjectSafeText(statement, maximumLength: 2_000),
+              (0 ... 1).contains(confidence),
+              subjectEvidenceIDsAreValid(supportingChunkIDs, prefix: "chunk", minimum: 1, maximum: 32),
+              subjectEvidenceIDsAreValid(
+                  directSupportCitationIDs,
+                  prefix: "citation",
+                  minimum: 1,
+                  maximum: 256
+              ),
+              subjectEvidenceIDsAreValid(
+                  contradictoryChunkIDs,
+                  prefix: "chunk",
+                  minimum: 0,
+                  maximum: 32
+              ),
+              subjectEvidenceIDsAreValid(
+                  contradictionCitationIDs,
+                  prefix: "citation",
+                  minimum: 0,
+                  maximum: 256
+              )
+        else {
+            throw subjectContractError(decoder, "Subject claim record violates its contract")
+        }
+    }
+}
+
+public struct SubjectContradictionRecord: Codable, Sendable, Equatable, Identifiable {
+    public let schemaVersion: String
+    public let context: WorkspaceCommandContext
+    public let subjectID: String
+    public let workflowID: UUID
+    public let workflowStep: ResearchWorkflowStep
+    public let reportID: String
+    public let reportVersion: Int
+    public let reportOutcome: SubjectReportOutcome
+    public let assertionID: String
+    public let statement: String
+    public let isInterpretation: Bool
+    public let confidence: Double
+    public let supportingChunkIDs: [String]
+    public let contradictoryChunkIDs: [String]
+    public let contradictionCitationIDs: [String]
+    public let reviewAction: SubjectReviewAction?
+    public let recordedAt: Date
+
+    public var id: String { "\(workflowID.uuidString.lowercased()):\(reportID):\(assertionID)" }
+
+    private enum CodingKeys: String, CodingKey, CaseIterable {
+        case schemaVersion = "schema_version"
+        case context
+        case subjectID = "subject_id"
+        case workflowID = "workflow_id"
+        case workflowStep = "workflow_step"
+        case reportID = "report_id"
+        case reportVersion = "report_version"
+        case reportOutcome = "report_outcome"
+        case assertionID = "assertion_id"
+        case statement
+        case isInterpretation = "is_interpretation"
+        case confidence
+        case supportingChunkIDs = "supporting_chunk_ids"
+        case contradictoryChunkIDs = "contradictory_chunk_ids"
+        case contradictionCitationIDs = "contradiction_citation_ids"
+        case reviewAction = "review_action"
+        case recordedAt = "recorded_at"
+    }
+
+    public init(from decoder: Decoder) throws {
+        try decoder.rejectUnknownKeys(allowed: CodingKeys.self)
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try container.decode(String.self, forKey: .schemaVersion)
+        context = try container.decode(WorkspaceCommandContext.self, forKey: .context)
+        subjectID = try container.decode(String.self, forKey: .subjectID)
+        workflowID = try container.decode(UUID.self, forKey: .workflowID)
+        workflowStep = try container.decode(ResearchWorkflowStep.self, forKey: .workflowStep)
+        reportID = try container.decode(String.self, forKey: .reportID)
+        reportVersion = try container.decode(Int.self, forKey: .reportVersion)
+        reportOutcome = try container.decode(SubjectReportOutcome.self, forKey: .reportOutcome)
+        assertionID = try container.decode(String.self, forKey: .assertionID)
+        statement = try container.decode(String.self, forKey: .statement)
+        isInterpretation = try container.decode(Bool.self, forKey: .isInterpretation)
+        confidence = try container.decode(Double.self, forKey: .confidence)
+        supportingChunkIDs = try container.decode([String].self, forKey: .supportingChunkIDs)
+        contradictoryChunkIDs = try container.decode([String].self, forKey: .contradictoryChunkIDs)
+        contradictionCitationIDs = try container.decode(
+            [String].self,
+            forKey: .contradictionCitationIDs
+        )
+        reviewAction = try container.decodeIfPresent(SubjectReviewAction.self, forKey: .reviewAction)
+        recordedAt = try decodeSubjectUTCDate(container, forKey: .recordedAt)
+        guard schemaVersion == "1.0.0",
+              subjectMatches(subjectID, #"^subject:[0-9a-f]{32}$"#),
+              subjectMatches(reportID, #"^report:[0-9a-f]{64}$"#),
+              subjectMatches(assertionID, #"^assertion:[0-9a-f]{64}$"#),
+              (1 ... 10_000).contains(reportVersion),
+              subjectSafeText(statement, maximumLength: 2_000),
+              (0 ... 1).contains(confidence),
+              subjectEvidenceIDsAreValid(supportingChunkIDs, prefix: "chunk", minimum: 1, maximum: 32),
+              subjectEvidenceIDsAreValid(
+                  contradictoryChunkIDs,
+                  prefix: "chunk",
+                  minimum: 1,
+                  maximum: 32
+              ),
+              subjectEvidenceIDsAreValid(
+                  contradictionCitationIDs,
+                  prefix: "citation",
+                  minimum: 0,
+                  maximum: 256
+              )
+        else {
+            throw subjectContractError(
+                decoder,
+                "Subject contradiction record violates its contract"
+            )
+        }
+    }
+}
+
 public enum SubjectAlertSeverity: String, Codable, Sendable, Equatable {
     case recordOnly = "record_only"
     case low
@@ -808,6 +1023,22 @@ private func subjectSafeText(_ value: String, maximumLength: Int) -> Bool {
             default: false
             }
         }
+}
+
+private func subjectEvidenceIDsAreValid(
+    _ values: [String],
+    prefix: String,
+    minimum: Int,
+    maximum: Int
+) -> Bool {
+    let pattern = switch prefix {
+    case "chunk": #"^chunk:[0-9a-f]{64}$"#
+    case "citation": #"^citation:[0-9a-f]{64}$"#
+    default: "(?!)"
+    }
+    return (minimum ... maximum).contains(values.count)
+        && Set(values).count == values.count
+        && values.allSatisfy { subjectMatches($0, pattern) }
 }
 
 private func subjectNonnegativeDecimal(_ value: String) -> Bool {

@@ -34,6 +34,12 @@ struct SubjectRegistryClientTests {
             if request.url?.path.hasSuffix("/chain") == true {
                 return (subjectChainFixtureData(), try subjectResponse(for: request))
             }
+            if request.url?.path.hasSuffix("/claims") == true {
+                return (subjectClaimFixtureData(), try subjectResponse(for: request))
+            }
+            if request.url?.path.hasSuffix("/contradictions") == true {
+                return (subjectContradictionFixtureData(), try subjectResponse(for: request))
+            }
             #expect(
                 request.url?.path.hasSuffix(
                     "/subjects/subject:55555555555545558555555555555555/relationships"
@@ -74,6 +80,16 @@ struct SubjectRegistryClientTests {
             return
         }
         #expect(chain.map(\.height) == [20_000_000])
+        guard case let .available(claims) = snapshot.claims else {
+            Issue.record("Expected subject claim authority")
+            return
+        }
+        #expect(claims.map(\.statement) == ["Protocol fees increased after the upgrade."])
+        guard case let .available(contradictions) = snapshot.contradictions else {
+            Issue.record("Expected subject contradiction authority")
+            return
+        }
+        #expect(contradictions.map(\.contradictoryChunkIDs.count) == [1])
     }
 
     @Test
@@ -115,6 +131,8 @@ struct SubjectRegistryClientTests {
         #expect(snapshot.alerts == .unavailable)
         #expect(snapshot.market == .unavailable)
         #expect(snapshot.chain == .unavailable)
+        #expect(snapshot.claims == .unavailable)
+        #expect(snapshot.contradictions == .unavailable)
 
         let cancelled = SubjectRegistryClient(identity: subjectIdentity) { _ in
             throw URLError(.cancelled)

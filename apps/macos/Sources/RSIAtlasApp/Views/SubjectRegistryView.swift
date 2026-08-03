@@ -163,7 +163,9 @@ struct SubjectRegistryView: View {
                                 alerts: snapshot.alerts,
                                 research: snapshot.research,
                                 market: snapshot.market,
-                                chain: snapshot.chain
+                                chain: snapshot.chain,
+                                claims: snapshot.claims,
+                                contradictions: snapshot.contradictions
                             ),
                             id: \.self
                         ) { authority in
@@ -348,6 +350,10 @@ struct SubjectRegistryView: View {
             marketCard(snapshot.market)
         case .chain:
             chainCard(snapshot.chain)
+        case .claims:
+            claimsCard(snapshot.claims)
+        case .contradictions:
+            contradictionsCard(snapshot.contradictions)
         }
     }
 
@@ -539,6 +545,89 @@ struct SubjectRegistryView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("subjects.category.chain")
+    }
+
+    private func claimsCard(_ evidence: SubjectClaimEvidence) -> some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 7) {
+                Label("Claims", systemImage: "quote.bubble")
+                    .font(.headline)
+                Text(SubjectClaimPresentation.value(for: evidence))
+                    .font(.title3.weight(.semibold))
+                Text(SubjectClaimPresentation.detail(for: evidence))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                if case let .available(records) = evidence {
+                    ForEach(records) { record in
+                        Divider()
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(record.statement)
+                                .font(.body.weight(.medium))
+                            Text(
+                                "\(record.isInterpretation ? "Interpretation" : "Factual assertion") · \(record.confidence.formatted(.percent.precision(.fractionLength(0)))) confidence"
+                            )
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            Text(
+                                "\(record.supportingChunkIDs.count) supporting chunks · \(record.contradictoryChunkIDs.count) contradictory chunks"
+                            )
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            Text(SubjectClaimPresentation.state(for: record))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Text("\(record.assertionID) · \(record.reportID) · v\(record.reportVersion)")
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                                .textSelection(.enabled)
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("subjects.category.claims")
+    }
+
+    private func contradictionsCard(_ evidence: SubjectContradictionEvidence) -> some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 7) {
+                Label("Contradictions", systemImage: "arrow.left.arrow.right")
+                    .font(.headline)
+                Text(SubjectContradictionPresentation.value(for: evidence))
+                    .font(.title3.weight(.semibold))
+                Text(SubjectContradictionPresentation.detail(for: evidence))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                if case let .available(records) = evidence {
+                    ForEach(records) { record in
+                        Divider()
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(record.statement)
+                                .font(.body.weight(.medium))
+                            Text(
+                                "\(record.contradictoryChunkIDs.count) contradictory chunks · \(record.contradictionCitationIDs.count) contradiction citations"
+                            )
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            Text(SubjectContradictionPresentation.state(for: record))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Text("\(record.assertionID) · \(record.reportID) · v\(record.reportVersion)")
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                                .textSelection(.enabled)
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("subjects.category.contradictions")
     }
 
     private var isRefreshing: Bool {

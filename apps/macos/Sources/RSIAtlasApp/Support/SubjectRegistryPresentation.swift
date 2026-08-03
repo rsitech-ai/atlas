@@ -24,8 +24,6 @@ struct SubjectDossierCategoryPresentation: Equatable {
         card("Governance", "person.3.sequence", "governance"),
         card("Treasury", "building.columns", "treasury"),
         card("Development", "hammer", "development"),
-        card("Claims", "quote.bubble", "claims"),
-        card("Contradictions", "arrow.left.arrow.right", "contradictions"),
     ]
 
     private static func card(_ title: String, _ systemImage: String, _ identifier: String) -> Self {
@@ -44,18 +42,24 @@ enum SubjectDynamicAuthorityPresentation: String, CaseIterable, Equatable {
     case research
     case market
     case chain
+    case claims
+    case contradictions
 
     static func ordered(
         alerts: SubjectAlertEvidence,
         research: SubjectResearchEvidence,
         market: SubjectMarketEvidence,
-        chain: SubjectChainEvidence
+        chain: SubjectChainEvidence,
+        claims: SubjectClaimEvidence,
+        contradictions: SubjectContradictionEvidence
     ) -> [Self] {
         let entries: [(Self, Bool)] = [
             (.alerts, alerts.hasAvailableRecords),
             (.research, research.hasAvailableRecords),
             (.market, market.hasAvailableRecords),
             (.chain, chain.hasAvailableRecords),
+            (.claims, claims.hasAvailableRecords),
+            (.contradictions, contradictions.hasAvailableRecords),
         ]
         return entries.filter(\.1).map(\.0) + entries.filter { !$0.1 }.map(\.0)
     }
@@ -83,6 +87,20 @@ private extension SubjectMarketEvidence {
 }
 
 private extension SubjectChainEvidence {
+    var hasAvailableRecords: Bool {
+        guard case let .available(records) = self else { return false }
+        return !records.isEmpty
+    }
+}
+
+private extension SubjectClaimEvidence {
+    var hasAvailableRecords: Bool {
+        guard case let .available(records) = self else { return false }
+        return !records.isEmpty
+    }
+}
+
+private extension SubjectContradictionEvidence {
     var hasAvailableRecords: Bool {
         guard case let .available(records) = self else { return false }
         return !records.isEmpty
@@ -252,5 +270,67 @@ enum SubjectChainPresentation {
         case .unavailable:
             "Subject-linked chain authority could not be loaded."
         }
+    }
+}
+
+enum SubjectClaimPresentation {
+    static func value(for evidence: SubjectClaimEvidence) -> String {
+        switch evidence {
+        case .empty:
+            "No linked claims"
+        case let .available(records):
+            records.count == 1 ? "1 report assertion" : "\(records.count) report assertions"
+        case .unavailable:
+            "Unavailable"
+        }
+    }
+
+    static func detail(for evidence: SubjectClaimEvidence) -> String {
+        switch evidence {
+        case .empty:
+            "No durable report assertion is bound to this canonical subject."
+        case .available:
+            "Atomic report assertions with exact evidence and workflow/review state."
+        case .unavailable:
+            "Subject-linked claim authority could not be loaded."
+        }
+    }
+
+    static func state(for record: SubjectClaimRecord) -> String {
+        if let reviewAction = record.reviewAction {
+            return "Review: \(reviewAction.displayName)"
+        }
+        return "Workflow: \(SubjectResearchPresentation.step(record.workflowStep))"
+    }
+}
+
+enum SubjectContradictionPresentation {
+    static func value(for evidence: SubjectContradictionEvidence) -> String {
+        switch evidence {
+        case .empty:
+            "No explicit contradictions"
+        case let .available(records):
+            records.count == 1 ? "1 conflicted assertion" : "\(records.count) conflicted assertions"
+        case .unavailable:
+            "Unavailable"
+        }
+    }
+
+    static func detail(for evidence: SubjectContradictionEvidence) -> String {
+        switch evidence {
+        case .empty:
+            "No assertion carries explicit contradictory evidence."
+        case .available:
+            "Assertions carrying explicit contradictory evidence; classification is not inferred."
+        case .unavailable:
+            "Subject-linked contradiction authority could not be loaded."
+        }
+    }
+
+    static func state(for record: SubjectContradictionRecord) -> String {
+        if let reviewAction = record.reviewAction {
+            return "Review: \(reviewAction.displayName)"
+        }
+        return "Workflow: \(SubjectResearchPresentation.step(record.workflowStep))"
     }
 }

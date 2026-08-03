@@ -7,13 +7,18 @@ from rsi_atlas_collectors import import_fixture
 from rsi_atlas_contracts import (
     AlertLifecycle,
     ArtifactCommandContext,
+    CitationRole,
     MaterialityOutcome,
+    ReportPublicationOutcome,
+    ReviewAction,
     SubjectObservationAuthority,
     build_subject_observation_binding,
 )
 from rsi_atlas_engine.subject_projection import (
     build_subject_alert_projection,
     build_subject_chain_projection,
+    build_subject_claim_projection,
+    build_subject_contradiction_projection,
     build_subject_market_projection,
     build_subject_research_projection,
 )
@@ -99,6 +104,67 @@ def _alert_binding(
     )
 
 
+def _report_authority(
+    *,
+    subject_ids: tuple[str, ...] = (SUBJECT_ID,),
+    contradictory_chunk_ids: tuple[str, ...] = ("chunk:" + ("c" * 64),),
+    context: ArtifactCommandContext | None = None,
+) -> SimpleNamespace:
+    recorded_context = context or _context()
+    report_id = "report:" + ("d" * 64)
+    assertion_id = "assertion:" + ("a" * 64)
+    support_chunk_id = "chunk:" + ("b" * 64)
+    citations = [
+        SimpleNamespace(
+            citation_id="citation:" + ("e" * 64),
+            assertion_id=assertion_id,
+            chunk_id=support_chunk_id,
+            role=CitationRole.DIRECT_SUPPORT,
+        )
+    ]
+    if contradictory_chunk_ids:
+        citations.append(
+            SimpleNamespace(
+                citation_id="citation:" + ("f" * 64),
+                assertion_id=assertion_id,
+                chunk_id=contradictory_chunk_ids[0],
+                role=CitationRole.CONTRADICTION,
+            )
+        )
+    return SimpleNamespace(
+        checkpoint=SimpleNamespace(
+            workflow_id=UUID("40000000-0000-4000-8000-000000000009"),
+            step=WorkflowStep.COMPLETED,
+            report_id=report_id,
+        ),
+        query=SimpleNamespace(context=recorded_context, subject_ids=subject_ids),
+        report=SimpleNamespace(
+            context=recorded_context,
+            report_id=report_id,
+            version=3,
+            outcome=ReportPublicationOutcome.AWAIT_ANALYST_REVIEW,
+            recorded_at=NOW,
+            assertions=(
+                SimpleNamespace(
+                    assertion_id=assertion_id,
+                    statement="Protocol fees increased after the upgrade.",
+                    subject_ids=subject_ids,
+                    supporting_chunk_ids=(support_chunk_id,),
+                    contradictory_chunk_ids=contradictory_chunk_ids,
+                    is_interpretation=False,
+                    confidence=0.8,
+                ),
+            ),
+            citations=tuple(citations),
+        ),
+        review=SimpleNamespace(
+            context=recorded_context,
+            report_id=report_id,
+            action=ReviewAction.APPROVE_WITH_QUALIFICATION,
+        ),
+    )
+
+
 def test_subject_research_projection_filters_exact_canonical_scope() -> None:
     matching_id = UUID("40000000-0000-4000-8000-000000000001")
     recorded_context = _context(actor_id=UUID("10000000-0000-4000-8000-000000000099"))
@@ -164,6 +230,90 @@ def test_subject_alert_projection_filters_exact_canonical_scope() -> None:
         "change_summary": "Price crossed the configured threshold.",
         "affected_report_ids": ["report:" + ("c" * 64)],
     }
+
+
+def test_subject_claim_and_contradiction_projections_retain_exact_evidence_and_review() -> None:
+    authority = _report_authority()
+
+    claims = build_subject_claim_projection(
+        context=_context(),
+        subject_id=SUBJECT_ID,
+        reports=(
+            _report_authority(subject_ids=(OTHER_SUBJECT_ID,)),
+            authority,
+        ),
+    )
+    contradictions = build_subject_contradiction_projection(
+        context=_context(),
+        subject_id=SUBJECT_ID,
+        reports=(authority,),
+    )
+
+    assert len(claims) == 1
+    assert claims[0].model_dump(mode="json") == {
+        "schema_version": "1.0.0",
+        "context": _context().model_dump(mode="json"),
+        "subject_id": SUBJECT_ID,
+        "workflow_id": "40000000-0000-4000-8000-000000000009",
+        "workflow_step": "completed",
+        "report_id": "report:" + ("d" * 64),
+        "report_version": 3,
+        "report_outcome": "await_analyst_review",
+        "assertion_id": "assertion:" + ("a" * 64),
+        "statement": "Protocol fees increased after the upgrade.",
+        "is_interpretation": False,
+        "confidence": 0.8,
+        "supporting_chunk_ids": ["chunk:" + ("b" * 64)],
+        "direct_support_citation_ids": ["citation:" + ("e" * 64)],
+        "contradictory_chunk_ids": ["chunk:" + ("c" * 64)],
+        "contradiction_citation_ids": ["citation:" + ("f" * 64)],
+        "review_action": "approve_with_qualification",
+        "recorded_at": "2026-08-03T20:00:00Z",
+    }
+    assert len(contradictions) == 1
+    assert contradictions[0].assertion_id == claims[0].assertion_id
+    assert contradictions[0].contradictory_chunk_ids == ("chunk:" + ("c" * 64),)
+    assert contradictions[0].contradiction_citation_ids == ("citation:" + ("f" * 64),)
+
+
+def test_subject_contradictions_require_exact_conflict_evidence() -> None:
+    no_conflict = _report_authority(contradictory_chunk_ids=())
+    assert (
+        build_subject_contradiction_projection(
+            context=_context(),
+            subject_id=SUBJECT_ID,
+            reports=(no_conflict,),
+        )
+        == ()
+    )
+
+    mismatched = _report_authority()
+    mismatched.report.citations[1].chunk_id = "chunk:" + ("9" * 64)
+    with pytest.raises(ValueError, match="contradiction citation"):
+        build_subject_claim_projection(
+            context=_context(),
+            subject_id=SUBJECT_ID,
+            reports=(mismatched,),
+        )
+
+
+def test_subject_claims_preserve_same_assertion_across_distinct_report_graphs() -> None:
+    first = _report_authority()
+    second = _report_authority()
+    second.checkpoint.workflow_id = UUID("40000000-0000-4000-8000-000000000010")
+    second.checkpoint.report_id = "report:" + ("9" * 64)
+    second.report.report_id = second.checkpoint.report_id
+    second.review.report_id = second.checkpoint.report_id
+
+    claims = build_subject_claim_projection(
+        context=_context(),
+        subject_id=SUBJECT_ID,
+        reports=(first, second),
+    )
+
+    assert len(claims) == 2
+    assert claims[0].assertion_id == claims[1].assertion_id
+    assert claims[0].workflow_id != claims[1].workflow_id
 
 
 def test_subject_market_projection_preserves_exact_decimal_market_values() -> None:

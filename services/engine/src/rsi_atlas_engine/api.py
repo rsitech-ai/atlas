@@ -118,10 +118,14 @@ from rsi_atlas_engine.safe_mode import (
 from rsi_atlas_engine.subject_projection import (
     SubjectAlertProjection,
     SubjectChainProjection,
+    SubjectClaimProjection,
+    SubjectContradictionProjection,
     SubjectMarketProjection,
     SubjectResearchProjection,
     build_subject_alert_projection,
     build_subject_chain_projection,
+    build_subject_claim_projection,
+    build_subject_contradiction_projection,
     build_subject_market_projection,
     build_subject_research_projection,
 )
@@ -304,6 +308,14 @@ class ResearchPort(Protocol):
         context: ArtifactCommandContext,
         limit: int = 50,
         subject_id: str | None = None,
+    ) -> list[Any]: ...
+
+    def list_subject_report_authority(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        subject_id: str,
+        limit: int = 200,
     ) -> list[Any]: ...
 
     def submit_workflow_repair_candidate(
@@ -844,6 +856,90 @@ def create_app(
             raise HTTPException(
                 status_code=503,
                 detail="Subject research authority is temporarily unavailable.",
+            ) from error
+
+    @application.get(
+        "/v1/workspaces/{workspace_id}/subjects/{subject_id}/claims",
+        response_model=list[SubjectClaimProjection],
+    )
+    async def list_subject_claims(
+        request: Request,
+        workspace_id: UUID,
+        subject_id: str,
+        limit: int = Query(default=200, ge=1, le=200),
+    ) -> tuple[SubjectClaimProjection, ...]:
+        if _SUBJECT_ID_PATTERN.fullmatch(subject_id) is None:
+            raise HTTPException(status_code=422, detail="Subject identifier is invalid.")
+        context = _workspace_context(request, workspace_id)
+        try:
+            subjects = await run_in_threadpool(resolve_subjects)
+            subject = await run_in_threadpool(
+                subjects.get_subject,
+                context=context,
+                subject_id=subject_id,
+            )
+            if subject is None:
+                raise HTTPException(status_code=404, detail="Subject was not found.")
+            research = await run_in_threadpool(resolve_research)
+            reports = await run_in_threadpool(
+                research.list_subject_report_authority,
+                context=context,
+                subject_id=subject_id,
+                limit=limit,
+            )
+            return build_subject_claim_projection(
+                context=context,
+                subject_id=subject_id,
+                reports=reports,
+            )
+        except HTTPException:
+            raise
+        except Exception as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Subject claims authority is temporarily unavailable.",
+            ) from error
+
+    @application.get(
+        "/v1/workspaces/{workspace_id}/subjects/{subject_id}/contradictions",
+        response_model=list[SubjectContradictionProjection],
+    )
+    async def list_subject_contradictions(
+        request: Request,
+        workspace_id: UUID,
+        subject_id: str,
+        limit: int = Query(default=200, ge=1, le=200),
+    ) -> tuple[SubjectContradictionProjection, ...]:
+        if _SUBJECT_ID_PATTERN.fullmatch(subject_id) is None:
+            raise HTTPException(status_code=422, detail="Subject identifier is invalid.")
+        context = _workspace_context(request, workspace_id)
+        try:
+            subjects = await run_in_threadpool(resolve_subjects)
+            subject = await run_in_threadpool(
+                subjects.get_subject,
+                context=context,
+                subject_id=subject_id,
+            )
+            if subject is None:
+                raise HTTPException(status_code=404, detail="Subject was not found.")
+            research = await run_in_threadpool(resolve_research)
+            reports = await run_in_threadpool(
+                research.list_subject_report_authority,
+                context=context,
+                subject_id=subject_id,
+                limit=limit,
+            )
+            return build_subject_contradiction_projection(
+                context=context,
+                subject_id=subject_id,
+                reports=reports,
+            )
+        except HTTPException:
+            raise
+        except Exception as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Subject contradiction authority is temporarily unavailable.",
             ) from error
 
     @application.post(

@@ -20,6 +20,9 @@ from rsi_atlas_contracts import (
     ReportDraft,
     ReportRepairFailureKind,
     ResearchQuery,
+    ResolutionDecision,
+    SubjectType,
+    build_subject_record,
     citation_binding_id,
     report_draft_id,
 )
@@ -28,6 +31,7 @@ from rsi_atlas_engine.ingestion import DocumentIngestionServices
 from rsi_atlas_engine.research import ResearchFacade, ResearchServices
 from rsi_atlas_engine.safe_mode import runtime_safe_mode
 from rsi_atlas_research.workflow import ReportValidationFailure, workflow_id_for_query
+from rsi_atlas_storage import SubjectRepository
 
 RECORDED_AT = datetime(2026, 7, 28, 12, 0, tzinfo=UTC)
 
@@ -169,9 +173,26 @@ def test_evidence_to_cited_report_survives_facade_restart_and_one_review(
             lineage_titles=("Protocol evidence review",),
         ),  # type: ignore[arg-type]
     )
+    subject = build_subject_record(
+        context=context,
+        subject_uuid=uuid4(),
+        subject_type=SubjectType.PROTOCOL,
+        canonical_name="RSI Network",
+        aliases=("RSI",),
+        external_identifiers=(),
+        chain_identifiers=(),
+        valid_from=RECORDED_AT,
+        resolution_decision=ResolutionDecision.ANALYST_CONFIRMED,
+        resolution_confidence=1.0,
+        resolution_evidence_refs=("sha256:" + ("a" * 64),),
+        recorded_at=RECORDED_AT,
+    )
+    subjects = SubjectRepository(first_services.database)
+    subjects.save_subject(subject=subject)
     first_client = TestClient(
         create_app(
             research_service=ResearchFacade(first_services),
+            subject_service=subjects,
             require_ipc_auth=False,
         )
     )
@@ -191,6 +212,7 @@ def test_evidence_to_cited_report_survives_facade_restart_and_one_review(
         context=context,
         text="What does the protocol evidence explain?",
         query_family=QueryFamily.NARRATIVE_EXPLANATION,
+        subject_ids=(subject.subject_id,),
         document_version_ids=(selected["document_version_id"],),
         chunk_set_ids=(selected["chunk_sets"][0]["chunk_set_id"],),
         as_of=datetime.now(UTC),
@@ -326,6 +348,7 @@ def test_evidence_to_cited_report_survives_facade_restart_and_one_review(
     restarted_client = TestClient(
         create_app(
             research_service=ResearchFacade(restarted_services),
+            subject_service=SubjectRepository(restarted_services.database),
             require_ipc_auth=False,
         )
     )
@@ -371,6 +394,21 @@ def test_evidence_to_cited_report_survives_facade_restart_and_one_review(
     assert completed_detail["checkpoint"]["step"] == "completed"
     assert completed_detail["review"]["decision_id"] == str(decision_id)
     assert completed_detail["review"]["action"] == "approve"
+    claims = restarted_client.get(
+        f"/v1/workspaces/{context.workspace_id}/subjects/{subject.subject_id}/claims",
+        headers=headers,
+    )
+    contradictions = restarted_client.get(
+        f"/v1/workspaces/{context.workspace_id}/subjects/{subject.subject_id}/contradictions",
+        headers=headers,
+    )
+    assert claims.status_code == 200, claims.text
+    assert len(claims.json()) == 1
+    assert claims.json()[0]["review_action"] == "approve"
+    assert claims.json()[0]["subject_id"] == subject.subject_id
+    assert claims.json()[0]["direct_support_citation_ids"]
+    assert contradictions.status_code == 200, contradictions.text
+    assert contradictions.json() == []
     report_id = completed_detail["report"]["report_id"]
     assert (
         len(

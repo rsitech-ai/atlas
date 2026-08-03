@@ -15,12 +15,10 @@ struct SubjectRegistryPresentationTests {
             "Governance",
             "Treasury",
             "Development",
-            "Claims",
-            "Contradictions",
         ])
         #expect(cards.allSatisfy { $0.value == "Unavailable" })
         #expect(cards.allSatisfy { $0.detail.contains("not connected") })
-        #expect(Set(cards.map(\.accessibilityIdentifier)).count == 7)
+        #expect(Set(cards.map(\.accessibilityIdentifier)).count == 5)
     }
 
     @Test
@@ -107,6 +105,12 @@ struct SubjectRegistryPresentationTests {
             SubjectChainPresentation.value(for: .empty) == "No linked chain observations"
         )
         #expect(SubjectChainPresentation.value(for: .unavailable) == "Unavailable")
+        #expect(SubjectClaimPresentation.value(for: .empty) == "No linked claims")
+        #expect(SubjectClaimPresentation.value(for: .unavailable) == "Unavailable")
+        #expect(
+            SubjectContradictionPresentation.value(for: .empty) == "No explicit contradictions"
+        )
+        #expect(SubjectContradictionPresentation.value(for: .unavailable) == "Unavailable")
     }
 
     @Test
@@ -124,10 +128,12 @@ struct SubjectRegistryPresentationTests {
             alerts: .available(alerts),
             research: .empty,
             market: .available(market),
-            chain: .unavailable
+            chain: .unavailable,
+            claims: .empty,
+            contradictions: .unavailable
         )
 
-        #expect(order == [.alerts, .market, .research, .chain])
+        #expect(order == [.alerts, .market, .research, .chain, .claims, .contradictions])
     }
 }
 

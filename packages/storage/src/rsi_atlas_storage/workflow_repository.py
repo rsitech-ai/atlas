@@ -292,5 +292,55 @@ class WorkflowRepository:
             for row in rows
         ]
 
+    def list_subject_report_authority(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        subject_id: str,
+        limit: int = 200,
+    ) -> list[dict[str, Any]]:
+        """List current workflow report graphs and their one immutable review."""
+
+        command = ArtifactCommandContext.model_validate(context)
+        if re.fullmatch(r"subject:[0-9a-f]{32}", subject_id) is None:
+            raise ValueError("subject_id is invalid")
+        bound = max(1, min(limit, 201))
+        with self._database.connect(autocommit=True) as connection:
+            rows = connection.execute(
+                """
+                SELECT attempts.workflow_id, attempts.checkpoint,
+                       attempts.query_payload, attempts.report_payload,
+                       reviews.payload, attempts.updated_at
+                FROM atlas_research.research_workflow_attempts AS attempts
+                LEFT JOIN atlas_research.review_decisions AS reviews
+                  ON reviews.tenant_id = attempts.tenant_id
+                 AND reviews.workspace_id = attempts.workspace_id
+                 AND reviews.report_id = attempts.report_id
+                WHERE attempts.tenant_id = %s
+                  AND attempts.workspace_id = %s
+                  AND attempts.query_payload @> %s
+                  AND attempts.report_payload IS NOT NULL
+                ORDER BY attempts.updated_at DESC
+                LIMIT %s
+                """,
+                (
+                    command.tenant_id,
+                    command.workspace_id,
+                    Jsonb({"subject_ids": [subject_id]}),
+                    bound,
+                ),
+            ).fetchall()
+        return [
+            {
+                "workflow_id": row[0],
+                "checkpoint": dict(row[1]),
+                "query_payload": dict(row[2]),
+                "report_payload": dict(row[3]),
+                "review_payload": dict(row[4]) if row[4] is not None else None,
+                "updated_at": row[5],
+            }
+            for row in rows
+        ]
+
 
 __all__ = ["WorkflowRepository"]

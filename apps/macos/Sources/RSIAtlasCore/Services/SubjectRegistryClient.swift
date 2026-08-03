@@ -36,6 +36,18 @@ public enum SubjectChainEvidence: Sendable, Equatable {
     case unavailable
 }
 
+public enum SubjectClaimEvidence: Sendable, Equatable {
+    case empty
+    case available([SubjectClaimRecord])
+    case unavailable
+}
+
+public enum SubjectContradictionEvidence: Sendable, Equatable {
+    case empty
+    case available([SubjectContradictionRecord])
+    case unavailable
+}
+
 public struct SubjectRegistrySnapshot: Sendable, Equatable {
     public let subjects: [SubjectRecord]
     public let selectedSubjectID: String?
@@ -45,6 +57,8 @@ public struct SubjectRegistrySnapshot: Sendable, Equatable {
     public let alerts: SubjectAlertEvidence
     public let market: SubjectMarketEvidence
     public let chain: SubjectChainEvidence
+    public let claims: SubjectClaimEvidence
+    public let contradictions: SubjectContradictionEvidence
 
     public init(
         subjects: [SubjectRecord],
@@ -54,7 +68,9 @@ public struct SubjectRegistrySnapshot: Sendable, Equatable {
         research: SubjectResearchEvidence,
         alerts: SubjectAlertEvidence,
         market: SubjectMarketEvidence,
-        chain: SubjectChainEvidence
+        chain: SubjectChainEvidence,
+        claims: SubjectClaimEvidence,
+        contradictions: SubjectContradictionEvidence
     ) {
         self.subjects = subjects
         self.selectedSubjectID = selectedSubjectID
@@ -64,6 +80,8 @@ public struct SubjectRegistrySnapshot: Sendable, Equatable {
         self.alerts = alerts
         self.market = market
         self.chain = chain
+        self.claims = claims
+        self.contradictions = contradictions
     }
 
     public var selectedSubject: SubjectRecord? {
@@ -120,7 +138,9 @@ public struct SubjectRegistryClient: SubjectRegistryLoading {
                 research: .empty,
                 alerts: .empty,
                 market: .empty,
-                chain: .empty
+                chain: .empty,
+                claims: .empty,
+                contradictions: .empty
             )
         }
         guard subjects.allSatisfy({ scoped($0.context) }) else {
@@ -237,6 +257,40 @@ public struct SubjectRegistryClient: SubjectRegistryLoading {
         } catch {
             chain = .unavailable
         }
+        let claims: SubjectClaimEvidence
+        do {
+            let records: [SubjectClaimRecord] = try await load(
+                path: "v1/workspaces/\(workspacePath)/subjects/\(selectedID)/claims"
+            )
+            guard records.count <= 200,
+                  Set(records.map(\.id)).count == records.count,
+                  records.allSatisfy({ scoped($0.context) && $0.subjectID == selectedID })
+            else {
+                throw EngineClientError.incompatibleContract
+            }
+            claims = records.isEmpty ? .empty : .available(records)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            claims = .unavailable
+        }
+        let contradictions: SubjectContradictionEvidence
+        do {
+            let records: [SubjectContradictionRecord] = try await load(
+                path: "v1/workspaces/\(workspacePath)/subjects/\(selectedID)/contradictions"
+            )
+            guard records.count <= 200,
+                  Set(records.map(\.id)).count == records.count,
+                  records.allSatisfy({ scoped($0.context) && $0.subjectID == selectedID })
+            else {
+                throw EngineClientError.incompatibleContract
+            }
+            contradictions = records.isEmpty ? .empty : .available(records)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            contradictions = .unavailable
+        }
         return SubjectRegistrySnapshot(
             subjects: subjects,
             selectedSubjectID: selectedID,
@@ -245,7 +299,9 @@ public struct SubjectRegistryClient: SubjectRegistryLoading {
             research: research,
             alerts: alerts,
             market: market,
-            chain: chain
+            chain: chain,
+            claims: claims,
+            contradictions: contradictions
         )
     }
 
