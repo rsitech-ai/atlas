@@ -7,8 +7,11 @@ from typing import Protocol
 from uuid import UUID
 
 from rsi_atlas_contracts import (
+    CalculationManifest,
     EvidencePacket,
     ReportDraft,
+    ReportNumberBinding,
+    ReportNumericalValidation,
     ResearchQuery,
     RetrievalAbstention,
     RetrievalExecutionSnapshot,
@@ -24,8 +27,12 @@ from rsi_atlas_retrieval import HybridRetrievalService
 from rsi_atlas_research.assertions import AssertionBuilder
 from rsi_atlas_research.citations import CitationBinder
 from rsi_atlas_research.document_specialist import DocumentEvidenceSpecialist
+from rsi_atlas_research.numerical_reports import (
+    ReportNumericalValidator,
+    bind_cited_source_numbers,
+)
 from rsi_atlas_research.planner import validate_retrieval_plan
-from rsi_atlas_research.reports import ReportGate
+from rsi_atlas_research.reports import ReportGate, ReportGateError
 from rsi_atlas_research.specialists import ExtractiveSpecialist
 
 
@@ -40,6 +47,21 @@ class ResearchStore(Protocol):
 
     def save_review(self, *, context: object, decision: ReviewDecision) -> ReviewDecision: ...
 
+    def save_numerical_validation(
+        self,
+        *,
+        context: object,
+        validation: ReportNumericalValidation,
+        calculations: tuple[CalculationManifest, ...],
+    ) -> None: ...
+
+    def get_numerical_validation(
+        self,
+        *,
+        context: object,
+        report_id: str,
+    ) -> tuple[ReportNumericalValidation, tuple[CalculationManifest, ...]] | None: ...
+
 
 class ResearchOrchestrator:
     """Development research pipeline over hybrid retrieval."""
@@ -49,9 +71,11 @@ class ResearchOrchestrator:
         *,
         retrieval: HybridRetrievalService,
         store: ResearchStore | None = None,
+        numerical_validator: ReportNumericalValidator | None = None,
     ) -> None:
         self._retrieval = retrieval
         self._store = store
+        self._numerical_validator = numerical_validator
         self._specialist = DocumentEvidenceSpecialist()
         self._specialists: dict[SpecialistType, ExtractiveSpecialist] = {
             kind: ExtractiveSpecialist(kind)
@@ -194,6 +218,25 @@ class ResearchOrchestrator:
         decision_id: UUID | None = None,
         now: datetime | None = None,
     ) -> ReviewDecision:
+        if (
+            report.context.tenant_id != query.context.tenant_id
+            or report.context.workspace_id != query.context.workspace_id
+        ):
+            raise ReportGateError("report context does not match review context")
+        if self._store is None or self._numerical_validator is None:
+            raise ReportGateError("report review requires durable numerical validation")
+        stored = self._store.get_numerical_validation(
+            context=query.context,
+            report_id=report.report_id,
+        )
+        if stored is None:
+            raise ReportGateError("report review requires durable numerical validation")
+        validation, calculations = stored
+        self._numerical_validator.revalidate(
+            report=report,
+            validation=validation,
+            calculations=calculations,
+        )
         decision = self._reports.review(
             context=query.context,
             report=report,
@@ -202,6 +245,29 @@ class ResearchOrchestrator:
             decision_id=decision_id,
             now=now,
         )
+        return self._store.save_review(context=query.context, decision=decision)
+
+    def validate_report_numbers(
+        self,
+        *,
+        report: ReportDraft,
+        bindings: tuple[ReportNumberBinding, ...] | None = None,
+        calculations: tuple[CalculationManifest, ...] = (),
+        now: datetime | None = None,
+    ) -> ReportNumericalValidation:
+        if self._numerical_validator is None:
+            raise RuntimeError("report numerical validator is unavailable")
+        resolved_bindings = bind_cited_source_numbers(report) if bindings is None else bindings
+        validation = self._numerical_validator.validate(
+            report=report,
+            bindings=resolved_bindings,
+            calculations=calculations,
+            validated_at=now or datetime.now(UTC),
+        )
         if self._store is not None:
-            return self._store.save_review(context=query.context, decision=decision)
-        return decision
+            self._store.save_numerical_validation(
+                context=report.context,
+                validation=validation,
+                calculations=calculations,
+            )
+        return validation

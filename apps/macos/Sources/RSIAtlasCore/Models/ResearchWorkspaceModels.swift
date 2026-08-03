@@ -5,6 +5,7 @@ public enum ResearchWorkflowStep: String, Codable, Sendable, Equatable, CustomSt
     case retrieved
     case specialistDone = "specialist_done"
     case drafted
+    case numericallyValidated = "numerically_validated"
     case awaitingHuman = "awaiting_human"
     case completed
     case aborted

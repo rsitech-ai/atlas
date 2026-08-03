@@ -12,6 +12,7 @@ from rsi_atlas_contracts import (
     ReportNumberBinding,
     ReportNumberSource,
     ReportNumericalValidation,
+    report_number_binding_id,
     report_numerical_content_hash,
     report_numerical_validation_hash,
 )
@@ -39,6 +40,56 @@ def _display_value(display_text: str) -> str:
     if value in {"-0", ""}:
         return "0"
     return value
+
+
+def bind_cited_source_numbers(report: ReportDraft) -> tuple[ReportNumberBinding, ...]:
+    """Bind exact source literals when one direct-support assertion resolves unambiguously."""
+    bindings: list[ReportNumberBinding] = []
+    citation_by_assertion: dict[str, list[str]] = {}
+    for citation in report.citations:
+        if citation.role is CitationRole.DIRECT_SUPPORT:
+            citation_by_assertion.setdefault(citation.assertion_id, []).append(citation.citation_id)
+    assertion_by_id = {item.assertion_id: item for item in report.assertions}
+    for section in report.sections:
+        for match in _NUMBER_PATTERN.finditer(section.prose):
+            display_text = match.group(0)
+            candidates = {
+                citation_id
+                for assertion_id in section.assertion_ids
+                if display_text in assertion_by_id[assertion_id].statement
+                for citation_id in citation_by_assertion.get(assertion_id, ())
+            }
+            if len(candidates) != 1:
+                raise ReportNumericalValidatorError(
+                    "source number does not resolve to one direct-support citation"
+                )
+            source_id = next(iter(candidates))
+            value = _display_value(display_text)
+            unit = "percent" if display_text.endswith("%") else "source_literal"
+            binding_id = report_number_binding_id(
+                section_id=section.section_id,
+                character_start=match.start(),
+                character_end=match.end(),
+                display_text=display_text,
+                value=value,
+                unit=unit,
+                source=ReportNumberSource.CITATION,
+                source_id=source_id,
+            )
+            bindings.append(
+                ReportNumberBinding(
+                    binding_id=binding_id,
+                    section_id=section.section_id,
+                    character_start=match.start(),
+                    character_end=match.end(),
+                    display_text=display_text,
+                    value=value,
+                    unit=unit,
+                    source=ReportNumberSource.CITATION,
+                    source_id=source_id,
+                )
+            )
+    return tuple(bindings)
 
 
 class ReportNumericalValidator:
@@ -136,6 +187,26 @@ class ReportNumericalValidator:
             validation_hash=validation_hash,
             validated_at=validated_at,
         )
+
+    def revalidate(
+        self,
+        *,
+        report: ReportDraft,
+        validation: ReportNumericalValidation,
+        calculations: tuple[CalculationManifest, ...],
+    ) -> ReportNumericalValidation:
+        frozen = ReportNumericalValidation.model_validate_json(validation.model_dump_json())
+        reproduced = self.validate(
+            report=report,
+            bindings=frozen.bindings,
+            calculations=calculations,
+            validated_at=frozen.validated_at,
+        )
+        if reproduced != frozen:
+            raise ReportNumericalValidatorError(
+                "stored numerical validation does not reproduce exactly"
+            )
+        return frozen
 
     def _validate_lineage(
         self,

@@ -56,7 +56,7 @@ def test_workflow_repository_roundtrip(postgres_database: PostgresDatabase) -> N
     checkpoint = WorkflowCheckpoint(
         workflow_id=workflow_id,
         query_id=query_id,
-        step=WorkflowStep.AWAITING_HUMAN,
+        step=WorkflowStep.DRAFTED,
         report_id="report:" + ("a" * 64),
         detail="awaiting review",
         updated_at=NOW,
