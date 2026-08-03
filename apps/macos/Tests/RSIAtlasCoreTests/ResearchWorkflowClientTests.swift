@@ -6,6 +6,36 @@ import Testing
 @Suite(.serialized)
 struct ResearchWorkflowClientTests {
     @Test
+    func decodesFailedRepairReviewCheckpoint() throws {
+        let payload = Data(
+            """
+            {
+              "workflow_id": "595fbb4f-f2a2-0f28-73ed-22aa2fd3e3fa",
+              "query_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+              "step": "repair_review_required",
+              "run_id": "retrievalrun:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "report_id": "report:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "repair_task_id": "report-repair:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "repair_revalidation_id": "report-repair-revalidation:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "detail": "Second bounded repair failed; analyst disposition required",
+              "updated_at": "2026-08-03T12:00:00Z"
+            }
+            """.utf8
+        )
+
+        let checkpoint = try JSONDecoder().decode(ResearchWorkflowCheckpoint.self, from: payload)
+
+        #expect(checkpoint.step == .repairReviewRequired)
+        #expect(checkpoint.repairTaskID?.hasPrefix("report-repair:") == true)
+        #expect(
+            checkpoint.repairRevalidationID?.hasPrefix("report-repair-revalidation:") == true
+        )
+        #expect(checkpoint.numericalValidationID == nil)
+        #expect(checkpoint.citationValidationID == nil)
+        #expect(checkpoint.lineageValidationID == nil)
+    }
+
+    @Test
     func sendsTypedResearchRequestsWithoutReconstructingPersistedState() async throws {
         let recorder = ResearchRequestRecorder()
         ResearchURLProtocol.install(recorder: recorder)

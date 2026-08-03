@@ -360,7 +360,18 @@ class ResearchFacade:
             trimmed_rationale = (rationale or "").strip()
             if not trimmed_rationale or decision_id is None:
                 raise ValueError("review intent is incomplete")
-            if action not in {ReviewAction.APPROVE, ReviewAction.REJECT}:
+            is_repair_review = attempt.checkpoint.step is WorkflowStep.REPAIR_REVIEW_REQUIRED or (
+                attempt.checkpoint.step is WorkflowStep.ABORTED
+                and attempt.checkpoint.repair_task_id is not None
+                and attempt.checkpoint.repair_revalidation_id is not None
+            )
+            if is_repair_review:
+                if action not in {
+                    ReviewAction.REJECT,
+                    ReviewAction.MARK_UNRESOLVED,
+                }:
+                    raise ValueError("approval is unavailable for a failed repair candidate")
+            elif action not in {ReviewAction.APPROVE, ReviewAction.REJECT}:
                 raise ValueError("review action is unavailable")
             report = attempt.report
             if report is None or attempt.checkpoint.report_id != report.report_id:
@@ -378,7 +389,7 @@ class ResearchFacade:
                 rationale=trimmed_rationale,
                 recorded_at=now or datetime.now(UTC),
             )
-            if attempt.checkpoint.step is WorkflowStep.COMPLETED:
+            if attempt.checkpoint.step in {WorkflowStep.COMPLETED, WorkflowStep.ABORTED}:
                 existing = self._services.research_repository.get_review(
                     context=context,
                     report_id=report.report_id,
@@ -392,9 +403,12 @@ class ResearchFacade:
                         interrupted=False,
                     )
                 raise ReviewDecisionConflictError(
-                    "completed workflow has a different immutable review decision"
+                    "decided workflow has a different immutable review decision"
                 )
-            if attempt.checkpoint.step is not WorkflowStep.AWAITING_HUMAN:
+            if attempt.checkpoint.step not in {
+                WorkflowStep.AWAITING_HUMAN,
+                WorkflowStep.REPAIR_REVIEW_REQUIRED,
+            }:
                 raise RuntimeError("workflow is not awaiting this report decision")
             if action is ReviewAction.APPROVE:
                 detail = self.workflow_detail(
@@ -504,6 +518,12 @@ class ResearchFacade:
             candidate=candidate,
             now=now or datetime.now(UTC),
         )
+        if (
+            result.task.task_id != task_id
+            or result.revalidation.task_id != task_id
+            or result.revalidation.candidate_report_id != candidate.report_id
+        ):
+            raise RuntimeError("repair candidate binding mismatch")
         if result.revalidation.next_action is ReportRepairNextAction.REVIEW_REPAIRED_REPORT:
             self._bind_repaired_report_for_review(
                 context=context,
@@ -511,7 +531,54 @@ class ResearchFacade:
                 candidate=candidate,
                 now=now or datetime.now(UTC),
             )
+        elif result.revalidation.next_action is ReportRepairNextAction.REVIEW_REPEATED_FAILURE:
+            self._bind_failed_repair_for_review(
+                context=context,
+                attempt=attempt,
+                candidate=candidate,
+                task_id=result.task.task_id,
+                revalidation_id=result.revalidation.revalidation_id,
+                now=now or datetime.now(UTC),
+            )
         return result
+
+    def _bind_failed_repair_for_review(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        attempt: WorkflowAttempt,
+        candidate: ReportDraft,
+        task_id: str,
+        revalidation_id: str,
+        now: datetime,
+    ) -> None:
+        checkpoint = attempt.checkpoint.model_copy(
+            update={
+                "step": WorkflowStep.REPAIR_REVIEW_REQUIRED,
+                "report_id": candidate.report_id,
+                "numerical_validation_id": None,
+                "citation_validation_id": None,
+                "lineage_validation_id": None,
+                "repair_task_id": task_id,
+                "repair_revalidation_id": revalidation_id,
+                "detail": "Second bounded repair failed; analyst disposition required",
+                "updated_at": now,
+            }
+        )
+        PostgresWorkflowStore(
+            repository=self._services.workflow_repository,
+            context=context,
+        ).save(
+            attempt.model_copy(
+                update={
+                    "checkpoint": checkpoint,
+                    "report": candidate,
+                    "numerical_validation": None,
+                    "citation_validation": None,
+                    "lineage_validation": None,
+                }
+            )
+        )
 
     def _bind_repaired_report_for_review(
         self,

@@ -419,3 +419,24 @@ def test_direct_review_requires_and_revalidates_durable_numerical_gate() -> None
             rationale="Should remain blocked.",
             now=NOW,
         )
+
+
+def test_non_publishing_review_records_failed_candidate_without_validation() -> None:
+    report = _report(prose="Token unlocks may begin in 2027.")
+    store = _ReviewStore(None)
+    orchestrator = ResearchOrchestrator(  # type: ignore[arg-type]
+        retrieval=object(),
+        store=store,
+    )
+
+    decision = orchestrator.review_report(
+        query=SimpleNamespace(context=CONTEXT),  # type: ignore[arg-type]
+        report=report,
+        action=ReviewAction.MARK_UNRESOLVED,
+        rationale="The second bounded repair still failed citation validation.",
+        now=NOW,
+    )
+
+    assert decision.report_id == report.report_id
+    assert decision.action is ReviewAction.MARK_UNRESOLVED
+    assert store.saved_decisions == [decision]

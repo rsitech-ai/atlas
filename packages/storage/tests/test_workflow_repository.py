@@ -68,3 +68,34 @@ def test_workflow_repository_roundtrip(postgres_database: PostgresDatabase) -> N
     assert loaded.title == "Fees"
     listed = store.list(limit=10)
     assert any(item.checkpoint.workflow_id == workflow_id for item in listed)
+
+
+def test_workflow_repository_persists_failed_repair_review_checkpoint(
+    postgres_database: PostgresDatabase,
+) -> None:
+    context = _context()
+    query_id = uuid4()
+    workflow_id = workflow_id_for_query(query_id=query_id)
+    store = PostgresWorkflowStore(
+        repository=WorkflowRepository(postgres_database),
+        context=context,
+    )
+    checkpoint = WorkflowCheckpoint(
+        workflow_id=workflow_id,
+        query_id=query_id,
+        step=WorkflowStep.REPAIR_REVIEW_REQUIRED,
+        report_id="report:" + ("b" * 64),
+        repair_task_id="report-repair:" + ("c" * 64),
+        repair_revalidation_id="report-repair-revalidation:" + ("d" * 64),
+        detail="Second bounded repair failed; analyst disposition required",
+        updated_at=NOW,
+    )
+
+    store.save(WorkflowAttempt(checkpoint=checkpoint, title="Failed repair"))
+
+    loaded = store.get(workflow_id)
+    assert loaded is not None
+    assert loaded.checkpoint == checkpoint
+    assert loaded.numerical_validation is None
+    assert loaded.citation_validation is None
+    assert loaded.lineage_validation is None

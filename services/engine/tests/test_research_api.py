@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from json import dumps
 from pathlib import Path
 from threading import Event
+from types import SimpleNamespace
 from uuid import UUID
 
 import pytest
@@ -26,6 +27,7 @@ from rsi_atlas_contracts import (
     ReportDraft,
     ReportPublicationOutcome,
     ReportRepairFailureKind,
+    ReportRepairNextAction,
     ReportSection,
     ResearchAssertion,
     ResearchQuery,
@@ -1747,6 +1749,273 @@ def test_research_facade_resumes_from_persisted_inputs_and_exact_decision_intent
     assert rejected["checkpoint"]["step"] == "completed"
     assert workflow.decision is not None
     assert workflow.decision.action is ReviewAction.REJECT
+
+
+def test_research_facade_resolves_repeated_repair_failure_without_approval(
+    tmp_path: Path,
+) -> None:
+    query = ResearchQuery(
+        context=_context(),
+        query_id=QUERY_ID,
+        text="Bitcoin unlock schedule",
+        document_version_ids=(DOCUMENT_VERSION,),
+        chunk_set_ids=(CHUNK_SET_ID,),
+        as_of=NOW,
+        query_family=QueryFamily.NARRATIVE_EXPLANATION,
+        latency_budget_ms=5_000,
+        context_budget_tokens=2_048,
+    )
+    packet = _packet()
+    orchestrator = FakeResearchService()
+    finding = orchestrator.run_document_specialist(query=query, packet=packet)
+    report = orchestrator.draft_report(
+        query=query,
+        packet=packet,
+        finding=finding,
+        title="Unlock note",
+    )
+    workflow_id = workflow_id_for_query(query_id=query.query_id)
+    repair_checkpoint = WorkflowCheckpoint(
+        workflow_id=workflow_id,
+        query_id=query.query_id,
+        step=WorkflowStep.REPAIR_REVIEW_REQUIRED,
+        run_id=report.run_id,
+        report_id=report.report_id,
+        repair_task_id="report-repair:" + ("a" * 64),
+        repair_revalidation_id="report-repair-revalidation:" + ("b" * 64),
+        updated_at=NOW,
+    )
+    attempt = WorkflowAttempt(
+        checkpoint=repair_checkpoint,
+        title="Unlock note",
+        query=query,
+        packet=packet,
+        finding=finding,
+        report=report,
+    )
+
+    class FakeWorkflow:
+        current = attempt
+        decision: ReviewDecision | None = None
+
+        def get(self, requested_workflow_id: UUID) -> WorkflowAttempt | None:
+            assert requested_workflow_id == workflow_id
+            return self.current
+
+        def resume(
+            self,
+            *,
+            query: ResearchQuery,
+            title: str,
+            human_decision: ReviewDecision | None = None,
+            now: datetime | None = None,
+        ) -> WorkflowCheckpoint:
+            assert title == "Unlock note"
+            assert now == NOW
+            assert human_decision is not None
+            self.decision = human_decision
+            checkpoint = self.current.checkpoint.model_copy(update={"step": WorkflowStep.ABORTED})
+            self.current = self.current.model_copy(update={"checkpoint": checkpoint})
+            return checkpoint
+
+    workflow = FakeWorkflow()
+
+    class FakeResearchRepository:
+        def get_review(
+            self, *, context: ArtifactCommandContext, report_id: str
+        ) -> ReviewDecision | None:
+            assert context == _context()
+            assert report_id == report.report_id
+            return workflow.decision
+
+    controller = SafeModeController(SafeModeStore(tmp_path / "runtime"))
+
+    class FakeServices:
+        safe_mode = controller
+        processing_repository = None
+        workflow_repository = object()
+        research_repository = FakeResearchRepository()
+
+        def workflow_for(self, context: ArtifactCommandContext) -> FakeWorkflow:
+            assert context == _context()
+            return workflow
+
+    facade = ResearchFacade(FakeServices())  # type: ignore[arg-type]
+
+    with pytest.raises(ValueError, match="approval is unavailable"):
+        facade.resume_workflow(
+            context=_context(),
+            workflow_id=workflow_id,
+            action=ReviewAction.APPROVE,
+            rationale="Must not approve a deterministically failed candidate.",
+            decision_id=DECISION_ID,
+            now=NOW,
+        )
+
+    response = facade.resume_workflow(
+        context=_context(),
+        workflow_id=workflow_id,
+        action=ReviewAction.MARK_UNRESOLVED,
+        rationale="Second repair still fails citation validation.",
+        decision_id=DECISION_ID,
+        now=NOW,
+    )
+    assert response["checkpoint"]["step"] == "aborted"
+    assert workflow.decision is not None
+    assert workflow.decision.report_id == report.report_id
+    assert workflow.decision.action is ReviewAction.MARK_UNRESOLVED
+
+    repeated = facade.resume_workflow(
+        context=_context(),
+        workflow_id=workflow_id,
+        action=ReviewAction.MARK_UNRESOLVED,
+        rationale="Second repair still fails citation validation.",
+        decision_id=DECISION_ID,
+        now=NOW,
+    )
+    assert repeated["checkpoint"]["step"] == "aborted"
+
+
+def test_research_facade_binds_second_failed_candidate_to_repair_review(
+    tmp_path: Path,
+) -> None:
+    query = ResearchQuery(
+        context=_context(),
+        query_id=QUERY_ID,
+        text="Bitcoin unlock schedule",
+        document_version_ids=(DOCUMENT_VERSION,),
+        chunk_set_ids=(CHUNK_SET_ID,),
+        as_of=NOW,
+        query_family=QueryFamily.NARRATIVE_EXPLANATION,
+        latency_budget_ms=5_000,
+        context_budget_tokens=2_048,
+    )
+    packet = _packet()
+    orchestrator = FakeResearchService()
+    finding = orchestrator.run_document_specialist(query=query, packet=packet)
+    original = orchestrator.draft_report(
+        query=query,
+        packet=packet,
+        finding=finding,
+        title="Unlock note",
+    )
+    candidate = ReportDraft.model_validate(
+        original.model_copy(
+            update={
+                "report_id": report_draft_id(
+                    run_id=original.run_id,
+                    title=original.title,
+                    version=2,
+                    assertions=original.assertions,
+                    citations=original.citations,
+                ),
+                "sections": (original.sections[0].model_copy(update={"title": "Failed repair"}),),
+                "version": 2,
+            }
+        )
+    )
+    workflow_id = workflow_id_for_query(query_id=query.query_id)
+    attempt = WorkflowAttempt(
+        checkpoint=WorkflowCheckpoint(
+            workflow_id=workflow_id,
+            query_id=query.query_id,
+            step=WorkflowStep.AWAITING_HUMAN,
+            run_id=original.run_id,
+            report_id=original.report_id,
+            updated_at=NOW,
+        ),
+        title="Unlock note",
+        query=query,
+        packet=packet,
+        finding=finding,
+        report=original,
+    )
+    task_id = "report-repair:" + ("a" * 64)
+    revalidation_id = "report-repair-revalidation:" + ("b" * 64)
+    task = SimpleNamespace(task_id=task_id, original_report_id=original.report_id)
+    revalidation = SimpleNamespace(
+        task_id=task_id,
+        revalidation_id=revalidation_id,
+        candidate_report_id=candidate.report_id,
+        next_action=ReportRepairNextAction.REVIEW_REPEATED_FAILURE,
+    )
+    result = SimpleNamespace(task=task, assessment=object(), revalidation=revalidation)
+
+    class FakeWorkflow:
+        def get(self, requested_workflow_id: UUID) -> WorkflowAttempt | None:
+            assert requested_workflow_id == workflow_id
+            return attempt
+
+    class FakeRepairCoordinator:
+        def submit_candidate(self, **kwargs: object) -> object:
+            assert kwargs["task_id"] == task_id
+            assert kwargs["candidate"] == candidate
+            return result
+
+    class FakeResearchRepository:
+        def get_repair_task(self, **kwargs: object) -> object:
+            assert kwargs["task_id"] == task_id
+            return task
+
+        def get_report(self, **kwargs: object) -> dict[str, object]:
+            assert kwargs["report_id"] == original.report_id
+            return original.model_dump(mode="json")
+
+    class FakeWorkflowRepository:
+        saved: dict[str, object] | None = None
+
+        def save_attempt(self, **kwargs: object) -> None:
+            self.saved = kwargs
+
+    workflow_repo = FakeWorkflowRepository()
+    controller = SafeModeController(SafeModeStore(tmp_path / "runtime"))
+
+    class FakeServices:
+        safe_mode = controller
+        processing_repository = None
+        research_repository = FakeResearchRepository()
+        workflow_repository = workflow_repo
+
+        def workflow_for(self, context: ArtifactCommandContext) -> FakeWorkflow:
+            assert context == _context()
+            return FakeWorkflow()
+
+        def repair_coordinator(self) -> FakeRepairCoordinator:
+            return FakeRepairCoordinator()
+
+    facade = ResearchFacade(FakeServices())  # type: ignore[arg-type]
+
+    returned = facade.submit_workflow_repair_candidate(
+        context=_context(),
+        workflow_id=workflow_id,
+        task_id=task_id,
+        candidate=candidate,
+        now=NOW,
+    )
+
+    assert returned is result
+    assert workflow_repo.saved is not None
+    assert workflow_repo.saved["step"] == "repair_review_required"
+    assert workflow_repo.saved["report_id"] == candidate.report_id
+    checkpoint = workflow_repo.saved["checkpoint"]
+    assert isinstance(checkpoint, dict)
+    assert checkpoint["repair_task_id"] == task_id
+    assert checkpoint["repair_revalidation_id"] == revalidation_id
+    assert workflow_repo.saved["numerical_validation_id"] is None
+    assert workflow_repo.saved["citation_validation_id"] is None
+    assert workflow_repo.saved["lineage_validation_id"] is None
+
+    revalidation.candidate_report_id = original.report_id
+    workflow_repo.saved = None
+    with pytest.raises(RuntimeError, match="repair candidate binding mismatch"):
+        facade.submit_workflow_repair_candidate(
+            context=_context(),
+            workflow_id=workflow_id,
+            task_id=task_id,
+            candidate=candidate,
+            now=NOW,
+        )
+    assert workflow_repo.saved is None
 
 
 def test_lazy_embedder_initializes_once_under_concurrent_first_use(tmp_path: Path) -> None:

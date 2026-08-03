@@ -275,9 +275,25 @@ class ResearchOrchestrator:
             or report.context.workspace_id != query.context.workspace_id
         ):
             raise ReportGateError("report context does not match review context")
+        if self._store is None:
+            raise ReportGateError("report review requires durable storage")
+        if action in {
+            ReviewAction.EDIT,
+            ReviewAction.REQUEST_MORE_EVIDENCE,
+            ReviewAction.REJECT,
+            ReviewAction.MARK_UNRESOLVED,
+        }:
+            decision = self._reports.review(
+                context=query.context,
+                report=report,
+                action=action,
+                rationale=rationale,
+                decision_id=decision_id,
+                now=now,
+            )
+            return self._store.save_review(context=query.context, decision=decision)
         if (
-            self._store is None
-            or self._numerical_validator is None
+            self._numerical_validator is None
             or self._citation_validator is None
             or self._citation_source_resolver is None
             or self._lineage_validator is None

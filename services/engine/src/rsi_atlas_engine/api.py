@@ -1045,7 +1045,11 @@ def create_app(
                 decision_id = None
             else:
                 action = ReviewAction(str(action_raw))
-                if action not in {ReviewAction.APPROVE, ReviewAction.REJECT}:
+                if action not in {
+                    ReviewAction.APPROVE,
+                    ReviewAction.REJECT,
+                    ReviewAction.MARK_UNRESOLVED,
+                }:
                     raise ValueError("review action is unavailable")
                 rationale_raw = body.get("rationale")
                 if not isinstance(rationale_raw, str):

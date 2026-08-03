@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
+import pytest
 from rsi_atlas_contracts import (
     ArtifactCommandContext,
     CitationBinding,
@@ -489,6 +490,147 @@ def test_workflow_store_roundtrip() -> None:
     assert loaded is not None
     assert loaded.checkpoint == checkpoint
     assert loaded.title == "Fees"
+
+
+def test_failed_repair_checkpoint_requires_exact_nonvalidated_binding() -> None:
+    workflow_id = workflow_id_for_query(query_id=QUERY_ID)
+    with pytest.raises(ValueError, match="repair review binding is incomplete"):
+        WorkflowCheckpoint(
+            workflow_id=workflow_id,
+            query_id=QUERY_ID,
+            step=WorkflowStep.REPAIR_REVIEW_REQUIRED,
+            report_id="report:" + ("a" * 64),
+            updated_at=NOW,
+        )
+
+    with pytest.raises(ValueError, match="repair review cannot retain validator bindings"):
+        WorkflowCheckpoint(
+            workflow_id=workflow_id,
+            query_id=QUERY_ID,
+            step=WorkflowStep.REPAIR_REVIEW_REQUIRED,
+            report_id="report:" + ("a" * 64),
+            numerical_validation_id="report-numerical-validation:" + ("b" * 64),
+            repair_task_id="report-repair:" + ("c" * 64),
+            repair_revalidation_id="report-repair-revalidation:" + ("d" * 64),
+            updated_at=NOW,
+        )
+
+
+def test_in_memory_store_clears_prior_validation_state_for_failed_repair() -> None:
+    store = InMemoryWorkflowStore()
+    workflow = ResearchWorkflow(
+        orchestrator=_HappyOrchestrator(),  # type: ignore[arg-type]
+        store=store,
+        interrupt_after=WorkflowStep.DRAFTED,
+    )
+    query = _query()
+    try:
+        workflow.start(query=query, title="Fees", now=NOW)
+        raise AssertionError("expected interrupt")
+    except WorkflowInterrupted as error:
+        attempt = store.get(error.checkpoint.workflow_id)
+    assert attempt is not None
+    assert attempt.numerical_validation is not None
+    assert attempt.citation_validation is not None
+    assert attempt.lineage_validation is not None
+    failed_checkpoint = attempt.checkpoint.model_copy(
+        update={
+            "step": WorkflowStep.REPAIR_REVIEW_REQUIRED,
+            "numerical_validation_id": None,
+            "citation_validation_id": None,
+            "lineage_validation_id": None,
+            "repair_task_id": "report-repair:" + ("a" * 64),
+            "repair_revalidation_id": "report-repair-revalidation:" + ("b" * 64),
+        }
+    )
+
+    store.save(
+        WorkflowAttempt(
+            checkpoint=failed_checkpoint,
+            title=attempt.title,
+            query=attempt.query,
+            report=attempt.report,
+        )
+    )
+
+    failed = store.get(failed_checkpoint.workflow_id)
+    assert failed is not None
+    assert failed.numerical_validation is None
+    assert failed.citation_validation is None
+    assert failed.lineage_validation is None
+
+
+def test_repeated_repair_failure_review_is_bound_to_failed_candidate() -> None:
+    store = InMemoryWorkflowStore()
+    orchestrator = _HappyOrchestrator()
+    query = _query()
+    packet = orchestrator.retrieve(query=query, now=NOW)
+    finding = orchestrator.run_document_specialist(query=query, packet=packet, now=NOW)
+    original_report = orchestrator.draft_report(
+        query=query,
+        packet=packet,
+        finding=finding,
+        title="Fees",
+        now=NOW,
+    )
+    report = ReportDraft.model_validate(
+        original_report.model_copy(
+            update={
+                "report_id": report_draft_id(
+                    run_id=original_report.run_id,
+                    title=original_report.title,
+                    version=3,
+                    assertions=original_report.assertions,
+                    citations=original_report.citations,
+                ),
+                "version": 3,
+            }
+        )
+    )
+    workflow_id = workflow_id_for_query(query_id=query.query_id)
+    checkpoint = WorkflowCheckpoint(
+        workflow_id=workflow_id,
+        query_id=query.query_id,
+        step=WorkflowStep.REPAIR_REVIEW_REQUIRED,
+        run_id=report.run_id,
+        report_id=report.report_id,
+        repair_task_id="report-repair:" + ("a" * 64),
+        repair_revalidation_id="report-repair-revalidation:" + ("b" * 64),
+        detail="Second bounded repair failed; analyst disposition required",
+        updated_at=NOW,
+    )
+    store.save(
+        WorkflowAttempt(
+            checkpoint=checkpoint,
+            title="Fees",
+            query=query,
+            report=report,
+        )
+    )
+    workflow = ResearchWorkflow(
+        orchestrator=orchestrator,  # type: ignore[arg-type]
+        store=store,
+    )
+    decision = ReviewDecision(
+        decision_id=DECISION_ID,
+        report_id=report.report_id,
+        context=query.context,
+        action=ReviewAction.MARK_UNRESOLVED,
+        rationale="The repaired candidate still fails deterministic validation.",
+        recorded_at=NOW,
+    )
+
+    result = workflow.resume(
+        query=query,
+        title="Fees",
+        human_decision=decision,
+        now=NOW,
+    )
+
+    assert result.step is WorkflowStep.ABORTED
+    assert result.report_id == report.report_id
+    assert result.repair_task_id == checkpoint.repair_task_id
+    assert result.repair_revalidation_id == checkpoint.repair_revalidation_id
 
 
 def test_workflow_interrupt_resume_complete() -> None:

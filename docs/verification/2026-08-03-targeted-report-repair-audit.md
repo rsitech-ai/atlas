@@ -18,10 +18,14 @@ Typed repair start/submit commands now derive their authority from the persisted
 
 The real PostgreSQL/API E2E now exercises both automatic rounds. Round one deliberately corrupts citation lineage and returns `start_second_repair`; premature approval is rejected; round two is derived from the stored failure despite caller-supplied failure codes, passes with version 3, survives service/facade restart, and receives exactly one immutable approval.
 
+Migration `0023_failed_repair_review_checkpoint.sql` closes the alternate terminal path. When round two also fails, the workflow clears validator IDs from the previously reviewable report and binds the exact failed candidate, repair task, and revalidation to `repair_review_required`. Approval is unavailable; only reject or mark-unresolved dispositions can end the workflow. The decision is append-only, idempotent, and attached to the failed candidate. The macOS canvas decodes this state and presents only non-publishing controls with explicit failure copy and stable accessibility identifiers. Request-more-evidence remains unavailable here until the frozen retrieval-expansion path exists.
+
+The PostgreSQL/API E2E now also creates a second workflow whose two repairs both fail citation validation. It recreates `ResearchServices` and `ResearchFacade`, replays the failed version 3 checkpoint with empty validator bindings, rejects approval, records `mark_unresolved`, and proves the same decision retry is idempotent.
+
 ## Evidence boundary
 
 - Six focused contract tests cover section freezing, legacy round-one identity replay, round-three rejection, frozen-section and calculation mutation, full-revalidation disposition, round-two causal authority, and mandatory review after passing or repeated failure.
 - The PostgreSQL integration suite passes 73 tests, including idempotent task/assessment/revalidation replay, causal round-two persistence, workspace isolation, immutable conflict rejection, and append-only trigger installation.
-- Twenty engine research/API tests and eight repair-domain tests pass; the real PostgreSQL evidence-to-report restart E2E passes through both repair rounds; all 73 Swift tests pass.
+- Fifty-one focused domain/workflow/storage/API/E2E tests pass; the real PostgreSQL evidence-to-report E2E proves both passing-repair and repeated-failure paths across service reconstruction; all 75 Swift tests and the macOS product build pass.
 - This does not supply a report-writing model, automatic failure-to-task detector, retrieval expansion, native editing/submission surface, or production proof.
-- Criterion 57 remains `not_proven`: evidence-changing failure kinds correctly stop with `retrieval_required` but do not yet run a frozen retrieval expansion; repeated-failure rejection is not yet bound to the failed candidate; native scoped editing/submission and signed-artifact interaction remain open.
+- Criterion 57 remains `not_proven`: evidence-changing failure kinds correctly stop with `retrieval_required` but do not yet run a frozen retrieval expansion; native scoped editing/submission and signed-artifact interaction remain open.
