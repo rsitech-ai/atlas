@@ -733,8 +733,7 @@ def create_app(
         require_capability(SafeModeCapability.MODELS)
         try:
             query = ResearchQuery.model_validate_json(await request.body())
-            if query.context.workspace_id != context.workspace_id:
-                raise HTTPException(status_code=422, detail="Workspace identity is invalid.")
+            _require_matching_workspace_context(query.context, context)
             research = await run_in_threadpool(resolve_research)
             result = await run_in_threadpool(research.retrieve, query=query)
             return result.model_dump(mode="json")
@@ -761,8 +760,7 @@ def create_app(
             body = await request.json()
             query = ResearchQuery.model_validate_json(dumps(body["query"]))
             packet = EvidencePacket.model_validate_json(dumps(body["packet"]))
-            if query.context.workspace_id != context.workspace_id:
-                raise HTTPException(status_code=422, detail="Workspace identity is invalid.")
+            _require_matching_workspace_context(query.context, context)
             subquestion = body.get("subquestion")
             research = await run_in_threadpool(resolve_research)
             finding = await run_in_threadpool(
@@ -797,8 +795,7 @@ def create_app(
             packet = EvidencePacket.model_validate_json(dumps(body["packet"]))
             finding = SpecialistFinding.model_validate_json(dumps(body["finding"]))
             title = str(body["title"])
-            if query.context.workspace_id != context.workspace_id:
-                raise HTTPException(status_code=422, detail="Workspace identity is invalid.")
+            _require_matching_workspace_context(query.context, context)
             research = await run_in_threadpool(resolve_research)
             draft = await run_in_threadpool(
                 research.draft_report,
@@ -837,8 +834,7 @@ def create_app(
             rationale = str(body["rationale"])
             if report.report_id != report_id:
                 raise HTTPException(status_code=422, detail="Report identity is invalid.")
-            if query.context.workspace_id != context.workspace_id:
-                raise HTTPException(status_code=422, detail="Workspace identity is invalid.")
+            _require_matching_workspace_context(query.context, context)
             research = await run_in_threadpool(resolve_research)
             decision = await run_in_threadpool(
                 research.review_report,
@@ -888,11 +884,7 @@ def create_app(
             body = await request.json()
             query = ResearchQuery.model_validate_json(dumps(body["query"]))
             title = str(body.get("title") or "Research draft")
-            if (
-                query.context.tenant_id != context.tenant_id
-                or query.context.workspace_id != context.workspace_id
-            ):
-                raise HTTPException(status_code=422, detail="Workspace identity is invalid.")
+            _require_matching_workspace_context(query.context, context)
             research = await run_in_threadpool(resolve_research)
             return await run_in_threadpool(research.start_workflow, query=query, title=title)
         except HTTPException:
@@ -1503,6 +1495,17 @@ def _workspace_context(request: Request, workspace_id: UUID) -> ArtifactCommandC
         )
     except (ValidationError, ValueError) as error:
         raise HTTPException(status_code=422, detail="Workspace identity is invalid.") from error
+
+
+def _require_matching_workspace_context(
+    query_context: ArtifactCommandContext,
+    request_context: ArtifactCommandContext,
+) -> None:
+    if (
+        query_context.tenant_id != request_context.tenant_id
+        or query_context.workspace_id != request_context.workspace_id
+    ):
+        raise HTTPException(status_code=422, detail="Workspace identity is invalid.")
 
 
 def _content_length(value: str | None) -> int:

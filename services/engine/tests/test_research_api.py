@@ -881,6 +881,66 @@ def test_research_retrieve_and_report_routes() -> None:
     assert review_response.json()["action"] == "approve"
 
 
+def test_query_bearing_research_routes_reject_cross_tenant_context() -> None:
+    service = FakeResearchService()
+    client = TestClient(create_app(research_service=service))
+    query = ResearchQuery(
+        context=_context().model_copy(update={"tenant_id": UUID(int=999)}),
+        query_id=QUERY_ID,
+        text="Bitcoin unlock schedule",
+        document_version_ids=(DOCUMENT_VERSION,),
+        chunk_set_ids=(CHUNK_SET_ID,),
+        as_of=NOW,
+        query_family=QueryFamily.NARRATIVE_EXPLANATION,
+        latency_budget_ms=5_000,
+        context_budget_tokens=2_048,
+    )
+    packet = _packet()
+    finding = service.run_document_specialist(query=query, packet=packet)
+    report = service.draft_report(
+        query=query,
+        packet=packet,
+        finding=finding,
+        title="Unlock note",
+    )
+    cases = (
+        (
+            f"/v1/workspaces/{WORKSPACE_ID}/research:retrieve",
+            query.model_dump(mode="json"),
+        ),
+        (
+            f"/v1/workspaces/{WORKSPACE_ID}/research/specialist:document",
+            {
+                "query": query.model_dump(mode="json"),
+                "packet": packet.model_dump(mode="json"),
+            },
+        ),
+        (
+            f"/v1/workspaces/{WORKSPACE_ID}/research/reports:draft",
+            {
+                "query": query.model_dump(mode="json"),
+                "packet": packet.model_dump(mode="json"),
+                "finding": finding.model_dump(mode="json"),
+                "title": "Unlock note",
+            },
+        ),
+        (
+            f"/v1/workspaces/{WORKSPACE_ID}/research/reports/{report.report_id}/review",
+            {
+                "query": query.model_dump(mode="json"),
+                "report": report.model_dump(mode="json"),
+                "action": "approve",
+                "rationale": "Citations resolve.",
+            },
+        ),
+    )
+
+    for path, body in cases:
+        response = client.post(path, headers=_headers(), json=body)
+        assert response.status_code == 422, path
+        assert response.json() == {"detail": "Workspace identity is invalid."}, path
+
+
 def test_research_retrieve_can_abstain() -> None:
     client = TestClient(create_app(research_service=FakeResearchService()))
     query = ResearchQuery(
