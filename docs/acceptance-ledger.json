@@ -577,7 +577,7 @@
       "evidence_refs": [
         "docs/acceptance-matrix.md",
         "packages/retrieval/tests/test_fusion_packet.py",
-        "packages/research/tests/test_service.py",
+        "packages/research/tests/test_research_orchestrator.py",
         "services/engine/tests/test_research_api.py",
         "docs/verification/2026-08-03-retrieval-qualification-audit.md"
       ],
