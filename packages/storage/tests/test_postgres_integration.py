@@ -23,6 +23,7 @@ from rsi_atlas_contracts import (
     ArtifactIntegrityError,
     CalculationInput,
     CalculationOperation,
+    ChainIdentifier,
     CitationBinding,
     CitationRole,
     CitationSourceMaterial,
@@ -31,6 +32,7 @@ from rsi_atlas_contracts import (
     CoverageStatus,
     DataCutoffManifest,
     EvidencePacket,
+    ExternalIdentifier,
     FusedEvidenceItem,
     QueryFamily,
     ReportDraft,
@@ -39,6 +41,7 @@ from rsi_atlas_contracts import (
     ReportRepairFailureKind,
     ResearchAssertion,
     ResearchQuery,
+    ResolutionDecision,
     RetrievalAbstention,
     RetrievalDataPlane,
     RetrievalExecutionSnapshot,
@@ -48,6 +51,11 @@ from rsi_atlas_contracts import (
     RetrievalStep,
     ReviewAction,
     ReviewDecision,
+    SubjectRecord,
+    SubjectRelationshipType,
+    SubjectType,
+    build_subject_record,
+    build_subject_relationship,
     calculation_input_id,
     citation_binding_id,
     citation_source_material_id,
@@ -84,6 +92,9 @@ from rsi_atlas_storage import (
     MigrationIntegrityError,
     MigrationRunner,
     PostgresDatabase,
+    SubjectConflictError,
+    SubjectIntegrityError,
+    SubjectRepository,
     WorkflowRepository,
 )
 from rsi_atlas_storage.retrieval_research_repository import (
@@ -167,6 +178,240 @@ def _context(
         actor_id=uuid4(),
         trace_id=uuid4(),
     )
+
+
+def _subject_record(
+    *,
+    context: ArtifactCommandContext,
+    subject_uuid: UUID,
+    canonical_name: str,
+    aliases: tuple[str, ...] = (),
+    recorded_at: datetime | None = None,
+) -> SubjectRecord:
+    timestamp = recorded_at or datetime(2026, 8, 3, 18, 0, tzinfo=UTC)
+    return build_subject_record(
+        context=context,
+        subject_uuid=subject_uuid,
+        subject_type=SubjectType.PROTOCOL,
+        canonical_name=canonical_name,
+        aliases=aliases,
+        external_identifiers=(
+            ExternalIdentifier(
+                namespace="coingecko", value=canonical_name.casefold().replace(" ", "-")
+            ),
+        ),
+        chain_identifiers=(),
+        valid_from=timestamp,
+        resolution_decision=ResolutionDecision.ANALYST_CONFIRMED,
+        resolution_confidence=1.0,
+        resolution_evidence_refs=("sha256:" + (subject_uuid.hex * 2),),
+        recorded_at=timestamp,
+    )
+
+
+def test_subject_registry_is_append_only_scoped_and_revision_aware(
+    postgres_database: PostgresDatabase,
+) -> None:
+    context = _context()
+    repository = SubjectRepository(postgres_database)
+    subject_uuid = UUID("55555555-5555-4555-8555-555555555555")
+    first = _subject_record(
+        context=context,
+        subject_uuid=subject_uuid,
+        canonical_name="Uniswap",
+        aliases=("UNI Protocol",),
+    )
+    revised = build_subject_record(
+        context=context,
+        subject_uuid=subject_uuid,
+        subject_type=SubjectType.PROTOCOL,
+        canonical_name="Uniswap Protocol",
+        aliases=("Uniswap", "UNI Protocol"),
+        external_identifiers=(ExternalIdentifier(namespace="coingecko", value="uniswap"),),
+        chain_identifiers=(
+            ChainIdentifier(
+                family="evm",
+                network="ethereum-mainnet",
+                identifier="0x1111111111111111111111111111111111111111",
+            ),
+        ),
+        valid_from=first.valid_from,
+        resolution_decision=ResolutionDecision.ANALYST_CONFIRMED,
+        resolution_confidence=1.0,
+        resolution_evidence_refs=("sha256:" + ("a" * 64),),
+        recorded_at=first.recorded_at + timedelta(seconds=1),
+    )
+
+    assert repository.save_subject(subject=first) == first
+    assert repository.save_subject(subject=first) == first
+    assert repository.save_subject(subject=revised) == revised
+    assert repository.get_subject(context=context, subject_id=first.subject_id) == revised
+    assert repository.list_subjects(context=context) == [revised]
+    assert (
+        repository.get_subject(
+            context=context.model_copy(update={"workspace_id": uuid4()}),
+            subject_id=first.subject_id,
+        )
+        is None
+    )
+    assert (
+        postgres_database.fetch_value(
+            """
+        SELECT count(*) FROM atlas_domain.subject_records
+        WHERE tenant_id = %s AND workspace_id = %s AND subject_id = %s
+        """,
+            (context.tenant_id, context.workspace_id, first.subject_id),
+        )
+        == 2
+    )
+
+
+def test_subject_registry_rejects_identity_collisions_and_type_rebinding(
+    postgres_database: PostgresDatabase,
+) -> None:
+    context = _context()
+    repository = SubjectRepository(postgres_database)
+    first = _subject_record(
+        context=context,
+        subject_uuid=UUID("66666666-6666-4666-8666-666666666666"),
+        canonical_name="Aave",
+        aliases=("AAVE Protocol",),
+    )
+    colliding = _subject_record(
+        context=context,
+        subject_uuid=UUID("77777777-7777-4777-8777-777777777777"),
+        canonical_name="aave protocol",
+    )
+    repository.save_subject(subject=first)
+
+    with pytest.raises(SubjectConflictError, match="identity"):
+        repository.save_subject(subject=colliding)
+
+    rebound = build_subject_record(
+        context=context,
+        subject_uuid=UUID("66666666-6666-4666-8666-666666666666"),
+        subject_type=SubjectType.ORGANIZATION,
+        canonical_name="Aave Labs",
+        aliases=(),
+        external_identifiers=(),
+        chain_identifiers=(),
+        valid_from=first.valid_from,
+        resolution_decision=ResolutionDecision.ANALYST_CONFIRMED,
+        resolution_confidence=1.0,
+        resolution_evidence_refs=("sha256:" + ("b" * 64),),
+        recorded_at=first.recorded_at + timedelta(seconds=1),
+    )
+    with pytest.raises(SubjectConflictError, match="type"):
+        repository.save_subject(subject=rebound)
+
+    with (
+        postgres_database.connect() as connection,
+        pytest.raises(psycopg.errors.ForeignKeyViolation),
+    ):
+        connection.execute(
+            """
+            INSERT INTO atlas_domain.subject_records (
+                tenant_id, workspace_id, record_hash, subject_id, subject_type,
+                canonical_name, resolution_decision, valid_from, valid_to,
+                recorded_by_actor_id, registration_trace_id, recorded_at, payload
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            (
+                context.tenant_id,
+                context.workspace_id,
+                rebound.record_hash,
+                rebound.subject_id,
+                rebound.subject_type.value,
+                rebound.canonical_name,
+                rebound.resolution_decision.value,
+                rebound.valid_from,
+                rebound.valid_to,
+                context.actor_id,
+                context.trace_id,
+                rebound.recorded_at,
+                Jsonb(rebound.model_dump(mode="json")),
+            ),
+        )
+
+
+def test_subject_relationship_requires_scoped_endpoints_and_is_replayable(
+    postgres_database: PostgresDatabase,
+) -> None:
+    context = _context()
+    repository = SubjectRepository(postgres_database)
+    source = _subject_record(
+        context=context,
+        subject_uuid=UUID("88888888-8888-4888-8888-888888888888"),
+        canonical_name="Maker",
+    )
+    target = _subject_record(
+        context=context,
+        subject_uuid=UUID("99999999-9999-4999-8999-999999999999"),
+        canonical_name="Maker Governance",
+    )
+    repository.save_subject(subject=source)
+    repository.save_subject(subject=target)
+    relationship = build_subject_relationship(
+        context=context,
+        source_subject_id=source.subject_id,
+        target_subject_id=target.subject_id,
+        relationship_type=SubjectRelationshipType.GOVERNED_BY,
+        valid_from=source.valid_from,
+        resolution_confidence=0.9,
+        evidence_refs=("observation:" + ("c" * 64),),
+        recorded_at=source.recorded_at,
+    )
+
+    assert repository.save_relationship(relationship=relationship) == relationship
+    assert repository.save_relationship(relationship=relationship) == relationship
+    assert repository.list_relationships(context=context, subject_id=source.subject_id) == [
+        relationship
+    ]
+
+    missing = build_subject_relationship(
+        context=context,
+        source_subject_id=source.subject_id,
+        target_subject_id="subject:" + ("f" * 32),
+        relationship_type=SubjectRelationshipType.OPERATES_ON,
+        valid_from=source.valid_from,
+        resolution_confidence=0.8,
+        evidence_refs=("observation:" + ("d" * 64),),
+        recorded_at=source.recorded_at,
+    )
+    with pytest.raises(SubjectIntegrityError, match="endpoint"):
+        repository.save_relationship(relationship=missing)
+
+
+def test_subject_registry_tables_reject_update_delete_and_truncate(
+    postgres_database: PostgresDatabase,
+) -> None:
+    context = _context()
+    subject = _subject_record(
+        context=context,
+        subject_uuid=UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"),
+        canonical_name="Compound",
+    )
+    SubjectRepository(postgres_database).save_subject(subject=subject)
+
+    statements = (
+        (
+            "UPDATE atlas_domain.subject_records SET canonical_name = 'tampered' "
+            "WHERE tenant_id = %s AND workspace_id = %s AND record_hash = %s",
+            (context.tenant_id, context.workspace_id, subject.record_hash),
+        ),
+        (
+            "DELETE FROM atlas_domain.subject_entities "
+            "WHERE tenant_id = %s AND workspace_id = %s AND subject_id = %s",
+            (context.tenant_id, context.workspace_id, subject.subject_id),
+        ),
+        ("TRUNCATE atlas_domain.subject_identity_keys", ()),
+    )
+    for statement, parameters in statements:
+        with (
+            postgres_database.connect() as connection,
+            pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState, match="append-only"),
+        ):
+            connection.execute(statement, parameters)
 
 
 def test_migrations_enable_vector_and_are_idempotent(

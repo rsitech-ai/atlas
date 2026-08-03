@@ -1,0 +1,337 @@
+"""Append-only PostgreSQL authority for canonical subjects and relationships."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from json import dumps
+
+from psycopg import Cursor
+from psycopg.errors import ForeignKeyViolation
+from psycopg.types.json import Jsonb
+from rsi_atlas_contracts import (
+    ArtifactCommandContext,
+    SubjectRecord,
+    SubjectRelationship,
+)
+
+from rsi_atlas_storage.database import PostgresDatabase, Row
+
+
+class SubjectConflictError(RuntimeError):
+    """Raised when an immutable subject identity conflicts with stored authority."""
+
+
+class SubjectIntegrityError(RuntimeError):
+    """Raised when stored subject authority cannot be trusted."""
+
+
+class SubjectRepository:
+    """Persist and replay workspace-scoped canonical subject evidence."""
+
+    def __init__(self, database: PostgresDatabase) -> None:
+        self._database = database
+
+    def save_subject(self, *, subject: SubjectRecord) -> SubjectRecord:
+        record = SubjectRecord.model_validate(subject)
+        context = record.context
+        with self._database.connect() as connection, connection.cursor() as cursor:
+            self._ensure_context(cursor=cursor, context=context)
+            cursor.execute(
+                """
+                INSERT INTO atlas_domain.subject_entities (
+                    tenant_id, workspace_id, subject_id, subject_type, created_at
+                ) VALUES (%s, %s, %s, %s, %s)
+                ON CONFLICT DO NOTHING
+                """,
+                (
+                    context.tenant_id,
+                    context.workspace_id,
+                    record.subject_id,
+                    record.subject_type.value,
+                    record.recorded_at,
+                ),
+            )
+            cursor.execute(
+                """
+                SELECT subject_type
+                FROM atlas_domain.subject_entities
+                WHERE tenant_id = %s AND workspace_id = %s AND subject_id = %s
+                """,
+                (context.tenant_id, context.workspace_id, record.subject_id),
+            )
+            entity = cursor.fetchone()
+            if entity is None:
+                raise SubjectIntegrityError("subject entity was not persisted")
+            if entity[0] != record.subject_type.value:
+                raise SubjectConflictError("immutable subject type cannot be rebound")
+
+            cursor.execute(
+                """
+                INSERT INTO atlas_domain.subject_records (
+                    tenant_id, workspace_id, record_hash, subject_id, subject_type,
+                    canonical_name, resolution_decision, valid_from, valid_to,
+                    recorded_by_actor_id, registration_trace_id, recorded_at, payload
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT DO NOTHING
+                """,
+                (
+                    context.tenant_id,
+                    context.workspace_id,
+                    record.record_hash,
+                    record.subject_id,
+                    record.subject_type.value,
+                    record.canonical_name,
+                    record.resolution_decision.value,
+                    record.valid_from,
+                    record.valid_to,
+                    context.actor_id,
+                    context.trace_id,
+                    record.recorded_at,
+                    Jsonb(record.model_dump(mode="json")),
+                ),
+            )
+            cursor.execute(
+                """
+                SELECT payload
+                FROM atlas_domain.subject_records
+                WHERE tenant_id = %s AND workspace_id = %s AND record_hash = %s
+                """,
+                (context.tenant_id, context.workspace_id, record.record_hash),
+            )
+            stored_row = cursor.fetchone()
+            if stored_row is None:
+                raise SubjectIntegrityError("subject record was not persisted")
+            stored = self._decode_subject(stored_row[0])
+            if stored != record:
+                raise SubjectConflictError("stored subject record conflicts with submitted content")
+
+            for identity_kind, namespace, normalized_value in self._identity_keys(record):
+                cursor.execute(
+                    """
+                    INSERT INTO atlas_domain.subject_identity_keys (
+                        tenant_id, workspace_id, identity_kind, namespace,
+                        normalized_value, subject_id, authority_record_hash, recorded_at
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT DO NOTHING
+                    """,
+                    (
+                        context.tenant_id,
+                        context.workspace_id,
+                        identity_kind,
+                        namespace,
+                        normalized_value,
+                        record.subject_id,
+                        record.record_hash,
+                        record.recorded_at,
+                    ),
+                )
+                cursor.execute(
+                    """
+                    SELECT subject_id
+                    FROM atlas_domain.subject_identity_keys
+                    WHERE tenant_id = %s AND workspace_id = %s
+                      AND identity_kind = %s AND namespace = %s AND normalized_value = %s
+                    """,
+                    (
+                        context.tenant_id,
+                        context.workspace_id,
+                        identity_kind,
+                        namespace,
+                        normalized_value,
+                    ),
+                )
+                owner = cursor.fetchone()
+                if owner is None:
+                    raise SubjectIntegrityError("subject identity authority was not persisted")
+                if owner[0] != record.subject_id:
+                    raise SubjectConflictError("subject identity belongs to another subject")
+        return record
+
+    def get_subject(
+        self, *, context: ArtifactCommandContext, subject_id: str
+    ) -> SubjectRecord | None:
+        command = ArtifactCommandContext.model_validate(context)
+        row = self._database.fetch_one(
+            """
+            SELECT payload
+            FROM atlas_domain.subject_records
+            WHERE tenant_id = %s AND workspace_id = %s AND subject_id = %s
+            ORDER BY recorded_at DESC, record_hash DESC
+            LIMIT 1
+            """,
+            (command.tenant_id, command.workspace_id, subject_id),
+        )
+        return None if row is None else self._decode_subject(row[0])
+
+    def list_subjects(
+        self, *, context: ArtifactCommandContext, limit: int = 200
+    ) -> list[SubjectRecord]:
+        command = ArtifactCommandContext.model_validate(context)
+        bound = max(1, min(limit, 200))
+        with self._database.connect(autocommit=True) as connection:
+            rows = connection.execute(
+                """
+                WITH latest AS (
+                    SELECT DISTINCT ON (subject_id) subject_id, canonical_name, payload
+                    FROM atlas_domain.subject_records
+                    WHERE tenant_id = %s AND workspace_id = %s
+                    ORDER BY subject_id, recorded_at DESC, record_hash DESC
+                )
+                SELECT payload
+                FROM latest
+                ORDER BY canonical_name COLLATE "C", subject_id
+                LIMIT %s
+                """,
+                (command.tenant_id, command.workspace_id, bound),
+            ).fetchall()
+        return [self._decode_subject(row[0]) for row in rows]
+
+    def save_relationship(self, *, relationship: SubjectRelationship) -> SubjectRelationship:
+        relation = SubjectRelationship.model_validate(relationship)
+        context = relation.context
+        try:
+            with self._database.connect() as connection, connection.cursor() as cursor:
+                self._ensure_context(cursor=cursor, context=context)
+                cursor.execute(
+                    """
+                    INSERT INTO atlas_domain.subject_relationships (
+                        tenant_id, workspace_id, relationship_id, source_subject_id,
+                        target_subject_id, relationship_type, recorded_by_actor_id,
+                        registration_trace_id, recorded_at, payload
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT DO NOTHING
+                    """,
+                    (
+                        context.tenant_id,
+                        context.workspace_id,
+                        relation.relationship_id,
+                        relation.source_subject_id,
+                        relation.target_subject_id,
+                        relation.relationship_type.value,
+                        context.actor_id,
+                        context.trace_id,
+                        relation.recorded_at,
+                        Jsonb(relation.model_dump(mode="json")),
+                    ),
+                )
+                cursor.execute(
+                    """
+                    SELECT payload
+                    FROM atlas_domain.subject_relationships
+                    WHERE tenant_id = %s AND workspace_id = %s AND relationship_id = %s
+                    """,
+                    (context.tenant_id, context.workspace_id, relation.relationship_id),
+                )
+                stored_row = cursor.fetchone()
+                if stored_row is None:
+                    raise SubjectIntegrityError("subject relationship was not persisted")
+                stored = self._decode_relationship(stored_row[0])
+                if stored != relation:
+                    raise SubjectConflictError(
+                        "stored subject relationship conflicts with submitted content"
+                    )
+        except ForeignKeyViolation as error:
+            raise SubjectIntegrityError(
+                "subject relationship endpoint is missing from this workspace"
+            ) from error
+        return relation
+
+    def list_relationships(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        subject_id: str | None = None,
+        limit: int = 200,
+    ) -> list[SubjectRelationship]:
+        command = ArtifactCommandContext.model_validate(context)
+        bound = max(1, min(limit, 200))
+        if subject_id is None:
+            query = """
+                SELECT payload
+                FROM atlas_domain.subject_relationships
+                WHERE tenant_id = %s AND workspace_id = %s
+                ORDER BY recorded_at DESC, relationship_id ASC
+                LIMIT %s
+                """
+            parameters: tuple[object, ...] = (command.tenant_id, command.workspace_id, bound)
+        else:
+            query = """
+                SELECT payload
+                FROM atlas_domain.subject_relationships
+                WHERE tenant_id = %s AND workspace_id = %s
+                  AND (source_subject_id = %s OR target_subject_id = %s)
+                ORDER BY recorded_at DESC, relationship_id ASC
+                LIMIT %s
+                """
+            parameters = (
+                command.tenant_id,
+                command.workspace_id,
+                subject_id,
+                subject_id,
+                bound,
+            )
+        with self._database.connect(autocommit=True) as connection:
+            rows = connection.execute(query, parameters).fetchall()
+        return [self._decode_relationship(row[0]) for row in rows]
+
+    @staticmethod
+    def _decode_subject(payload: object) -> SubjectRecord:
+        return SubjectRecord.model_validate_json(dumps(payload, separators=(",", ":")))
+
+    @staticmethod
+    def _decode_relationship(payload: object) -> SubjectRelationship:
+        return SubjectRelationship.model_validate_json(dumps(payload, separators=(",", ":")))
+
+    @staticmethod
+    def _identity_keys(record: SubjectRecord) -> Iterable[tuple[str, str, str]]:
+        yield ("name", "", record.canonical_name.casefold())
+        for alias in record.aliases:
+            yield ("name", "", alias.casefold())
+        for external_identifier in record.external_identifiers:
+            yield ("external", external_identifier.namespace, external_identifier.value)
+        for chain_identifier in record.chain_identifiers:
+            yield (
+                "chain",
+                f"{chain_identifier.family}:{chain_identifier.network}",
+                chain_identifier.identifier,
+            )
+
+    @staticmethod
+    def _ensure_context(*, cursor: Cursor[Row], context: ArtifactCommandContext) -> None:
+        command = ArtifactCommandContext.model_validate(context)
+        cursor.execute(
+            "INSERT INTO atlas_core.tenants (id) VALUES (%s) ON CONFLICT DO NOTHING",
+            (command.tenant_id,),
+        )
+        cursor.execute(
+            "SELECT tenant_id FROM atlas_core.workspaces WHERE id = %s",
+            (command.workspace_id,),
+        )
+        workspace = cursor.fetchone()
+        if workspace is not None and workspace[0] != command.tenant_id:
+            raise PermissionError("workspace belongs to another tenant")
+        cursor.execute(
+            """
+            INSERT INTO atlas_core.workspaces (id, tenant_id)
+            VALUES (%s, %s) ON CONFLICT DO NOTHING
+            """,
+            (command.workspace_id, command.tenant_id),
+        )
+        cursor.execute("SELECT tenant_id FROM atlas_core.actors WHERE id = %s", (command.actor_id,))
+        actor = cursor.fetchone()
+        if actor is not None and actor[0] != command.tenant_id:
+            raise PermissionError("actor belongs to another tenant")
+        cursor.execute(
+            """
+            INSERT INTO atlas_core.actors (id, tenant_id)
+            VALUES (%s, %s) ON CONFLICT DO NOTHING
+            """,
+            (command.actor_id, command.tenant_id),
+        )
+
+
+__all__ = [
+    "SubjectConflictError",
+    "SubjectIntegrityError",
+    "SubjectRepository",
+]

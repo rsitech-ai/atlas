@@ -1,0 +1,339 @@
+"""Canonical subject and relationship contracts for workspace research authority."""
+
+from __future__ import annotations
+
+import re
+from datetime import datetime, timedelta
+from enum import StrEnum
+from hashlib import sha256
+from json import dumps
+from typing import Literal, Self
+from unicodedata import category, normalize
+from uuid import UUID
+
+from pydantic import AwareDatetime, Field, StrictFloat, field_validator, model_validator
+
+from rsi_atlas_contracts.artifact import ArtifactCommandContext
+from rsi_atlas_contracts.document_parsing import DocumentContractModel
+
+_SUBJECT_ID_PATTERN = r"^subject:[0-9a-f]{32}$"
+_RELATIONSHIP_ID_PATTERN = r"^subjectrel:[0-9a-f]{64}$"
+_HASH_PATTERN = r"^sha256:[0-9a-f]{64}$"
+_EXTERNAL_NAMESPACE_PATTERN = r"^[a-z][a-z0-9_-]{0,31}$"
+_EXTERNAL_VALUE_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$"
+_NETWORK_PATTERN = r"^[a-z0-9][a-z0-9._-]{0,63}$"
+_EVIDENCE_REF_PATTERN = re.compile(r"^[a-z][a-z0-9_-]{0,31}:[0-9a-f]{64}$")
+_EVM_IDENTIFIER_PATTERN = re.compile(r"^0x[0-9a-f]{40}$")
+_SOLANA_IDENTIFIER_PATTERN = re.compile(r"^[1-9A-HJ-NP-Za-km-z]{32,44}$")
+_BITCOIN_IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9:_./-]{15,127}$")
+
+
+class SubjectType(StrEnum):
+    PROTOCOL = "protocol"
+    CRYPTO_ASSET = "crypto_asset"
+    BLOCKCHAIN_NETWORK = "blockchain_network"
+    ORGANIZATION = "organization"
+    GOVERNANCE_SYSTEM = "governance_system"
+    SMART_CONTRACT = "smart_contract"
+    SOLANA_PROGRAM = "solana_program"
+    BITCOIN_ENTITY = "bitcoin_entity"
+    WALLET_OR_TREASURY = "wallet_or_treasury"
+    EXCHANGE = "exchange"
+    REPOSITORY = "repository"
+    MARKET = "market"
+
+
+class ResolutionDecision(StrEnum):
+    AUTO_RESOLVED = "auto_resolved"
+    ANALYST_CONFIRMED = "analyst_confirmed"
+    AMBIGUOUS = "ambiguous"
+    REJECTED = "rejected"
+    SUPERSEDED = "superseded"
+
+
+class SubjectRelationshipType(StrEnum):
+    OPERATES_ON = "operates_on"
+    ISSUES = "issues"
+    GOVERNED_BY = "governed_by"
+    DEVELOPED_IN = "developed_in"
+    DEPLOYED_AS = "deployed_as"
+    CONTROLLED_BY = "controlled_by"
+    AUDITED_IN = "audited_in"
+    COMPETES_WITH = "competes_with"
+
+
+def _canonical_json(payload: object) -> str:
+    return dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def _require_utc(value: datetime | None, *, field_name: str) -> datetime | None:
+    if value is not None and (value.tzinfo is None or value.utcoffset() != timedelta(0)):
+        raise ValueError(f"{field_name} must be timezone-aware UTC")
+    return value
+
+
+def _validate_display_text(value: str, *, field_name: str, max_length: int) -> str:
+    if value != value.strip() or value != normalize("NFC", value):
+        raise ValueError(f"{field_name} must be canonical display text")
+    if not value or len(value) > max_length:
+        raise ValueError(f"{field_name} has invalid display text length")
+    if any(category(character).startswith("C") for character in value):
+        raise ValueError(f"{field_name} contains unsafe display text")
+    return value
+
+
+def _validate_evidence_refs(value: tuple[str, ...]) -> tuple[str, ...]:
+    if not value:
+        raise ValueError("resolution evidence must not be empty")
+    if len(value) > 64:
+        raise ValueError("resolution evidence exceeds the supported limit")
+    if any(_EVIDENCE_REF_PATTERN.fullmatch(reference) is None for reference in value):
+        raise ValueError("resolution evidence reference is invalid")
+    if len(set(value)) != len(value):
+        raise ValueError("resolution evidence references must be unique")
+    return value
+
+
+class ExternalIdentifier(DocumentContractModel):
+    namespace: str = Field(pattern=_EXTERNAL_NAMESPACE_PATTERN)
+    value: str = Field(pattern=_EXTERNAL_VALUE_PATTERN)
+
+
+class ChainIdentifier(DocumentContractModel):
+    family: Literal["bitcoin", "evm", "solana"]
+    network: str = Field(pattern=_NETWORK_PATTERN)
+    identifier: str = Field(min_length=1, max_length=128)
+
+    @model_validator(mode="after")
+    def identifier_matches_family(self) -> Self:
+        if self.family == "evm" and _EVM_IDENTIFIER_PATTERN.fullmatch(self.identifier) is None:
+            raise ValueError("EVM identifier must be a lowercase 20-byte address")
+        if (
+            self.family == "solana"
+            and _SOLANA_IDENTIFIER_PATTERN.fullmatch(self.identifier) is None
+        ):
+            raise ValueError("Solana identifier must be canonical base58")
+        if (
+            self.family == "bitcoin"
+            and _BITCOIN_IDENTIFIER_PATTERN.fullmatch(self.identifier) is None
+        ):
+            raise ValueError("Bitcoin identifier format is invalid")
+        return self
+
+
+class _SubjectRecordBody(DocumentContractModel):
+    schema_version: Literal["1.0.0"] = "1.0.0"
+    context: ArtifactCommandContext
+    subject_id: str = Field(pattern=_SUBJECT_ID_PATTERN)
+    subject_type: SubjectType
+    canonical_name: str = Field(min_length=1, max_length=200)
+    aliases: tuple[str, ...] = Field(default=(), max_length=64)
+    external_identifiers: tuple[ExternalIdentifier, ...] = Field(default=(), max_length=64)
+    chain_identifiers: tuple[ChainIdentifier, ...] = Field(default=(), max_length=64)
+    valid_from: AwareDatetime
+    valid_to: AwareDatetime | None = None
+    resolution_decision: ResolutionDecision
+    resolution_confidence: StrictFloat = Field(ge=0.0, le=1.0)
+    resolution_evidence_refs: tuple[str, ...] = Field(min_length=1, max_length=64)
+    recorded_at: AwareDatetime
+
+    @field_validator("canonical_name")
+    @classmethod
+    def canonical_name_is_safe(cls, value: str) -> str:
+        return _validate_display_text(value, field_name="canonical name", max_length=200)
+
+    @field_validator("aliases")
+    @classmethod
+    def aliases_are_safe(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        validated = tuple(
+            _validate_display_text(alias, field_name="alias", max_length=200) for alias in value
+        )
+        if len({alias.casefold() for alias in validated}) != len(validated):
+            raise ValueError("aliases must be unique ignoring case")
+        return validated
+
+    @field_validator("resolution_evidence_refs")
+    @classmethod
+    def evidence_is_canonical(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        return _validate_evidence_refs(value)
+
+    @field_validator("valid_from", "valid_to", "recorded_at")
+    @classmethod
+    def timestamps_are_utc(cls, value: datetime | None, info: object) -> datetime | None:
+        field_name = getattr(info, "field_name", "timestamp")
+        return _require_utc(value, field_name=field_name)
+
+    @model_validator(mode="after")
+    def identity_is_unambiguous(self) -> Self:
+        if self.canonical_name.casefold() in {alias.casefold() for alias in self.aliases}:
+            raise ValueError("alias cannot duplicate the canonical name")
+        external_keys = {
+            (identifier.namespace, identifier.value) for identifier in self.external_identifiers
+        }
+        if len(external_keys) != len(self.external_identifiers):
+            raise ValueError("external identifiers must be unique")
+        chain_keys = {
+            (identifier.family, identifier.network, identifier.identifier)
+            for identifier in self.chain_identifiers
+        }
+        if len(chain_keys) != len(self.chain_identifiers):
+            raise ValueError("chain identifiers must be unique")
+        if self.valid_to is not None and self.valid_to < self.valid_from:
+            raise ValueError("validity end cannot precede validity start")
+        required_family = {
+            SubjectType.SMART_CONTRACT: "evm",
+            SubjectType.SOLANA_PROGRAM: "solana",
+            SubjectType.BITCOIN_ENTITY: "bitcoin",
+        }.get(self.subject_type)
+        if required_family is not None and (
+            not self.chain_identifiers
+            or any(identifier.family != required_family for identifier in self.chain_identifiers)
+        ):
+            raise ValueError(f"chain identifier does not match subject type {self.subject_type}")
+        return self
+
+
+class SubjectRecord(_SubjectRecordBody):
+    record_hash: str = Field(pattern=_HASH_PATTERN)
+
+    @model_validator(mode="after")
+    def hash_matches(self) -> Self:
+        if self.record_hash != _subject_record_hash(self):
+            raise ValueError("subject record hash does not match its canonical content")
+        return self
+
+
+class _SubjectRelationshipBody(DocumentContractModel):
+    schema_version: Literal["1.0.0"] = "1.0.0"
+    context: ArtifactCommandContext
+    source_subject_id: str = Field(pattern=_SUBJECT_ID_PATTERN)
+    target_subject_id: str = Field(pattern=_SUBJECT_ID_PATTERN)
+    relationship_type: SubjectRelationshipType
+    valid_from: AwareDatetime
+    valid_to: AwareDatetime | None = None
+    resolution_confidence: StrictFloat = Field(ge=0.0, le=1.0)
+    evidence_refs: tuple[str, ...] = Field(min_length=1, max_length=64)
+    recorded_at: AwareDatetime
+
+    @field_validator("evidence_refs")
+    @classmethod
+    def evidence_is_canonical(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        return _validate_evidence_refs(value)
+
+    @field_validator("valid_from", "valid_to", "recorded_at")
+    @classmethod
+    def timestamps_are_utc(cls, value: datetime | None, info: object) -> datetime | None:
+        field_name = getattr(info, "field_name", "timestamp")
+        return _require_utc(value, field_name=field_name)
+
+    @model_validator(mode="after")
+    def relationship_is_valid(self) -> Self:
+        if self.source_subject_id == self.target_subject_id:
+            raise ValueError("a subject cannot relate to itself")
+        if self.valid_to is not None and self.valid_to < self.valid_from:
+            raise ValueError("relationship validity end cannot precede start")
+        return self
+
+
+class SubjectRelationship(_SubjectRelationshipBody):
+    relationship_id: str = Field(pattern=_RELATIONSHIP_ID_PATTERN)
+
+    @model_validator(mode="after")
+    def identifier_matches(self) -> Self:
+        if self.relationship_id != _subject_relationship_id(self):
+            raise ValueError("subject relationship identifier does not match its canonical content")
+        return self
+
+
+def _subject_record_body(record: _SubjectRecordBody) -> dict[str, object]:
+    return record.model_dump(mode="json", exclude={"record_hash"})
+
+
+def _subject_record_hash(record: _SubjectRecordBody) -> str:
+    return f"sha256:{sha256(_canonical_json(_subject_record_body(record)).encode()).hexdigest()}"
+
+
+def _subject_relationship_body(relationship: _SubjectRelationshipBody) -> dict[str, object]:
+    return relationship.model_dump(mode="json", exclude={"relationship_id"})
+
+
+def _subject_relationship_id(relationship: _SubjectRelationshipBody) -> str:
+    digest = sha256(_canonical_json(_subject_relationship_body(relationship)).encode()).hexdigest()
+    return f"subjectrel:{digest}"
+
+
+def build_subject_record(
+    *,
+    context: ArtifactCommandContext,
+    subject_uuid: UUID,
+    subject_type: SubjectType,
+    canonical_name: str,
+    aliases: tuple[str, ...],
+    external_identifiers: tuple[ExternalIdentifier, ...],
+    chain_identifiers: tuple[ChainIdentifier, ...],
+    valid_from: datetime,
+    resolution_decision: ResolutionDecision,
+    resolution_confidence: float,
+    resolution_evidence_refs: tuple[str, ...],
+    recorded_at: datetime,
+    valid_to: datetime | None = None,
+) -> SubjectRecord:
+    body = _SubjectRecordBody(
+        context=context,
+        subject_id=f"subject:{subject_uuid.hex}",
+        subject_type=subject_type,
+        canonical_name=canonical_name,
+        aliases=aliases,
+        external_identifiers=external_identifiers,
+        chain_identifiers=chain_identifiers,
+        valid_from=valid_from,
+        valid_to=valid_to,
+        resolution_decision=resolution_decision,
+        resolution_confidence=resolution_confidence,
+        resolution_evidence_refs=resolution_evidence_refs,
+        recorded_at=recorded_at,
+    )
+    return SubjectRecord.model_validate(
+        {**body.model_dump(), "record_hash": _subject_record_hash(body)}
+    )
+
+
+def build_subject_relationship(
+    *,
+    context: ArtifactCommandContext,
+    source_subject_id: str,
+    target_subject_id: str,
+    relationship_type: SubjectRelationshipType,
+    valid_from: datetime,
+    resolution_confidence: float,
+    evidence_refs: tuple[str, ...],
+    recorded_at: datetime,
+    valid_to: datetime | None = None,
+) -> SubjectRelationship:
+    body = _SubjectRelationshipBody(
+        context=context,
+        source_subject_id=source_subject_id,
+        target_subject_id=target_subject_id,
+        relationship_type=relationship_type,
+        valid_from=valid_from,
+        valid_to=valid_to,
+        resolution_confidence=resolution_confidence,
+        evidence_refs=evidence_refs,
+        recorded_at=recorded_at,
+    )
+    return SubjectRelationship.model_validate(
+        {**body.model_dump(), "relationship_id": _subject_relationship_id(body)}
+    )
+
+
+__all__ = [
+    "ChainIdentifier",
+    "ExternalIdentifier",
+    "ResolutionDecision",
+    "SubjectRecord",
+    "SubjectRelationship",
+    "SubjectRelationshipType",
+    "SubjectType",
+    "build_subject_record",
+    "build_subject_relationship",
+]

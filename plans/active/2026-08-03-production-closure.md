@@ -106,6 +106,24 @@
   remains `not_proven` until source/alert/regression production authorities and release runtime are
   fully qualified.
 
+### M2C. Canonical subjects and Protocols & Assets workspace
+
+- Goal: establish the missing subject-centered authority required by criterion 4 before exposing a
+  native Protocols & Assets destination.
+- Files / systems: strict domain contracts, append-only PostgreSQL subject/relationship registry,
+  workspace-scoped API, existing document/research/observation/monitoring projections, Swift
+  client/store, and native dossier navigation.
+- Changes: register immutable canonical subjects with type, aliases, external and chain identifiers,
+  validity, confidence, resolution decision, and evidence; record typed evidenced relationships;
+  reject silent alias merges and cross-workspace identity reuse; then compose subject dossiers from
+  authoritative existing stores with explicit unavailable states for missing category authority.
+- Verification: contract red-green tests; migration immutability, idempotency/conflict, alias
+  collision, relationship, and workspace-isolation tests; exact API identity; strict Swift decode,
+  cancellation/latest-wins; real subject registration and dossier reload over authenticated UDS.
+- Expected result: Protocols & Assets becomes a real subject/dossier workspace rather than twelve
+  decorative tabs. Criterion 4 remains `not_proven` until every named category has production
+  authority, native inspection, and signed-artifact evidence.
+
 ### M3. Production document intelligence and retrieval qualification
 
 - Goal: qualify born-digital and scanned PDF paths, five chunkers, retrieval, reranking, abstention, injection resistance, and citation/numerical integrity.
