@@ -16,6 +16,7 @@ def evaluate_coverage(
     query_family: QueryFamily,
     items: tuple[FusedEvidenceItem, ...],
     required_document_count: int = 1,
+    unavailable_planes: frozenset[RetrievalDataPlane] = frozenset(),
 ) -> tuple[CoverageCell, ...]:
     """Return coverage cells; missing primary evidence blocks material packets."""
     cells: list[CoverageCell] = []
@@ -72,6 +73,36 @@ def evaluate_coverage(
                 requirement_id="exact_identifier_hit",
                 status=CoverageStatus.NOT_APPLICABLE,
                 detail="exact lookup not required for this query family",
+            )
+        )
+
+    dense_hits = [
+        item
+        for item in items
+        if any(
+            rank.data_plane is RetrievalDataPlane.DENSE_DOCUMENT for rank in item.component_ranks
+        )
+    ]
+    if RetrievalDataPlane.DENSE_DOCUMENT in unavailable_planes:
+        cells.append(
+            CoverageCell(
+                requirement_id="dense_document_retrieval",
+                status=CoverageStatus.PARTIALLY_SATISFIED,
+                detail=(
+                    "dense query embedding unavailable; lexical and exact planes remained active"
+                ),
+            )
+        )
+    else:
+        cells.append(
+            CoverageCell(
+                requirement_id="dense_document_retrieval",
+                status=CoverageStatus.SATISFIED if dense_hits else CoverageStatus.MISSING,
+                detail=(
+                    f"{len(dense_hits)} dense document components"
+                    if dense_hits
+                    else "no dense document hits"
+                ),
             )
         )
     return tuple(cells)

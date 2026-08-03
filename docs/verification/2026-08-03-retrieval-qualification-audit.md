@@ -1,0 +1,49 @@
+# Retrieval qualification audit — 2026-08-03
+
+## Verdict
+
+The active-publication development path supports local dense, PostgreSQL lexical, and EVM exact
+candidate generation, inspectable intent-weighted RRF, deterministic lexical post-reranking,
+minimal coverage, honest abstention, and explicit dense-unavailable degradation. It is not the
+production retrieval system described by Section 16 or acceptance criteria 25–40.
+
+## Acceptance boundary
+
+| Criteria | Current evidence | Remaining production gate |
+| --- | --- | --- |
+| 25–26 — identity | Exact extraction recognizes EVM addresses and exact hits participate in coverage. | Add Solana and Bitcoin identifiers, canonical entity/alias resolution, ambiguity state, and material-query blocking. |
+| 27 — as-of | A deterministic cutoff manifest records query time and active publication/index IDs. | Enforce historical source-time filtering and frozen snapshot reproduction. |
+| 28–29 — planes and routing | Dense document, lexical, and EVM exact planes run over active publications; query-family weights affect fusion. | Structured, edge, time-series, chain, development, and calculation planes plus validated intent routing are absent. |
+| 30 — expansion | None in the current retrieval package. | Implement typed parent, table, figure, definition, footnote, governance, chain, and calculation expansion. |
+| 31 — inspectability | Every fused item retains component data plane, raw score, and component rank. | Surface complete filters, weights, exclusions, version choice, and score traces in native and replay views. |
+| 32–33 — reranking | Deterministic lexical overlap reorders RRF results and unexpected failures remain visible. | Qualify a local cross-encoder; constrain and evaluate any optional LLM reranker. |
+| 34–35 — sufficiency/repair | Minimal primary-document and exact-hit coverage exists. | Add full requirement/contradiction/freshness coverage and bounded repair rounds. |
+| 36 — abstention | Empty active evidence and exact lookup without an exact component deterministically abstain. | Qualify abstention precision/recall on labelled sealed cases and inspect it in the release artifact. |
+| 37 — injection | A deterministic injection-probe suite exists. | Prove source instructions cannot influence tool/system authority end to end. |
+| 38 — degradation | Expected dense embedding/model unavailability now skips only the dense plane, records partial coverage and missing evidence, and continues lexical/exact retrieval. Unexpected errors still fail visibly. | Prove missing vector index, reranker, large model, stale structured data, and missing chain snapshot scenarios in runtime and the signed artifact. |
+| 39 — replay | Replay records pin query, plan, cutoff, fusion configuration, outcome, packet, and code version hashes. | Implement stored-candidate exact replay plus recomputed and comparative replay against frozen data. |
+| 40 — promotion | Development tests freeze core contracts. | Add labelled retrieval datasets, statistical baselines, resource/latency gates, harmful-regression thresholds, and signed promotion evidence. |
+
+## Defect closed in this slice
+
+`HybridRetrievalService` previously embedded the query before running any candidate plane. A missing
+or Safe-Mode-disabled embedding model therefore aborted lexical and exact retrieval, contradicting
+the specified degraded mode.
+
+The corrected boundary introduces one explicit `DenseQueryUnavailable` signal. The engine translates
+only expected Safe Mode and governed embedding errors into that signal. Retrieval then:
+
+1. skips dense generation;
+2. keeps lexical and exact planes active;
+3. records `dense_document_retrieval` as partially satisfied;
+4. records `dense_query_embedding_unavailable` in packet missing evidence;
+5. still abstains when the remaining evidence is insufficient;
+6. propagates every unexpected exception rather than silently falling back.
+
+## Readiness boundary
+
+- Three-plane active-publication retrieval: **development-qualified**.
+- Dense-unavailable lexical/exact degradation: **automated behavior proven**.
+- Production multi-plane retrieval and expansion: **not implemented**.
+- Cross-encoder, full sufficiency/repair, labelled evaluation, and replay: **not proven**.
+- Signed release artifact: **not yet evaluated**.

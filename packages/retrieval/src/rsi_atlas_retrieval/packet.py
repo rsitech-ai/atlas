@@ -40,6 +40,10 @@ class RetrievalServiceError(ValueError):
     """Raised when hybrid retrieval fails closed."""
 
 
+class DenseQueryUnavailable(RetrievalServiceError):
+    """Raised when the governed dense-query embedding boundary is unavailable."""
+
+
 class HybridRetrievalService:
     """Run hybrid retrieval against active publications (RRF + lexical rerank)."""
 
@@ -121,12 +125,19 @@ class HybridRetrievalService:
         )
 
         candidates_by_plane: dict[RetrievalDataPlane, tuple[EvidenceCandidate, ...]] = {}
-        query_vector = vector_literal(self._embed_text(query.text))
+        unavailable_planes: set[RetrievalDataPlane] = set()
+        try:
+            query_vector = vector_literal(self._embed_text(query.text))
+        except DenseQueryUnavailable:
+            query_vector = None
+            unavailable_planes.add(RetrievalDataPlane.DENSE_DOCUMENT)
         for document_version_id, chunk_set_id in zip(
             query.document_version_ids, query.chunk_set_ids, strict=True
         ):
             for step in active_plan.steps:
                 if step.data_plane is RetrievalDataPlane.DENSE_DOCUMENT:
+                    if query_vector is None:
+                        continue
                     dense = self._generator.generate_dense(
                         context=query.context,
                         document_version_id=document_version_id,
@@ -169,7 +180,12 @@ class HybridRetrievalService:
         )
         if self._lexical_rerank and fused:
             fused = rerank_fused_lexical(query=query.text, items=fused, final_k=20)
-        coverage = evaluate_coverage(query_family=query.query_family, items=fused)
+        unavailable = frozenset(unavailable_planes)
+        coverage = evaluate_coverage(
+            query_family=query.query_family,
+            items=fused,
+            unavailable_planes=unavailable,
+        )
         if should_abstain(coverage) or not fused:
             return RetrievalAbstention(
                 run_id=run_id,
@@ -178,7 +194,11 @@ class HybridRetrievalService:
                 cutoff=cutoff,
                 coverage=coverage
                 if coverage
-                else evaluate_coverage(query_family=query.query_family, items=()),
+                else evaluate_coverage(
+                    query_family=query.query_family,
+                    items=(),
+                    unavailable_planes=unavailable,
+                ),
                 reason="insufficient evidence for material question",
                 recorded_at=recorded_at,
             )
@@ -197,6 +217,11 @@ class HybridRetrievalService:
             cutoff=cutoff,
             items=fused,
             coverage=coverage,
+            missing_evidence=(
+                ("dense_query_embedding_unavailable",)
+                if RetrievalDataPlane.DENSE_DOCUMENT in unavailable
+                else ()
+            ),
             recorded_at=recorded_at,
         )
 
