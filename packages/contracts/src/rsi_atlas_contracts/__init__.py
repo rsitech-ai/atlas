@@ -282,6 +282,15 @@ from rsi_atlas_contracts.report_lineage import (
     report_lineage_validation_hash,
     report_sentence_binding_id,
 )
+from rsi_atlas_contracts.report_repair import (
+    FrozenReportSection,
+    ReportRepairAssessment,
+    ReportRepairDisposition,
+    ReportRepairFailureKind,
+    ReportRepairTask,
+    report_repair_assessment_hash,
+    report_repair_task_hash,
+)
 from rsi_atlas_contracts.research import (
     BLOCKED_SPECIALISTS,
     DEVELOPMENT_SPECIALISTS,
@@ -483,6 +492,7 @@ __all__ = [
     "FeatureValue",
     "FinalityState",
     "FindingCompletionStatus",
+    "FrozenReportSection",
     "FusedEvidenceItem",
     "GitHubRecord",
     "GovernanceApprovalRecord",
@@ -543,6 +553,10 @@ __all__ = [
     "ReportNumberSource",
     "ReportNumericalValidation",
     "ReportPublicationOutcome",
+    "ReportRepairAssessment",
+    "ReportRepairDisposition",
+    "ReportRepairFailureKind",
+    "ReportRepairTask",
     "ReportSection",
     "ReportSentenceBinding",
     "ResearchAssertion",
@@ -647,6 +661,8 @@ __all__ = [
     "report_number_binding_id",
     "report_numerical_content_hash",
     "report_numerical_validation_hash",
+    "report_repair_assessment_hash",
+    "report_repair_task_hash",
     "report_sentence_binding_id",
     "reproduction_bundle_id",
     "research_assertion_id",

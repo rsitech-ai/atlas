@@ -1,0 +1,195 @@
+"""Bounded targeted repair that cannot bypass full deterministic revalidation."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from hashlib import sha256
+from json import dumps
+
+from rsi_atlas_contracts import (
+    FrozenReportSection,
+    ReportDraft,
+    ReportNumberBinding,
+    ReportNumberSource,
+    ReportRepairAssessment,
+    ReportRepairDisposition,
+    ReportRepairFailureKind,
+    ReportRepairTask,
+    ReportSection,
+    report_numerical_content_hash,
+    report_repair_assessment_hash,
+    report_repair_task_hash,
+)
+
+
+class ReportRepairError(ValueError):
+    """A proposed repair violates a frozen deterministic dependency."""
+
+
+def _section_hash(section: ReportSection) -> str:
+    return sha256(
+        dumps(
+            section.model_dump(mode="json"),
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode()
+    ).hexdigest()
+
+
+def _calculation_semantics(
+    bindings: tuple[ReportNumberBinding, ...],
+) -> tuple[tuple[str, str, str, str], ...]:
+    return tuple(
+        sorted(
+            (
+                item.source_id,
+                item.value,
+                item.unit,
+                item.display_text,
+            )
+            for item in bindings
+            if item.source is ReportNumberSource.CALCULATION
+        )
+    )
+
+
+def _validate_binding_spans(
+    *,
+    report: ReportDraft,
+    bindings: tuple[ReportNumberBinding, ...],
+) -> None:
+    sections = {item.section_id: item for item in report.sections}
+    for binding in bindings:
+        section = sections.get(binding.section_id)
+        if section is None or (
+            section.prose[binding.character_start : binding.character_end] != binding.display_text
+        ):
+            raise ReportRepairError("repair numerical binding does not match report text")
+
+
+def create_report_repair_task(
+    *,
+    report: ReportDraft,
+    round_number: int,
+    failure_kind: ReportRepairFailureKind,
+    affected_section_ids: tuple[str, ...],
+    numerical_bindings: tuple[ReportNumberBinding, ...],
+    deterministic_failure_codes: tuple[str, ...],
+    created_at: datetime,
+) -> ReportRepairTask:
+    frozen_report = ReportDraft.model_validate_json(report.model_dump_json())
+    _validate_binding_spans(report=frozen_report, bindings=numerical_bindings)
+    section_by_id = {item.section_id: item for item in frozen_report.sections}
+    if not affected_section_ids or any(item not in section_by_id for item in affected_section_ids):
+        raise ReportRepairError("repair affected section is missing from report")
+    frozen_sections = tuple(
+        FrozenReportSection(section_id=item.section_id, section_hash=_section_hash(item))
+        for item in frozen_report.sections
+        if item.section_id not in set(affected_section_ids)
+    )
+    authoritative_calculation_ids = tuple(
+        sorted(
+            {
+                item.source_id
+                for item in numerical_bindings
+                if item.source is ReportNumberSource.CALCULATION
+            }
+        )
+    )
+    content_hash = report_numerical_content_hash(frozen_report)
+    task_hash = report_repair_task_hash(
+        original_report_id=frozen_report.report_id,
+        original_content_hash=content_hash,
+        round_number=round_number,
+        failure_kind=failure_kind,
+        affected_section_ids=affected_section_ids,
+        frozen_sections=frozen_sections,
+        authoritative_calculation_ids=authoritative_calculation_ids,
+        deterministic_failure_codes=deterministic_failure_codes,
+    )
+    return ReportRepairTask(
+        task_id=f"report-repair:{task_hash}",
+        original_report_id=frozen_report.report_id,
+        original_content_hash=content_hash,
+        round_number=round_number,
+        failure_kind=failure_kind,
+        affected_section_ids=affected_section_ids,
+        frozen_sections=frozen_sections,
+        authoritative_calculation_ids=authoritative_calculation_ids,
+        deterministic_failure_codes=deterministic_failure_codes,
+        created_at=created_at,
+    )
+
+
+def assess_report_repair_candidate(
+    *,
+    task: ReportRepairTask,
+    original: ReportDraft,
+    candidate: ReportDraft,
+    original_numerical_bindings: tuple[ReportNumberBinding, ...],
+    candidate_numerical_bindings: tuple[ReportNumberBinding, ...],
+    evaluated_at: datetime,
+) -> ReportRepairAssessment:
+    frozen_task = ReportRepairTask.model_validate_json(task.model_dump_json())
+    original = ReportDraft.model_validate_json(original.model_dump_json())
+    candidate = ReportDraft.model_validate_json(candidate.model_dump_json())
+    _validate_binding_spans(report=original, bindings=original_numerical_bindings)
+    _validate_binding_spans(report=candidate, bindings=candidate_numerical_bindings)
+    if (
+        original.report_id != frozen_task.original_report_id
+        or report_numerical_content_hash(original) != frozen_task.original_content_hash
+    ):
+        raise ReportRepairError("repair task does not match original report")
+    if (
+        candidate.context.tenant_id != original.context.tenant_id
+        or candidate.context.workspace_id != original.context.workspace_id
+        or candidate.run_id != original.run_id
+        or candidate.title != original.title
+        or candidate.version != original.version + 1
+    ):
+        raise ReportRepairError("repair candidate changes immutable report scope")
+    candidate_sections = {item.section_id: item for item in candidate.sections}
+    for frozen in frozen_task.frozen_sections:
+        section = candidate_sections.get(frozen.section_id)
+        if section is None or _section_hash(section) != frozen.section_hash:
+            raise ReportRepairError("repair candidate changes a frozen section")
+    if _calculation_semantics(original_numerical_bindings) != _calculation_semantics(
+        candidate_numerical_bindings
+    ):
+        raise ReportRepairError("repair candidate changes an authoritative calculation")
+    candidate_calculation_ids = tuple(
+        sorted(
+            {
+                item.source_id
+                for item in candidate_numerical_bindings
+                if item.source is ReportNumberSource.CALCULATION
+            }
+        )
+    )
+    if candidate_calculation_ids != frozen_task.authoritative_calculation_ids:
+        raise ReportRepairError("repair candidate changes authoritative calculation lineage")
+    next_round_allowed = frozen_task.round_number < 2
+    assessment_hash = report_repair_assessment_hash(
+        task_id=frozen_task.task_id,
+        candidate_report_id=candidate.report_id,
+        disposition=ReportRepairDisposition.REQUIRES_FULL_REVALIDATION,
+        next_round_allowed=next_round_allowed,
+    )
+    return ReportRepairAssessment(
+        assessment_id=f"report-repair-assessment:{assessment_hash}",
+        task_id=frozen_task.task_id,
+        candidate_report_id=candidate.report_id,
+        disposition=ReportRepairDisposition.REQUIRES_FULL_REVALIDATION,
+        deterministic_failures_cleared=False,
+        frozen_sections_preserved=True,
+        authoritative_calculations_preserved=True,
+        next_round_allowed=next_round_allowed,
+        evaluated_at=evaluated_at,
+    )
+
+
+__all__ = [
+    "ReportRepairError",
+    "assess_report_repair_candidate",
+    "create_report_repair_task",
+]
