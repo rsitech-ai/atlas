@@ -136,6 +136,20 @@ def test_regression_summary_fails_closed_without_complete_run_evidence() -> None
             summary="Incomplete counts.",
         )
 
+
+def test_more_flag_requires_a_full_visible_window() -> None:
+    with pytest.raises(ValidationError):
+        WorkflowOverview(
+            state=OverviewDataState.AVAILABLE,
+            visible_count=1,
+            has_more=True,
+            in_progress=1,
+            awaiting_review=0,
+            completed=0,
+            failed=0,
+            latest_updated_at=NOW,
+        )
+
     with pytest.raises(ValidationError):
         RegressionOverview(
             state=OverviewDataState.UNAVAILABLE,

@@ -4,8 +4,8 @@ Date: 2026-08-03
 
 ## Scope
 
-This slice adds the backend read projection for the native Command Center. It is development
-component evidence for criterion 3, not proof that the complete native Command Center or the final
+This slice adds the bounded backend projection and native workspace-activity dashboard for the
+Command Center. It is development runtime evidence for criterion 3, not proof that the final signed
 release artifact satisfies the criterion.
 
 ## Behavior
@@ -22,12 +22,26 @@ release artifact satisfies the criterion.
   regression authority is configured.
 - Dependency or validation failures return a sanitized 503 response instead of partial or invented
   dashboard evidence.
+- The native client sends exact tenant, workspace, actor, and per-request trace identity over the
+  authenticated local transport and rejects response identity drift.
+- The native store preserves the last successful evidence on refresh failure, treats cancellation
+  as cancellation, and prevents an older request from overwriting newer state.
+- Adaptive cards expose workflows, source health and freshness, alerts, and regression state.
+  Models and resources remain sourced from the existing real runtime status instead of being
+  duplicated or fabricated.
+- Stable accessibility identifiers cover the section, cards, timestamp, loading, stale, failure,
+  and retry states. Combined card labels include bounded-count semantics, breakdown, and freshness.
 
 ## Verification
 
-The focused cluster passed 50 tests, covering strict contracts, bounded aggregation, sanitized API
+The Python focused cluster passed 50 tests, covering strict contracts, bounded aggregation, sanitized API
 failure, authenticated workspace identity, real PostgreSQL observation and alert reads, workspace
 isolation, monitoring APIs, collector APIs, and research APIs.
+
+All 95 Swift tests and the Swift product build passed. The new focused Swift tests cover strict
+decoding, exact route and identity headers, response binding, response bounds, transport
+cancellation, latest-request-wins refresh, stale-state preservation, truthful count copy, and
+accessible card semantics.
 
 Static checks passed for the changed Python source:
 
@@ -36,9 +50,26 @@ Static checks passed for the changed Python source:
 - strict mypy across contracts, research, storage, and engine
 - `git diff --check`
 
+## Runtime observation
+
+A fresh debug executable connected to a release-configured engine over its authenticated Unix
+domain socket. The socket and token were both mode `0600`. The endpoint returned HTTP 200 for the
+app's persisted workspace identity, and engine logs recorded the exact workspace overview and
+system-status requests.
+
+At the compact dark-mode window, the app rendered four unclipped cards: empty workflows, empty
+sources, empty alerts, and an explicitly unavailable regression authority. Source and alert cards
+retained their complete zero-state breakdowns, the generated timestamp was visible, and existing
+runtime rows remained independently truthful; the host resource policy was visibly blocked rather
+than hidden by the successful overview request. Engine shutdown was clean and removed the socket.
+
+Literal click, keyboard-focus traversal, and VoiceOver speech were not exercised because macOS
+Computer Use accessibility permission remains unavailable to this task. The inspection screenshot
+contained unrelated private desktop context and was moved to Trash after review.
+
 ## Remaining boundary
 
-Criterion 3 remains `not_proven`. The native Swift client, refresh lifecycle, accessible dashboard
-presentation, real authenticated-UDS runtime exercise, restart behavior, and signed release-artifact
-proof are not part of this backend slice. Regression status must remain unavailable until a durable
-production regression-run source exists.
+Criterion 3 remains `not_proven`. A durable governed production regression-run source, populated
+and stale/error runtime scenarios, literal keyboard and VoiceOver interaction, the complete
+appearance/size matrix, restart evidence, and signed release-artifact proof remain open. Regression
+status must remain unavailable until its production authority exists.

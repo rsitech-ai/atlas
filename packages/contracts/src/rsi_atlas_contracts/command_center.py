@@ -42,6 +42,8 @@ def _validate_count_state(
         raise ValueError("empty overview must have zero counts and no latest timestamp")
     if state is OverviewDataState.AVAILABLE and (visible_count == 0 or latest is None):
         raise ValueError("available overview requires evidence and a latest timestamp")
+    if has_more and visible_count != 200:
+        raise ValueError("truncated overview requires a full visible window")
 
 
 class WorkflowOverview(DocumentContractModel):

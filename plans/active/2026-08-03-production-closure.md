@@ -222,11 +222,17 @@
   cross-workspace reads fail closed. Regression history remains explicitly `unavailable` because
   Atlas has no durable production regression authority. The focused cluster passes 50 tests,
   including real PostgreSQL storage; Ruff, format, strict mypy, and diff checks pass.
-- 2026-08-03: Current: bind the strict Command Center overview to the native dashboard with exact
-  workspace identity, authenticated UDS transport, latest-request-wins refresh, explicit
-  empty/error/truncated states, and accessible presentation tests.
-- 2026-08-03: Next: exercise the native overview against a real local runtime, then update criterion
-  3 evidence without promoting it beyond the proven layer.
+- 2026-08-03: Completed the M2B native/runtime half. Swift mirrors the strict bounded contract,
+  binds each response to exact tenant/workspace/actor/trace identity, preserves last-good evidence
+  on refresh failure, and prevents stale requests from winning. Adaptive cards report workflow,
+  source, alert, and honest regression state with stable accessibility semantics; existing runtime
+  rows remain the authority for models and resources. All 95 Swift tests and the product build pass.
+  A real debug app used authenticated `0600` UDS IPC, received overview HTTP 200, and rendered four
+  unclipped compact dark-mode cards; clean shutdown removed the socket. Criterion 3 remains
+  `not_proven` within the boundary in `docs/verification/2026-08-03-command-center-overview.md`.
+- 2026-08-03: Current: review and exact-head full regression for the completed M2B slice.
+- 2026-08-03: Next: continue the highest-value unblocked native product criterion after exact-head
+  closure; retain literal keyboard/VoiceOver and signed-artifact evidence as distinct later gates.
 
 ## Rollback / Recovery
 
