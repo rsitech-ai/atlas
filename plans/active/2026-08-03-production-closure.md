@@ -75,6 +75,21 @@
 - Verification: 860x600 and 1120x760; Light/Dark; increased contrast; reduced motion; keyboard-only; VoiceOver; strict-offline socket capture.
 - Expected result: Product/UX and native/zero-egress evidence can advance only for the paths actually exercised.
 
+### M2A. Native visibility presets
+
+- Goal: add the Analyst, Advanced, and Engineering visibility control required by criterion 2
+  without exposing placeholder destinations or implying that missing Studio modules exist.
+- Files / systems: native navigation models, persisted SwiftUI state, sidebar presentation,
+  accessibility identifiers, and focused Swift tests.
+- Changes: define closed preset semantics over currently installed destinations; persist the chosen
+  preset; normalize a now-hidden selection safely; present an accessible sidebar selector and
+  concise scope explanation.
+- Verification: red-green preset mapping/fallback tests; complete Swift tests and product build;
+  focused visual/accessibility inspection when macOS UI control permission is available.
+- Expected result: the preset control is repo-ready and truthful for installed workspaces. Criterion
+  2 remains `not_proven` until the complete Engineering Studio visibility surface and release
+  artifact interaction evidence exist.
+
 ### M3. Production document intelligence and retrieval qualification
 
 - Goal: qualify born-digital and scanned PDF paths, five chunkers, retrieval, reranking, abstention, injection resistance, and citation/numerical integrity.
@@ -165,8 +180,22 @@
 - 2026-08-03: Completed automatic round-two advancement. A failed round-one revalidation now creates the second task from the exact failed candidate while preserving the server-owned failure kind and affected scope and replacing caller input with deterministic failure codes. The PostgreSQL/API E2E proves automatic advancement through both passing and repeated-failure branches across restart.
 - 2026-08-03: Completed evidence-backed server regeneration. An evidence-changing repair must authorize its exact stored packet run before model work; the transient generated report does not enter version history; only affected sections and their generated assertion/citation lineage replace the original; frozen sections retain exact original lineage; and the candidate enters complete deterministic revalidation. The macOS repair surface is read-only for evidence failures and issues a distinct regeneration command. Fourteen domain tests, 38 focused repair/API tests, the real PostgreSQL/API restart E2E, Ruff/format, strict mypy, all 78 Swift tests, and the product build pass.
 - 2026-08-03: Completed automatic initial repair-task binding. Numerical, citation, and lineage failures are classified by typed validator stage and report topology into a server-owned failure kind, affected-section set, and stable deterministic code. Start/resume creates round one idempotently and returns the durable interrupted checkpoint. The caller-authored repair-start API is removed. Forty-eight focused tests and the real PostgreSQL/API E2E prove automatic ordinary, evidence-changing, passing, and repeated-failure paths; Ruff/format, strict mypy, all 78 Swift tests, and the product build pass.
-- 2026-08-03: Current: M4 literal native repair runtime, accessibility/appearance, and zero-egress proof.
-- 2026-08-03: Next: exercise both automatic repair paths in the real app across restart, capture stable accessibility and appearance evidence, then run the exact-head repository and zero-egress gates.
+- 2026-08-03: Completed the development-component zero-egress slice. A real attempt exposed
+  Uvicorn's permissive `0666` socket creation; Atlas now pre-binds and verifies the release UDS at
+  `0600`, passes it by descriptor, and cleans it by socket identity. The exact debug app passed the
+  offline sandbox with external TCP/mDNS denied and only the exact UDS allowed. Exact commit
+  `b2b7342` passed 1,437 Python tests with one optional skip, all 78 Swift tests, and the Swift build.
+  Signed-artifact zero-egress and literal native interaction/accessibility remain open.
+- 2026-08-03: Completed M2A native visibility preset foundation. Analyst, Advanced, and Engineering
+  scopes are persisted and limited to installed workspaces; invalid persistence and hidden
+  selections fail safe; explicit chunk inspection promotes to the minimum visible scope. Four
+  focused red-green tests, all 82 Swift tests, and the product build pass. A compact debug launch
+  showed the Analyst selector with exactly four unclipped destinations. Criterion 2 remains
+  `not_proven` pending complete Studio modules and literal release accessibility/persistence proof.
+- 2026-08-03: Current: select the next unblocked product/UX criterion while the macOS Accessibility
+  permission gate blocks literal repair and all-preset interaction evidence.
+- 2026-08-03: Next: audit criterion 3 Command Center coverage against workflows, source freshness,
+  alerts, and regressions; implement the smallest honest native/data slice rather than placeholders.
 
 ## Rollback / Recovery
 

@@ -28,12 +28,19 @@
       "requirement": "Analyst, Advanced, and Engineering visibility presets are available.",
       "status": "not_proven",
       "evidence_refs": [
-        "docs/acceptance-matrix.md"
+        "docs/acceptance-matrix.md",
+        "apps/macos/Sources/RSIAtlasApp/Models/VisibilityPreset.swift",
+        "apps/macos/Tests/RSIAtlasAppTests/VisibilityPresetTests.swift",
+        "docs/verification/2026-08-03-visibility-presets.md"
       ],
-      "automated_evidence": [],
-      "runtime_evidence": [],
+      "automated_evidence": [
+        "Swift tests lock the three preset scopes, invalid-persistence fallback, hidden-selection normalization, minimum explicit promotion for Chunks, truthful copy, and stable accessibility identifier."
+      ],
+      "runtime_evidence": [
+        "A compact 2026-08-03 debug launch showed the persisted Analyst selector and exactly its four installed workspaces without clipping."
+      ],
       "artifact_evidence": [],
-      "next_action": "Implement or audit criterion 2, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "next_action": "Complete the Engineering Studio destinations, exercise all presets through native accessibility and persistence paths, then repeat against the exact signed distribution artifact.",
       "owner_gate": null
     },
     {
