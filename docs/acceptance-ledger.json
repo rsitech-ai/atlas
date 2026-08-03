@@ -783,15 +783,17 @@
         "packages/research/tests/test_report_lineage.py",
         "packages/research/tests/test_workflow.py",
         "services/engine/tests/test_evidence_research_report_e2e.py",
-        "docs/verification/2026-08-03-report-lineage-audit.md"
+        "docs/verification/2026-08-03-report-lineage-audit.md",
+        "docs/verification/2026-08-03-citation-dependency-audit.md"
       ],
       "automated_evidence": [
         "The deterministic realization gate accepts exact approved assertion spans and rejects prose-only material additions, gaps, stale text hashes, missing direct-support citations, and incomplete numerical-span dependencies.",
-        "A durable lineage_validated workflow checkpoint and database constraints prevent awaiting_human/completed states without the exact stored sentence-lineage and numerical-validation identities."
+        "A durable lineage_validated workflow checkpoint and database constraints prevent awaiting_human/completed states without the exact stored sentence-lineage and numerical-validation identities.",
+        "The mandatory citation dependency gate rejects locator, excerpt, immutable artifact, publication/index, query-scope, retrieval-snapshot, and cutoff drift before sentence lineage or human review."
       ],
       "runtime_evidence": [],
       "artifact_evidence": [],
-      "next_action": "Add deterministic citation locator/artifact/subject/time replay, then qualify semantic claim extraction and entailment against owner-sealed human labels without allowing model output to override deterministic failures; prove native edit/revalidation and signed-artifact behavior.",
+      "next_action": "Qualify semantic claim extraction and entailment against owner-sealed human labels without allowing model output to override deterministic failures; prove native edit/revalidation, zero-egress, and signed-artifact behavior.",
       "owner_gate": null
     },
     {
@@ -801,16 +803,19 @@
       "evidence_refs": [
         "docs/acceptance-matrix.md",
         "packages/research/tests/test_cited_reports.py",
-        "services/engine/tests/test_evidence_research_report_e2e.py"
+        "packages/research/tests/test_workflow.py",
+        "services/engine/tests/test_evidence_research_report_e2e.py",
+        "docs/verification/2026-08-03-citation-dependency-audit.md"
       ],
       "automated_evidence": [
-        "Cited-report and vertical E2E tests require resolved citations before a report can reach analyst review."
+        "Cited-report and vertical E2E tests require resolved citations before a report can reach analyst review.",
+        "The database-constrained citations_validated checkpoint binds every rendered document citation to exact stored source dependencies before sentence lineage and analyst review."
       ],
       "runtime_evidence": [
         "The 2026-08-03 workflow reached awaiting_human with three bound citations and zero issues before the immutable decision was accepted."
       ],
       "artifact_evidence": [],
-      "next_action": "Exercise citation binding for every citation family and prove rendering order in the signed native artifact.",
+      "next_action": "Exercise binding for every citation family, prove native rendering and inspection order, and repeat against the signed artifact.",
       "owner_gate": null
     },
     {
@@ -818,12 +823,20 @@
       "requirement": "Document, chain, market, code, and calculation citations resolve.",
       "status": "not_proven",
       "evidence_refs": [
-        "docs/acceptance-matrix.md"
+        "docs/acceptance-matrix.md",
+        "packages/research/tests/test_citation_dependencies.py",
+        "packages/storage/tests/test_postgres_integration.py",
+        "services/engine/tests/test_evidence_research_report_e2e.py",
+        "docs/verification/2026-08-03-citation-dependency-audit.md"
       ],
-      "automated_evidence": [],
-      "runtime_evidence": [],
+      "automated_evidence": [
+        "Document citations now resolve to exact immutable chunk, page/source-element, artifact, publication/index, locator, excerpt, query-scope, and cutoff dependencies and replay after restart."
+      ],
+      "runtime_evidence": [
+        "The PostgreSQL vertical E2E passed the complete document-citation dependency gate before restart-safe analyst review."
+      ],
       "artifact_evidence": [],
-      "next_action": "Implement or audit criterion 53, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "next_action": "Add equivalent fail-closed contracts and native resolution for chain, market, code, and calculation citations, then capture zero-egress and signed-artifact evidence; document citations alone do not prove this criterion.",
       "owner_gate": null
     },
     {
@@ -915,12 +928,14 @@
         "packages/research/tests/test_numerical_reports.py",
         "packages/research/tests/test_report_lineage.py",
         "docs/verification/2026-08-03-numerical-integrity-audit.md",
-        "docs/verification/2026-08-03-report-lineage-audit.md"
+        "docs/verification/2026-08-03-report-lineage-audit.md",
+        "docs/verification/2026-08-03-citation-dependency-audit.md"
       ],
       "automated_evidence": [
         "Numerical validation binds the complete report section content hash; changing a displayed number invalidates the prior span/value binding and fails closed.",
         "Sentence lineage binds exact text hashes and report content; edited prose invalidates frozen spans and fails before review.",
-        "Only stored exact numerical- and lineage-validation IDs can enter awaiting_human/completed workflow states; legacy pre-gate attempts reopen at the latest proven checkpoint rather than being grandfathered."
+        "Only stored exact numerical-, citation-, and lineage-validation IDs can enter awaiting_human/completed workflow states; legacy pre-gate attempts reopen at the latest proven checkpoint rather than being grandfathered.",
+        "Citation validations bind the report content and retrieval snapshot hashes, so report/source drift fails exact replay rather than silently retaining review eligibility."
       ],
       "runtime_evidence": [],
       "artifact_evidence": [],
@@ -936,11 +951,13 @@
         "packages/contracts/src/rsi_atlas_contracts/report_lineage.py",
         "packages/research/tests/test_report_lineage.py",
         "packages/storage/tests/test_postgres_integration.py",
-        "docs/verification/2026-08-03-report-lineage-audit.md"
+        "docs/verification/2026-08-03-report-lineage-audit.md",
+        "docs/verification/2026-08-03-citation-dependency-audit.md"
       ],
       "automated_evidence": [
         "Each exact rendered span is content-addressed to its character range, text hash, approved assertions, direct-support citations, and contained numerical bindings; the report and numerical dependency hashes are replayed exactly.",
-        "Append-only PostgreSQL integration proves ordered relationship replay, conflict rejection, workspace isolation, and mandatory lineage evidence before human review."
+        "Append-only PostgreSQL integration proves ordered relationship replay, conflict rejection, workspace isolation, and mandatory lineage evidence before human review.",
+        "Each direct-support citation now carries a replayable exact source dependency through the frozen retrieval snapshot, immutable chunk artifact, publication/index identity, locator, subject scope, and cutoff."
       ],
       "runtime_evidence": [],
       "artifact_evidence": [],

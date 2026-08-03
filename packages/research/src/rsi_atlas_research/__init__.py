@@ -9,6 +9,9 @@ from rsi_atlas_research.calculations import (
 from rsi_atlas_research.citation_dependencies import (
     CitationDependencyValidator,
     CitationDependencyValidatorError,
+    CitationSourceResolver,
+    CitationSourceResolverError,
+    StoredCitationSourceResolver,
 )
 from rsi_atlas_research.citations import CitationBinder, CitationError
 from rsi_atlas_research.document_specialist import DocumentEvidenceSpecialist, SpecialistError
@@ -46,6 +49,8 @@ __all__ = [
     "CitationDependencyValidator",
     "CitationDependencyValidatorError",
     "CitationError",
+    "CitationSourceResolver",
+    "CitationSourceResolverError",
     "DeterministicCalculator",
     "DocumentEvidenceSpecialist",
     "ExtractiveSpecialist",
@@ -61,6 +66,7 @@ __all__ = [
     "ResearchOrchestrator",
     "ResearchWorkflow",
     "SpecialistError",
+    "StoredCitationSourceResolver",
     "WorkflowAttempt",
     "WorkflowCheckpoint",
     "WorkflowInterrupted",

@@ -10,6 +10,7 @@ from psycopg.types.json import Jsonb
 from rsi_atlas_contracts import (
     ArtifactCommandContext,
     CalculationManifest,
+    CitationDependencyValidation,
     EvidencePacket,
     ReportDraft,
     ReportLineageValidation,
@@ -41,6 +42,14 @@ class NumericalValidationIntegrityError(RuntimeError):
 
 class NumericalValidationConflictError(RuntimeError):
     """An immutable numerical artifact already exists with different content."""
+
+
+class CitationValidationIntegrityError(RuntimeError):
+    """A citation dependency validation failed scope or replay checks."""
+
+
+class CitationValidationConflictError(RuntimeError):
+    """An immutable citation dependency artifact stores different content."""
 
 
 class LineageValidationIntegrityError(RuntimeError):
@@ -491,6 +500,205 @@ class RetrievalResearchRepository:
                     "stored calculation manifest metadata mismatch"
                 )
         return validation, tuple(calculations)
+
+    def save_citation_validation(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        validation: CitationDependencyValidation,
+    ) -> None:
+        command = ArtifactCommandContext.model_validate(context)
+        frozen = CitationDependencyValidation.model_validate_json(validation.model_dump_json())
+        report_payload = self.get_report(context=command, report_id=frozen.report_id)
+        if report_payload is None:
+            raise CitationValidationIntegrityError("citation report is not stored")
+        try:
+            report = ReportDraft.model_validate_json(dumps(report_payload))
+        except ValueError as error:
+            raise CitationValidationIntegrityError("stored citation report is invalid") from error
+        if (
+            report.context.tenant_id != command.tenant_id
+            or report.context.workspace_id != command.workspace_id
+        ):
+            raise CitationValidationIntegrityError(
+                "stored citation report context does not match command"
+            )
+        if (
+            report.run_id != frozen.run_id
+            or report_numerical_content_hash(report) != frozen.report_content_hash
+        ):
+            raise CitationValidationIntegrityError(
+                "citation validation does not match stored report"
+            )
+        snapshot = self.replay_snapshot(context=command, run_id=frozen.run_id)
+        if snapshot is None:
+            raise CitationValidationIntegrityError("citation retrieval snapshot is not stored")
+        if not isinstance(snapshot.result, EvidencePacket):
+            raise CitationValidationIntegrityError(
+                "citation validation requires a stored evidence packet"
+            )
+        if snapshot.snapshot_hash != frozen.retrieval_snapshot_hash:
+            raise CitationValidationIntegrityError(
+                "citation retrieval snapshot hash does not match validation"
+            )
+
+        with self._database.connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO atlas_research.report_citation_validations (
+                    tenant_id, workspace_id, validation_id, report_id, run_id,
+                    report_content_hash, retrieval_snapshot_hash,
+                    validation_hash, payload, validated_at
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (tenant_id, workspace_id, report_id) DO NOTHING
+                """,
+                (
+                    command.tenant_id,
+                    command.workspace_id,
+                    frozen.validation_id,
+                    frozen.report_id,
+                    frozen.run_id,
+                    frozen.report_content_hash,
+                    frozen.retrieval_snapshot_hash,
+                    frozen.validation_hash,
+                    Jsonb(frozen.model_dump(mode="json")),
+                    frozen.validated_at,
+                ),
+            )
+            row = connection.execute(
+                """
+                SELECT payload
+                FROM atlas_research.report_citation_validations
+                WHERE tenant_id = %s AND workspace_id = %s AND report_id = %s
+                """,
+                (command.tenant_id, command.workspace_id, frozen.report_id),
+            ).fetchone()
+            if row is None or dict(row[0]) != frozen.model_dump(mode="json"):
+                raise CitationValidationConflictError(
+                    "report already has different immutable citation dependencies"
+                )
+            for ordinal, dependency in enumerate(frozen.dependencies):
+                connection.execute(
+                    """
+                    INSERT INTO atlas_research.report_citation_dependencies (
+                        tenant_id, workspace_id, validation_id, dependency_id,
+                        citation_id, ordinal, payload
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (tenant_id, workspace_id, validation_id, dependency_id)
+                    DO NOTHING
+                    """,
+                    (
+                        command.tenant_id,
+                        command.workspace_id,
+                        frozen.validation_id,
+                        dependency.dependency_id,
+                        dependency.citation_id,
+                        ordinal,
+                        Jsonb(dependency.model_dump(mode="json")),
+                    ),
+                )
+            rows = connection.execute(
+                """
+                SELECT dependency_id, citation_id, payload
+                FROM atlas_research.report_citation_dependencies
+                WHERE tenant_id = %s AND workspace_id = %s AND validation_id = %s
+                ORDER BY ordinal
+                """,
+                (command.tenant_id, command.workspace_id, frozen.validation_id),
+            ).fetchall()
+            stored_dependencies = tuple(
+                (str(item[0]), str(item[1]), dict(item[2])) for item in rows
+            )
+            expected_dependencies = tuple(
+                (
+                    item.dependency_id,
+                    item.citation_id,
+                    item.model_dump(mode="json"),
+                )
+                for item in frozen.dependencies
+            )
+            if stored_dependencies != expected_dependencies:
+                raise CitationValidationConflictError("stored citation dependency ordering differs")
+            connection.commit()
+
+    def get_citation_validation(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        report_id: str,
+    ) -> CitationDependencyValidation | None:
+        command = ArtifactCommandContext.model_validate(context)
+        row = self._database.fetch_one(
+            """
+            SELECT validation_id, run_id, report_content_hash,
+                   retrieval_snapshot_hash, validation_hash, validated_at, payload
+            FROM atlas_research.report_citation_validations
+            WHERE tenant_id = %s AND workspace_id = %s AND report_id = %s
+            """,
+            (command.tenant_id, command.workspace_id, report_id),
+        )
+        if row is None:
+            return None
+        try:
+            validation = CitationDependencyValidation.model_validate_json(dumps(dict(row[6])))
+        except ValueError as error:
+            raise CitationValidationIntegrityError(
+                "stored citation dependency validation is invalid"
+            ) from error
+        if (
+            validation.validation_id != row[0]
+            or validation.report_id != report_id
+            or validation.run_id != row[1]
+            or validation.report_content_hash != row[2]
+            or validation.retrieval_snapshot_hash != row[3]
+            or validation.validation_hash != row[4]
+            or validation.validated_at != row[5]
+        ):
+            raise CitationValidationIntegrityError(
+                "stored citation dependency validation metadata mismatch"
+            )
+        report_payload = self.get_report(context=command, report_id=report_id)
+        if report_payload is None:
+            raise CitationValidationIntegrityError("citation report is missing")
+        try:
+            report = ReportDraft.model_validate_json(dumps(report_payload))
+        except ValueError as error:
+            raise CitationValidationIntegrityError("stored citation report is invalid") from error
+        snapshot = self.replay_snapshot(context=command, run_id=validation.run_id)
+        if (
+            report.run_id != validation.run_id
+            or report_numerical_content_hash(report) != validation.report_content_hash
+            or snapshot is None
+            or not isinstance(snapshot.result, EvidencePacket)
+            or snapshot.snapshot_hash != validation.retrieval_snapshot_hash
+        ):
+            raise CitationValidationIntegrityError(
+                "stored citation dependencies no longer match report or retrieval snapshot"
+            )
+        with self._database.connect(autocommit=True) as connection:
+            rows = connection.execute(
+                """
+                SELECT dependency_id, citation_id, payload
+                FROM atlas_research.report_citation_dependencies
+                WHERE tenant_id = %s AND workspace_id = %s AND validation_id = %s
+                ORDER BY ordinal
+                """,
+                (command.tenant_id, command.workspace_id, validation.validation_id),
+            ).fetchall()
+        stored_dependencies = tuple((str(item[0]), str(item[1]), dict(item[2])) for item in rows)
+        expected_dependencies = tuple(
+            (
+                item.dependency_id,
+                item.citation_id,
+                item.model_dump(mode="json"),
+            )
+            for item in validation.dependencies
+        )
+        if stored_dependencies != expected_dependencies:
+            raise CitationValidationIntegrityError(
+                "stored report citation dependency links mismatch"
+            )
+        return validation
 
     def save_lineage_validation(
         self,

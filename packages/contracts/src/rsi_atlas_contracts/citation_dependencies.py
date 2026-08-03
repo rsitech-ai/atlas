@@ -202,6 +202,7 @@ class CitationDependency(DocumentContractModel):
 def citation_dependency_validation_hash(
     *,
     report_id: str,
+    run_id: str,
     report_content_hash: str,
     retrieval_snapshot_hash: str,
     dependencies: tuple[CitationDependency, ...],
@@ -211,6 +212,7 @@ def citation_dependency_validation_hash(
         "dependency_ids": [item.dependency_id for item in dependencies],
         "report_content_hash": report_content_hash,
         "report_id": report_id,
+        "run_id": run_id,
         "retrieval_snapshot_hash": retrieval_snapshot_hash,
         "validator_version": validator_version,
     }
@@ -221,6 +223,7 @@ class CitationDependencyValidation(DocumentContractModel):
     schema_version: Literal["1.0.0"] = "1.0.0"
     validation_id: str = Field(pattern=_VALIDATION_ID_PATTERN)
     report_id: str = Field(pattern=_REPORT_ID_PATTERN)
+    run_id: str = Field(pattern=_RUN_ID_PATTERN)
     report_content_hash: str = Field(pattern=_SHA256_PATTERN)
     retrieval_snapshot_hash: str = Field(pattern=_SNAPSHOT_ID_PATTERN)
     dependencies: tuple[CitationDependency, ...] = Field(min_length=1, max_length=256)
@@ -242,6 +245,7 @@ class CitationDependencyValidation(DocumentContractModel):
             raise ValueError("citation dependencies must be unique")
         expected = citation_dependency_validation_hash(
             report_id=self.report_id,
+            run_id=self.run_id,
             report_content_hash=self.report_content_hash,
             retrieval_snapshot_hash=self.retrieval_snapshot_hash,
             dependencies=self.dependencies,

@@ -8,7 +8,10 @@ from uuid import UUID, uuid4
 from rsi_atlas_contracts import (
     ArtifactCommandContext,
     CitationBinding,
+    CitationDependency,
+    CitationDependencyValidation,
     CitationRole,
+    CitationSourceMaterial,
     ComponentRank,
     CoverageCell,
     CoverageStatus,
@@ -31,9 +34,13 @@ from rsi_atlas_contracts import (
     SpecialistFinding,
     SpecialistType,
     citation_binding_id,
+    citation_dependency_id,
+    citation_dependency_validation_hash,
+    citation_source_material_id,
     data_cutoff_manifest_hash,
     evidence_packet_id,
     report_draft_id,
+    report_numerical_content_hash,
     research_assertion_id,
     retrieval_run_id,
     specialist_finding_id,
@@ -105,6 +112,7 @@ class _AbstainOrchestrator:
 class _HappyOrchestrator:
     def __init__(self) -> None:
         self.validated_report_ids: list[str] = []
+        self.citation_validated_report_ids: list[str] = []
         self.lineage_validated_report_ids: list[str] = []
 
     def retrieve(self, *, query: ResearchQuery, now: datetime | None = None) -> EvidencePacket:
@@ -308,6 +316,99 @@ class _HappyOrchestrator:
             validated_at=now or NOW,
         )
 
+    def validate_report_citations(
+        self,
+        *,
+        report: ReportDraft,
+        now: datetime | None = None,
+    ) -> CitationDependencyValidation:
+        self.citation_validated_report_ids.append(report.report_id)
+        recorded_at = now or NOW
+        citation = report.citations[0]
+        assertion = report.assertions[0]
+        snapshot_hash = "3" * 64
+        packet_id = "evidencepacket:" + ("4" * 64)
+        cutoff_hash = "5" * 64
+        chunk_set_content_hash = "6" * 64
+        source_element_ids = ("element:" + ("7" * 64),)
+        material_id = citation_source_material_id(
+            chunk_id=citation.chunk_id,
+            chunk_text_hash=citation.excerpt_hash,
+            source_element_ids=source_element_ids,
+            page_numbers=(1,),
+            document_version_id=DOCUMENT_VERSION,
+            chunk_set_id=CHUNK_SET_ID,
+            chunk_set_content_hash=chunk_set_content_hash,
+            chunk_set_artifact_id=f"sha256:{chunk_set_content_hash}",
+            chunk_set_artifact_digest=chunk_set_content_hash,
+            chunk_set_recorded_at=recorded_at,
+            publication_id=PUBLICATION_ID,
+            index_version_id=INDEX_VERSION_ID,
+            publication_recorded_at=recorded_at,
+        )
+        source = CitationSourceMaterial(
+            material_id=material_id,
+            chunk_id=citation.chunk_id,
+            chunk_text_hash=citation.excerpt_hash,
+            source_element_ids=source_element_ids,
+            page_numbers=(1,),
+            document_version_id=DOCUMENT_VERSION,
+            chunk_set_id=CHUNK_SET_ID,
+            chunk_set_content_hash=chunk_set_content_hash,
+            chunk_set_artifact_id=f"sha256:{chunk_set_content_hash}",
+            chunk_set_artifact_digest=chunk_set_content_hash,
+            chunk_set_recorded_at=recorded_at,
+            publication_id=PUBLICATION_ID,
+            index_version_id=INDEX_VERSION_ID,
+            publication_recorded_at=recorded_at,
+        )
+        dependency_id = citation_dependency_id(
+            citation_id=citation.citation_id,
+            assertion_id=assertion.assertion_id,
+            source_material_id=source.material_id,
+            run_id=report.run_id,
+            retrieval_snapshot_hash=snapshot_hash,
+            packet_id=packet_id,
+            cutoff_hash=cutoff_hash,
+            locator=citation.locator,
+            excerpt_hash=citation.excerpt_hash,
+            subject_ids=assertion.subject_ids,
+        )
+        dependency = CitationDependency(
+            dependency_id=dependency_id,
+            citation_id=citation.citation_id,
+            assertion_id=assertion.assertion_id,
+            source_material=source,
+            run_id=report.run_id,
+            retrieval_snapshot_hash=snapshot_hash,
+            packet_id=packet_id,
+            cutoff_hash=cutoff_hash,
+            locator=citation.locator,
+            excerpt_hash=citation.excerpt_hash,
+            subject_ids=assertion.subject_ids,
+        )
+        content_hash = report_numerical_content_hash(report)
+        validation_hash = citation_dependency_validation_hash(
+            report_id=report.report_id,
+            run_id=report.run_id,
+            report_content_hash=content_hash,
+            retrieval_snapshot_hash=snapshot_hash,
+            dependencies=(dependency,),
+            validator_version="test-citation-validator/1.0.0",
+        )
+        return CitationDependencyValidation(
+            validation_id=f"citation-dependency-validation:{validation_hash}",
+            report_id=report.report_id,
+            run_id=report.run_id,
+            report_content_hash=content_hash,
+            retrieval_snapshot_hash=snapshot_hash,
+            dependencies=(dependency,),
+            validator_version="test-citation-validator/1.0.0",
+            passed=True,
+            validation_hash=validation_hash,
+            validated_at=recorded_at,
+        )
+
 
 class _FailingNumericalOrchestrator(_HappyOrchestrator):
     def validate_report_numbers(
@@ -330,6 +431,17 @@ class _FailingLineageOrchestrator(_HappyOrchestrator):
     ) -> ReportLineageValidation:
         del report, numerical, now
         raise RuntimeError("injected report lineage failure")
+
+
+class _FailingCitationOrchestrator(_HappyOrchestrator):
+    def validate_report_citations(
+        self,
+        *,
+        report: ReportDraft,
+        now: datetime | None = None,
+    ) -> CitationDependencyValidation:
+        del report, now
+        raise RuntimeError("injected citation dependency failure")
 
 
 def _query() -> ResearchQuery:
@@ -395,15 +507,19 @@ def test_workflow_interrupt_resume_complete() -> None:
         assert error.checkpoint.step is WorkflowStep.AWAITING_HUMAN
         assert error.checkpoint.report_id is not None
         assert error.checkpoint.numerical_validation_id is not None
+        assert error.checkpoint.citation_validation_id is not None
         assert error.checkpoint.lineage_validation_id is not None
         report_id = error.checkpoint.report_id
         attempt = store.get(error.checkpoint.workflow_id)
         assert attempt is not None
         assert attempt.numerical_validation is not None
         assert attempt.numerical_validation.report_id == report_id
+        assert attempt.citation_validation is not None
+        assert attempt.citation_validation.report_id == report_id
         assert attempt.lineage_validation is not None
         assert attempt.lineage_validation.report_id == report_id
         assert orchestrator.validated_report_ids == [report_id]
+        assert orchestrator.citation_validated_report_ids == [report_id]
         assert orchestrator.lineage_validated_report_ids == [report_id]
 
     # Simulate process restart: new workflow instance, same durable store.
@@ -463,8 +579,35 @@ def test_lineage_failure_cannot_reach_human_review() -> None:
 
     attempt = store.get(workflow_id_for_query(query_id=query.query_id))
     assert attempt is not None
-    assert attempt.checkpoint.step is WorkflowStep.NUMERICALLY_VALIDATED
+    assert attempt.checkpoint.step is WorkflowStep.CITATIONS_VALIDATED
     assert attempt.checkpoint.numerical_validation_id is not None
     assert attempt.numerical_validation is not None
+    assert attempt.checkpoint.citation_validation_id is not None
+    assert attempt.citation_validation is not None
+    assert attempt.checkpoint.lineage_validation_id is None
+    assert attempt.lineage_validation is None
+
+
+def test_citation_failure_cannot_reach_lineage_or_human_review() -> None:
+    store = InMemoryWorkflowStore()
+    workflow = ResearchWorkflow(
+        orchestrator=_FailingCitationOrchestrator(),  # type: ignore[arg-type]
+        store=store,
+        interrupt_after=WorkflowStep.DRAFTED,
+    )
+    query = _query()
+
+    try:
+        workflow.start(query=query, title="Fees", now=NOW)
+        raise AssertionError("expected citation dependency validation failure")
+    except RuntimeError as error:
+        assert str(error) == "injected citation dependency failure"
+
+    attempt = store.get(workflow_id_for_query(query_id=query.query_id))
+    assert attempt is not None
+    assert attempt.checkpoint.step is WorkflowStep.NUMERICALLY_VALIDATED
+    assert attempt.numerical_validation is not None
+    assert attempt.checkpoint.citation_validation_id is None
+    assert attempt.citation_validation is None
     assert attempt.checkpoint.lineage_validation_id is None
     assert attempt.lineage_validation is None

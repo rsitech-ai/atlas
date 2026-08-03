@@ -9,6 +9,7 @@ public struct ResearchWorkflowCheckpoint: Codable, Sendable, Equatable {
     public let findingTaskID: String?
     public let reportID: String?
     public let numericalValidationID: String?
+    public let citationValidationID: String?
     public let lineageValidationID: String?
     public let detail: String
     public let updatedAt: String
@@ -22,6 +23,7 @@ public struct ResearchWorkflowCheckpoint: Codable, Sendable, Equatable {
         case findingTaskID = "finding_task_id"
         case reportID = "report_id"
         case numericalValidationID = "numerical_validation_id"
+        case citationValidationID = "citation_validation_id"
         case lineageValidationID = "lineage_validation_id"
         case detail
         case updatedAt = "updated_at"

@@ -3,20 +3,27 @@
 from __future__ import annotations
 
 from datetime import datetime
+from json import dumps
+from typing import Protocol
 
 from rsi_atlas_contracts import (
+    ArtifactCommandContext,
+    ChunkSetManifest,
     CitationBinding,
     CitationDependency,
     CitationDependencyValidation,
     CitationRole,
     CitationSourceMaterial,
+    DocumentProcessingLifecycle,
     EvidencePacket,
     FusedEvidenceItem,
     ReportDraft,
     ResearchAssertion,
     RetrievalExecutionSnapshot,
+    RetrievalPublicationManifest,
     citation_dependency_id,
     citation_dependency_validation_hash,
+    citation_source_material_id,
     report_numerical_content_hash,
 )
 
@@ -25,6 +32,134 @@ VALIDATOR_VERSION = "rsi-atlas-citation-dependency-validator/1.0.0"
 
 class CitationDependencyValidatorError(ValueError):
     """Raised when a citation cannot replay exact stored source dependencies."""
+
+
+class CitationSourceResolverError(RuntimeError):
+    """Raised when immutable chunk/publication source state cannot be resolved."""
+
+
+class CitationSourceResolver(Protocol):
+    def resolve(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        item: FusedEvidenceItem,
+    ) -> CitationSourceMaterial: ...
+
+
+class StoredCitationSourceResolver:
+    """Resolve and type-check citation material from immutable processing manifests."""
+
+    def __init__(self, *, processing: object) -> None:
+        self._processing = processing
+
+    def resolve(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        item: FusedEvidenceItem,
+    ) -> CitationSourceMaterial:
+        command = ArtifactCommandContext.model_validate(context)
+        chunk_payload = self._processing.get_chunk_set_manifest(  # type: ignore[attr-defined]
+            context=command,
+            chunk_set_id=item.chunk_set_id,
+        )
+        if chunk_payload is None:
+            raise CitationSourceResolverError("citation chunk-set manifest is missing")
+        try:
+            chunk_manifest = ChunkSetManifest.model_validate_json(dumps(chunk_payload))
+        except ValueError as error:
+            raise CitationSourceResolverError("citation chunk-set manifest is invalid") from error
+        publication_payload = self._processing.get_retrieval_publication_manifest(  # type: ignore[attr-defined]
+            context=command,
+            index_version_id=item.index_version_id,
+            lifecycle=DocumentProcessingLifecycle.PUBLISHED,
+        )
+        if publication_payload is None:
+            raise CitationSourceResolverError("citation publication manifest is missing")
+        try:
+            publication = RetrievalPublicationManifest.model_validate_json(
+                dumps(publication_payload)
+            )
+        except ValueError as error:
+            raise CitationSourceResolverError("citation publication manifest is invalid") from error
+        self._validate_manifest_scope(
+            context=command,
+            item=item,
+            chunk_manifest=chunk_manifest,
+            publication=publication,
+        )
+        chunk = next(
+            (
+                candidate
+                for candidate in chunk_manifest.chunk_set.chunks
+                if candidate.chunk_id == item.chunk_id
+            ),
+            None,
+        )
+        if chunk is None:
+            raise CitationSourceResolverError("citation chunk is missing from chunk set")
+        if chunk.text_hash != item.excerpt_hash:
+            raise CitationSourceResolverError("citation chunk hash differs from packet")
+        artifact_id = str(chunk_manifest.chunk_set_artifact.artifact_id)
+        material_id = citation_source_material_id(
+            chunk_id=chunk.chunk_id,
+            chunk_text_hash=chunk.text_hash,
+            source_element_ids=chunk.source_element_ids,
+            page_numbers=chunk.page_numbers,
+            document_version_id=chunk_manifest.document_version_id,
+            chunk_set_id=chunk_manifest.chunk_set.chunk_set_id,
+            chunk_set_content_hash=chunk_manifest.chunk_set_content_hash,
+            chunk_set_artifact_id=artifact_id,
+            chunk_set_artifact_digest=chunk_manifest.chunk_set_artifact.digest,
+            chunk_set_recorded_at=chunk_manifest.recorded_at,
+            publication_id=publication.publication_id,
+            index_version_id=item.index_version_id,
+            publication_recorded_at=publication.recorded_at,
+        )
+        return CitationSourceMaterial(
+            material_id=material_id,
+            chunk_id=chunk.chunk_id,
+            chunk_text_hash=chunk.text_hash,
+            source_element_ids=chunk.source_element_ids,
+            page_numbers=chunk.page_numbers,
+            document_version_id=chunk_manifest.document_version_id,
+            chunk_set_id=chunk_manifest.chunk_set.chunk_set_id,
+            chunk_set_content_hash=chunk_manifest.chunk_set_content_hash,
+            chunk_set_artifact_id=artifact_id,
+            chunk_set_artifact_digest=chunk_manifest.chunk_set_artifact.digest,
+            chunk_set_recorded_at=chunk_manifest.recorded_at,
+            publication_id=publication.publication_id,
+            index_version_id=item.index_version_id,
+            publication_recorded_at=publication.recorded_at,
+        )
+
+    @staticmethod
+    def _validate_manifest_scope(
+        *,
+        context: ArtifactCommandContext,
+        item: FusedEvidenceItem,
+        chunk_manifest: ChunkSetManifest,
+        publication: RetrievalPublicationManifest,
+    ) -> None:
+        for candidate_context in (chunk_manifest.context, publication.context):
+            if (
+                candidate_context.tenant_id != context.tenant_id
+                or candidate_context.workspace_id != context.workspace_id
+            ):
+                raise CitationSourceResolverError(
+                    "citation source manifest context does not match command"
+                )
+        if (
+            chunk_manifest.document_version_id != item.document_version_id
+            or chunk_manifest.chunk_set.chunk_set_id != item.chunk_set_id
+            or publication.document_version_id != item.document_version_id
+            or publication.chunk_set_id != item.chunk_set_id
+            or publication.publication_id != item.publication_id
+        ):
+            raise CitationSourceResolverError(
+                "citation source manifest identities do not match packet"
+            )
 
 
 class CitationDependencyValidator:
@@ -121,6 +256,7 @@ class CitationDependencyValidator:
         content_hash = report_numerical_content_hash(report)
         validation_hash = citation_dependency_validation_hash(
             report_id=report.report_id,
+            run_id=report.run_id,
             report_content_hash=content_hash,
             retrieval_snapshot_hash=snapshot.snapshot_hash,
             dependencies=frozen_dependencies,
@@ -129,6 +265,7 @@ class CitationDependencyValidator:
         return CitationDependencyValidation(
             validation_id=f"citation-dependency-validation:{validation_hash}",
             report_id=report.report_id,
+            run_id=report.run_id,
             report_content_hash=content_hash,
             retrieval_snapshot_hash=snapshot.snapshot_hash,
             dependencies=frozen_dependencies,
@@ -144,15 +281,20 @@ class CitationDependencyValidator:
         report: ReportDraft,
         snapshot: RetrievalExecutionSnapshot,
         validation: CitationDependencyValidation,
+        sources: tuple[CitationSourceMaterial, ...] | None = None,
     ) -> CitationDependencyValidation:
         frozen = CitationDependencyValidation.model_validate_json(validation.model_dump_json())
-        source_by_material = {
-            item.source_material.material_id: item.source_material for item in frozen.dependencies
-        }
+        resolved_sources = sources
+        if resolved_sources is None:
+            source_by_material = {
+                item.source_material.material_id: item.source_material
+                for item in frozen.dependencies
+            }
+            resolved_sources = tuple(source_by_material.values())
         reproduced = self.validate(
             report=report,
             snapshot=snapshot,
-            sources=tuple(source_by_material.values()),
+            sources=resolved_sources,
             validated_at=frozen.validated_at,
         )
         if reproduced != frozen:

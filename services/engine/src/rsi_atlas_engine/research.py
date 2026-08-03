@@ -27,12 +27,14 @@ from rsi_atlas_ingestion.embedding.resolve import Embedder, resolve_embedder
 from rsi_atlas_recovery import SafeModeBlocked, SafeModeController
 from rsi_atlas_research import (
     AUTOMATED_DEVELOPMENT_QUALIFICATION_HASH,
+    CitationDependencyValidator,
     DeterministicCalculator,
     PostgresWorkflowStore,
     ReportLineageValidator,
     ReportNumericalValidator,
     ResearchOrchestrator,
     ResearchWorkflow,
+    StoredCitationSourceResolver,
     WorkflowAttempt,
     WorkflowCheckpoint,
     WorkflowInterrupted,
@@ -152,6 +154,8 @@ class ResearchServices:
                     qualification_hash=AUTOMATED_DEVELOPMENT_QUALIFICATION_HASH
                 )
             ),
+            citation_validator=CitationDependencyValidator(),
+            citation_source_resolver=StoredCitationSourceResolver(processing=processing),
             lineage_validator=ReportLineageValidator(),
         )
         return cls(
@@ -334,6 +338,11 @@ class ResearchFacade:
         if action is None:
             if rationale is not None or decision_id is not None:
                 raise ValueError("review intent is incomplete")
+            if attempt.report is not None:
+                human_decision = self._services.research_repository.get_review(
+                    context=context,
+                    report_id=attempt.report.report_id,
+                )
         else:
             trimmed_rationale = (rationale or "").strip()
             if not trimmed_rationale or decision_id is None:

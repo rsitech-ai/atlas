@@ -33,12 +33,14 @@ class WorkflowRepository:
         finding_task_id: str | None = None,
         report_id: str | None = None,
         numerical_validation_id: str | None = None,
+        citation_validation_id: str | None = None,
         lineage_validation_id: str | None = None,
         query_payload: dict[str, Any] | None = None,
         packet_payload: dict[str, Any] | None = None,
         finding_payload: dict[str, Any] | None = None,
         report_payload: dict[str, Any] | None = None,
         numerical_validation_payload: dict[str, Any] | None = None,
+        citation_validation_payload: dict[str, Any] | None = None,
         lineage_validation_payload: dict[str, Any] | None = None,
     ) -> None:
         command = ArtifactCommandContext.model_validate(context)
@@ -50,11 +52,12 @@ class WorkflowRepository:
                     run_id, packet_id, finding_task_id, report_id, detail, title,
                     checkpoint, query_payload, packet_payload, finding_payload,
                     report_payload, numerical_validation_id,
-                    numerical_validation_payload, lineage_validation_id,
+                    numerical_validation_payload, citation_validation_id,
+                    citation_validation_payload, lineage_validation_id,
                     lineage_validation_payload, updated_at
                 ) VALUES (
                     %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                    %s, %s, %s, %s, %s
+                    %s, %s, %s, %s, %s, %s, %s
                 )
                 ON CONFLICT (tenant_id, workspace_id, workflow_id) DO UPDATE SET
                     query_id = EXCLUDED.query_id,
@@ -90,6 +93,14 @@ class WorkflowRepository:
                         EXCLUDED.numerical_validation_payload,
                         atlas_research.research_workflow_attempts.numerical_validation_payload
                     ),
+                    citation_validation_id = COALESCE(
+                        EXCLUDED.citation_validation_id,
+                        atlas_research.research_workflow_attempts.citation_validation_id
+                    ),
+                    citation_validation_payload = COALESCE(
+                        EXCLUDED.citation_validation_payload,
+                        atlas_research.research_workflow_attempts.citation_validation_payload
+                    ),
                     lineage_validation_id = COALESCE(
                         EXCLUDED.lineage_validation_id,
                         atlas_research.research_workflow_attempts.lineage_validation_id
@@ -123,6 +134,12 @@ class WorkflowRepository:
                         if numerical_validation_payload is not None
                         else None
                     ),
+                    citation_validation_id,
+                    (
+                        Jsonb(citation_validation_payload)
+                        if citation_validation_payload is not None
+                        else None
+                    ),
                     lineage_validation_id,
                     (
                         Jsonb(lineage_validation_payload)
@@ -143,7 +160,8 @@ class WorkflowRepository:
             SELECT workflow_id, query_id, step, run_id, packet_id, finding_task_id,
                    report_id, detail, title, checkpoint, query_payload, packet_payload,
                    finding_payload, report_payload, numerical_validation_id,
-                   numerical_validation_payload, lineage_validation_id,
+                   numerical_validation_payload, citation_validation_id,
+                   citation_validation_payload, lineage_validation_id,
                    lineage_validation_payload, updated_at
             FROM atlas_research.research_workflow_attempts
             WHERE tenant_id = %s AND workspace_id = %s AND workflow_id = %s
@@ -169,9 +187,11 @@ class WorkflowRepository:
             "report_payload": dict(row[13]) if row[13] is not None else None,
             "numerical_validation_id": row[14],
             "numerical_validation_payload": dict(row[15]) if row[15] is not None else None,
-            "lineage_validation_id": row[16],
-            "lineage_validation_payload": dict(row[17]) if row[17] is not None else None,
-            "updated_at": row[18],
+            "citation_validation_id": row[16],
+            "citation_validation_payload": dict(row[17]) if row[17] is not None else None,
+            "lineage_validation_id": row[18],
+            "lineage_validation_payload": dict(row[19]) if row[19] is not None else None,
+            "updated_at": row[20],
         }
 
     def list_attempts(
