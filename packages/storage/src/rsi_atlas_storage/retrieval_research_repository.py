@@ -15,6 +15,8 @@ from rsi_atlas_contracts import (
     ReportDraft,
     ReportLineageValidation,
     ReportNumericalValidation,
+    ReportRepairAssessment,
+    ReportRepairTask,
     RetrievalAbstention,
     RetrievalExecutionSnapshot,
     ReviewDecision,
@@ -58,6 +60,22 @@ class LineageValidationIntegrityError(RuntimeError):
 
 class LineageValidationConflictError(RuntimeError):
     """An immutable sentence-lineage artifact already stores different content."""
+
+
+class ReportDraftIntegrityError(RuntimeError):
+    """A report draft failed command scope or exact-replay validation."""
+
+
+class ReportDraftConflictError(RuntimeError):
+    """A report identity or run version already stores different immutable content."""
+
+
+class ReportRepairIntegrityError(RuntimeError):
+    """A repair task or assessment failed report scope or dependency checks."""
+
+
+class ReportRepairConflictError(RuntimeError):
+    """A repair identity already stores different immutable content."""
 
 
 class RetrievalResearchRepository:
@@ -222,25 +240,57 @@ class RetrievalResearchRepository:
 
     def save_report(self, *, context: ArtifactCommandContext, report: ReportDraft) -> None:
         command = ArtifactCommandContext.model_validate(context)
-        with self._database.connect() as connection:
-            connection.execute(
-                """
-                INSERT INTO atlas_research.report_drafts (
-                    tenant_id, workspace_id, report_id, run_id, version, payload, recorded_at
-                ) VALUES (%s, %s, %s, %s, %s, %s, %s)
-                ON CONFLICT (tenant_id, workspace_id, report_id) DO NOTHING
-                """,
-                (
-                    command.tenant_id,
-                    command.workspace_id,
-                    report.report_id,
-                    report.run_id,
-                    report.version,
-                    Jsonb(report.model_dump(mode="json")),
-                    report.recorded_at,
-                ),
-            )
-            connection.commit()
+        try:
+            frozen = ReportDraft.model_validate_json(report.model_dump_json())
+        except ValueError as error:
+            raise ReportDraftIntegrityError("report draft is invalid") from error
+        if (
+            frozen.context.tenant_id != command.tenant_id
+            or frozen.context.workspace_id != command.workspace_id
+        ):
+            raise ReportDraftIntegrityError("report context does not match command context")
+        payload = frozen.model_dump(mode="json")
+        try:
+            with self._database.connect() as connection:
+                connection.execute(
+                    """
+                    INSERT INTO atlas_research.report_drafts (
+                        tenant_id, workspace_id, report_id, run_id, version, payload, recorded_at
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (tenant_id, workspace_id, report_id) DO NOTHING
+                    """,
+                    (
+                        command.tenant_id,
+                        command.workspace_id,
+                        frozen.report_id,
+                        frozen.run_id,
+                        frozen.version,
+                        Jsonb(payload),
+                        frozen.recorded_at,
+                    ),
+                )
+                row = connection.execute(
+                    """
+                    SELECT run_id, version, payload, recorded_at
+                    FROM atlas_research.report_drafts
+                    WHERE tenant_id = %s AND workspace_id = %s AND report_id = %s
+                    """,
+                    (command.tenant_id, command.workspace_id, frozen.report_id),
+                ).fetchone()
+                if row is None or (
+                    row[0] != frozen.run_id
+                    or row[1] != frozen.version
+                    or dict(row[2]) != payload
+                    or row[3] != frozen.recorded_at
+                ):
+                    raise ReportDraftConflictError(
+                        "report identity stores different immutable content"
+                    )
+                connection.commit()
+        except UniqueViolation as error:
+            raise ReportDraftConflictError(
+                "report run version stores different immutable content"
+            ) from error
 
     def get_report(
         self, *, context: ArtifactCommandContext, report_id: str
@@ -248,7 +298,7 @@ class RetrievalResearchRepository:
         command = ArtifactCommandContext.model_validate(context)
         row = self._database.fetch_one(
             """
-            SELECT payload
+            SELECT run_id, version, recorded_at, payload
             FROM atlas_research.report_drafts
             WHERE tenant_id = %s AND workspace_id = %s AND report_id = %s
             """,
@@ -256,7 +306,20 @@ class RetrievalResearchRepository:
         )
         if row is None:
             return None
-        return dict(row[0])
+        try:
+            report = ReportDraft.model_validate_json(dumps(dict(row[3])))
+        except ValueError as error:
+            raise ReportDraftIntegrityError("stored report draft is invalid") from error
+        if (
+            report.report_id != report_id
+            or report.run_id != row[0]
+            or report.version != row[1]
+            or report.recorded_at != row[2]
+            or report.context.tenant_id != command.tenant_id
+            or report.context.workspace_id != command.workspace_id
+        ):
+            raise ReportDraftIntegrityError("stored report draft metadata mismatch")
+        return report.model_dump(mode="json")
 
     def save_numerical_validation(
         self,
@@ -868,6 +931,245 @@ class RetrievalResearchRepository:
         if stored_bindings != expected_bindings:
             raise LineageValidationIntegrityError("stored report sentence-lineage links mismatch")
         return validation
+
+    def save_repair_task(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        task: ReportRepairTask,
+    ) -> None:
+        command = ArtifactCommandContext.model_validate(context)
+        frozen = ReportRepairTask.model_validate_json(task.model_dump_json())
+        report_payload = self.get_report(context=command, report_id=frozen.original_report_id)
+        if report_payload is None:
+            raise ReportRepairIntegrityError("repair original report is not stored")
+        try:
+            report = ReportDraft.model_validate_json(dumps(report_payload))
+        except ValueError as error:
+            raise ReportRepairIntegrityError("stored repair report is invalid") from error
+        if (
+            report.context.tenant_id != command.tenant_id
+            or report.context.workspace_id != command.workspace_id
+            or report_numerical_content_hash(report) != frozen.original_content_hash
+        ):
+            raise ReportRepairIntegrityError("repair task does not match stored report")
+        self._validate_repair_calculation_dependencies(context=command, task=frozen)
+        with self._database.connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO atlas_research.report_repair_tasks (
+                    tenant_id, workspace_id, task_id, original_report_id,
+                    original_content_hash, round_number, failure_kind,
+                    payload, created_at
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (tenant_id, workspace_id, task_id) DO NOTHING
+                """,
+                (
+                    command.tenant_id,
+                    command.workspace_id,
+                    frozen.task_id,
+                    frozen.original_report_id,
+                    frozen.original_content_hash,
+                    frozen.round_number,
+                    frozen.failure_kind.value,
+                    Jsonb(frozen.model_dump(mode="json")),
+                    frozen.created_at,
+                ),
+            )
+            row = connection.execute(
+                """
+                SELECT payload FROM atlas_research.report_repair_tasks
+                WHERE tenant_id = %s AND workspace_id = %s AND task_id = %s
+                """,
+                (command.tenant_id, command.workspace_id, frozen.task_id),
+            ).fetchone()
+            if row is None or dict(row[0]) != frozen.model_dump(mode="json"):
+                raise ReportRepairConflictError(
+                    "repair task identity stores different immutable content"
+                )
+            connection.commit()
+
+    def get_repair_task(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        task_id: str,
+    ) -> ReportRepairTask | None:
+        command = ArtifactCommandContext.model_validate(context)
+        row = self._database.fetch_one(
+            """
+            SELECT original_report_id, original_content_hash, round_number,
+                   failure_kind, created_at, payload
+            FROM atlas_research.report_repair_tasks
+            WHERE tenant_id = %s AND workspace_id = %s AND task_id = %s
+            """,
+            (command.tenant_id, command.workspace_id, task_id),
+        )
+        if row is None:
+            return None
+        try:
+            task = ReportRepairTask.model_validate_json(dumps(dict(row[5])))
+        except ValueError as error:
+            raise ReportRepairIntegrityError("stored repair task is invalid") from error
+        if (
+            task.task_id != task_id
+            or task.original_report_id != row[0]
+            or task.original_content_hash != row[1]
+            or task.round_number != row[2]
+            or task.failure_kind.value != row[3]
+            or task.created_at != row[4]
+        ):
+            raise ReportRepairIntegrityError("stored repair task metadata mismatch")
+        report_payload = self.get_report(context=command, report_id=task.original_report_id)
+        if report_payload is None:
+            raise ReportRepairIntegrityError("repair original report is missing")
+        try:
+            report = ReportDraft.model_validate_json(dumps(report_payload))
+        except ValueError as error:
+            raise ReportRepairIntegrityError("stored repair report is invalid") from error
+        if report_numerical_content_hash(report) != task.original_content_hash:
+            raise ReportRepairIntegrityError("stored repair report content mismatch")
+        self._validate_repair_calculation_dependencies(context=command, task=task)
+        return task
+
+    def save_repair_assessment(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        assessment: ReportRepairAssessment,
+    ) -> None:
+        command = ArtifactCommandContext.model_validate(context)
+        frozen = ReportRepairAssessment.model_validate_json(assessment.model_dump_json())
+        task = self.get_repair_task(context=command, task_id=frozen.task_id)
+        if task is None:
+            raise ReportRepairIntegrityError("repair task is not stored")
+        candidate_payload = self.get_report(context=command, report_id=frozen.candidate_report_id)
+        original_payload = self.get_report(context=command, report_id=task.original_report_id)
+        if candidate_payload is None or original_payload is None:
+            raise ReportRepairIntegrityError("repair candidate or original report is not stored")
+        try:
+            candidate = ReportDraft.model_validate_json(dumps(candidate_payload))
+            original = ReportDraft.model_validate_json(dumps(original_payload))
+        except ValueError as error:
+            raise ReportRepairIntegrityError("stored repair report version is invalid") from error
+        if (
+            candidate.context.tenant_id != command.tenant_id
+            or candidate.context.workspace_id != command.workspace_id
+            or candidate.run_id != original.run_id
+            or candidate.version != original.version + 1
+            or report_numerical_content_hash(candidate) != frozen.candidate_content_hash
+        ):
+            raise ReportRepairIntegrityError("repair candidate scope or version is invalid")
+        with self._database.connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO atlas_research.report_repair_assessments (
+                    tenant_id, workspace_id, assessment_id, task_id,
+                    candidate_report_id, candidate_content_hash, disposition,
+                    payload, evaluated_at
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (tenant_id, workspace_id, task_id, candidate_report_id)
+                DO NOTHING
+                """,
+                (
+                    command.tenant_id,
+                    command.workspace_id,
+                    frozen.assessment_id,
+                    frozen.task_id,
+                    frozen.candidate_report_id,
+                    frozen.candidate_content_hash,
+                    frozen.disposition.value,
+                    Jsonb(frozen.model_dump(mode="json")),
+                    frozen.evaluated_at,
+                ),
+            )
+            row = connection.execute(
+                """
+                SELECT payload FROM atlas_research.report_repair_assessments
+                WHERE tenant_id = %s AND workspace_id = %s
+                  AND task_id = %s AND candidate_report_id = %s
+                """,
+                (
+                    command.tenant_id,
+                    command.workspace_id,
+                    frozen.task_id,
+                    frozen.candidate_report_id,
+                ),
+            ).fetchone()
+            if row is None or dict(row[0]) != frozen.model_dump(mode="json"):
+                raise ReportRepairConflictError(
+                    "repair assessment identity stores different immutable content"
+                )
+            connection.commit()
+
+    def get_repair_assessment(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        assessment_id: str,
+    ) -> ReportRepairAssessment | None:
+        command = ArtifactCommandContext.model_validate(context)
+        row = self._database.fetch_one(
+            """
+            SELECT task_id, candidate_report_id, candidate_content_hash,
+                   disposition, evaluated_at, payload
+            FROM atlas_research.report_repair_assessments
+            WHERE tenant_id = %s AND workspace_id = %s AND assessment_id = %s
+            """,
+            (command.tenant_id, command.workspace_id, assessment_id),
+        )
+        if row is None:
+            return None
+        try:
+            assessment = ReportRepairAssessment.model_validate_json(dumps(dict(row[5])))
+        except ValueError as error:
+            raise ReportRepairIntegrityError("stored repair assessment is invalid") from error
+        if (
+            assessment.assessment_id != assessment_id
+            or assessment.task_id != row[0]
+            or assessment.candidate_report_id != row[1]
+            or assessment.candidate_content_hash != row[2]
+            or assessment.disposition.value != row[3]
+            or assessment.evaluated_at != row[4]
+        ):
+            raise ReportRepairIntegrityError("stored repair assessment metadata mismatch")
+        if self.get_repair_task(context=command, task_id=assessment.task_id) is None:
+            raise ReportRepairIntegrityError("stored repair assessment task is missing")
+        candidate_payload = self.get_report(
+            context=command,
+            report_id=assessment.candidate_report_id,
+        )
+        if candidate_payload is None:
+            raise ReportRepairIntegrityError("stored repair candidate report is missing")
+        try:
+            candidate = ReportDraft.model_validate_json(dumps(candidate_payload))
+        except ValueError as error:
+            raise ReportRepairIntegrityError("stored repair candidate report is invalid") from error
+        if report_numerical_content_hash(candidate) != assessment.candidate_content_hash:
+            raise ReportRepairIntegrityError("stored repair candidate content mismatch")
+        return assessment
+
+    def _validate_repair_calculation_dependencies(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        task: ReportRepairTask,
+    ) -> None:
+        if not task.authoritative_calculation_ids:
+            return
+        numerical = self.get_numerical_validation(
+            context=context,
+            report_id=task.original_report_id,
+        )
+        if numerical is None:
+            raise ReportRepairIntegrityError(
+                "repair authoritative numerical validation is not stored"
+            )
+        stored_ids = tuple(sorted(numerical[0].calculation_ids))
+        if stored_ids != task.authoritative_calculation_ids:
+            raise ReportRepairIntegrityError(
+                "repair authoritative calculation dependencies do not match"
+            )
 
     def save_review(
         self,

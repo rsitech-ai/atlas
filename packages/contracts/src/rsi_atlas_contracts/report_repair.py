@@ -131,6 +131,7 @@ def report_repair_assessment_hash(
     *,
     task_id: str,
     candidate_report_id: str,
+    candidate_content_hash: str,
     disposition: ReportRepairDisposition,
     next_round_allowed: bool,
 ) -> str:
@@ -138,6 +139,7 @@ def report_repair_assessment_hash(
         _canonical_json(
             {
                 "candidate_report_id": candidate_report_id,
+                "candidate_content_hash": candidate_content_hash,
                 "disposition": disposition.value,
                 "next_round_allowed": next_round_allowed,
                 "task_id": task_id,
@@ -151,6 +153,7 @@ class ReportRepairAssessment(DocumentContractModel):
     assessment_id: str = Field(pattern=_ASSESSMENT_ID_PATTERN)
     task_id: str = Field(pattern=_TASK_ID_PATTERN)
     candidate_report_id: str = Field(pattern=_REPORT_ID_PATTERN)
+    candidate_content_hash: str = Field(pattern=_SHA256_PATTERN)
     disposition: Literal[ReportRepairDisposition.REQUIRES_FULL_REVALIDATION]
     deterministic_failures_cleared: Literal[False]
     frozen_sections_preserved: Literal[True]
@@ -170,6 +173,7 @@ class ReportRepairAssessment(DocumentContractModel):
         expected = report_repair_assessment_hash(
             task_id=self.task_id,
             candidate_report_id=self.candidate_report_id,
+            candidate_content_hash=self.candidate_content_hash,
             disposition=self.disposition,
             next_round_allowed=self.next_round_allowed,
         )
