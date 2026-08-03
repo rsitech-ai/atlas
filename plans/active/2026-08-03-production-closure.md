@@ -321,6 +321,23 @@
 - 2026-08-03: Next: compose Tokenomics, Security, Governance, Treasury, and Development from
   governed subject-scoped stores. Production data/models, literal native accessibility/appearance,
   and exact signed-artifact gates remain separate; criterion 4 stays `not_proven`.
+- 2026-08-03: Completed Governance and Development authority at exact commit `a5148a2`. Migration
+  0032 extends the immutable canonical/source observation binding only to `governance_proposal`
+  and `github_release`; strict API and Swift projections retain proposal/execution and
+  repository/event/cursor/rate-limit/ref/bot evidence with independent native states. The complete
+  gate passed with 1,510 Python tests, one optional ONNX skip, all 114 Swift tests, Swift build,
+  lock, Ruff/format, strict mypy across 185 source files, and parser governance.
+- 2026-08-03: The isolated authenticated UDS runtime imported and bound one fixture-derived
+  proposal and release, returned the exact records after engine restart, and rendered the
+  persisted subject plus Governance card in the compact app. The repetition exposed two launcher
+  races: QA arguments escaped exact-command ownership, and the 8-second readiness budget was
+  shorter than launchd's same-label restart throttle. Behavioral regressions now cover exact-binary
+  ownership with optional arguments and require a safe restart budget; the exact fixed repetition
+  became ready within the 20-second probe budget, completed the full path in 21 seconds, and
+  replaced both old PIDs.
+- 2026-08-03: Next: connect Tokenomics, Security, and Treasury. Production data/model qualification,
+  literal Development/keyboard/VoiceOver/appearance inspection, and exact signed-artifact gates
+  remain separate; criterion 4 stays `not_proven`.
 
 ## Rollback / Recovery
 
