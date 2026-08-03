@@ -6,7 +6,7 @@ Date: 2026-08-03
 
 This slice establishes canonical, workspace-scoped subject identity and a native Protocols &
 Assets dossier shell. It is repository and development-runtime evidence for criterion 4. It is
-not production-data qualification, signed-artifact evidence, or proof that the twelve dossier
+not production-data qualification, signed-artifact evidence, or proof that all twelve dossier
 authorities are connected.
 
 ## Authoritative behavior
@@ -31,9 +31,9 @@ authorities are connected.
 - The native destination shows a canonical subject list, identity evidence, and directional
   relationships. Documents, tokenomics, security, governance, treasury, development, chain,
   market, claims, contradictions, alerts, and research are all present as distinct dossier cards.
-  Documents, Alerts, and Research now have independent active/empty/unavailable authority; the
-  other nine remain explicitly `Unavailable` until subject-linked governed stores exist. Identity
-  metadata is not promoted into research evidence.
+  Documents, Alerts, Research, Market, and Chain now have independent active/empty/unavailable
+  authority; the other seven remain explicitly `Unavailable` until subject-linked governed stores
+  exist. Identity metadata is not promoted into research evidence.
 - Research queries may carry immutable canonical `subject:<uuidhex>` scope. Workflow filtering is
   performed before the read limit, the frozen query payload survives restart, and workflow start
   rejects a canonical subject that is absent from the exact workspace registry.
@@ -44,6 +44,17 @@ authorities are connected.
 - Dedicated authenticated Research and Alerts routes return bounded, unique, workspace-checked
   projections. The Swift client loads them independently, preserves cancellation and explicit
   unavailable states, and renders active authorities before empty or unavailable dossier cards.
+- Market and Chain bindings freeze the separate canonical subject, durable observation, source
+  subject, authority category, confidence, evidence references, and registration time. Market may
+  bind only `market_tick`; Chain may bind only Bitcoin, EVM, or Solana block/slot observations.
+  Registration rejects workspace drift, missing source membership, incompatible observation type,
+  conflicting rebinding, and attempts to collapse provider/source identity into canonical identity.
+- Reads join the immutable binding to the current append-only observation projection. This retains
+  the frozen identity decision while allowing authoritative quality, staleness, finality, reorg,
+  and orphan state to remain visible instead of freezing a misleading source-state snapshot.
+- Dedicated Market and Chain routes return strict decimal-preserving projections. Swift validates
+  category/type/chain-family compatibility, bounds, uniqueness, exact scope, and cancellation, then
+  renders populated authorities before empty or unavailable cards.
 
 ## Automated verification
 
@@ -78,6 +89,21 @@ canonical/source alert join. Strict contract, API, storage, projection, decoding
 and presentation tests cover malformed scope, missing endpoints, conflicts, bounds, uniqueness,
 cancellation, and honest empty/unavailable behavior. Native ordering refinements through
 `adbf06c` then passed all **109 Swift tests** and rebuilt the product.
+
+Market and Chain authority closed at exact domain commit `c83870f`; native populated-authority
+ordering was refined in `afaec06`. After lifecycle hardening in `5881fbe`, the complete exact-head
+gate passed with **1,497 Python tests**, one optional ONNX skip, all **112 Swift tests**, the Swift
+product build, lock validation, Ruff/format, strict mypy across 185 source files, and parser
+dependency governance. Migration 0031, strict contract/storage/projection/API tests, and Swift
+decode/client/store/presentation tests cover Market plus Bitcoin, EVM, and Solana Chain records;
+wrong category/type pairs, source drift, cross-workspace endpoints, conflicting bindings, malformed
+decimals, inconsistent chain pins, bounds, cancellation, and stale-state behavior all fail closed.
+
+The managed-lifecycle regression also covers Uvicorn 0.51's SIGTERM re-raise boundary. The engine
+temporarily maps SIGTERM to Python interrupt semantics around Uvicorn, restores the prior handler,
+and allows the outer UDS and embedded-database contexts to finish. Focused tests and a real
+`launchctl` start/readiness/remove run proved graceful shutdown with no remaining job, process, or
+socket.
 
 ## Runtime observation
 
@@ -134,12 +160,38 @@ offline policy, trace storage, and contract API were healthy, while current host
 blocked admission and the model registry was degraded because no governed production model is
 active. Those states were not bypassed to create the subject projection.
 
+A fourth run exercised Market and Chain authority against the existing project-owned PostgreSQL
+cluster and a minimal external read-only resource root to avoid duplicating native data under low
+disk headroom. It registered Bitcoin as canonical subject
+`subject:66666666666646668666666666666666`, persisted fixture-derived market observation
+`observation:48a187e662a0d8c17d79008b8e08ae0d3fbcae495bb78bf3b452e302804b878a`
+with source `instrument:btc-usd`, and persisted Bitcoin block observation
+`observation:05a1bddedb07953b96b24d38babcfa3d406dcde5535a40ac868096b764766a95`
+with source `asset:btc`. Both bindings were created through authenticated public POST routes.
+Exact GETs returned one BTC-USD Market record with last `64000.50` USD and valid quality, plus one
+regtest Chain record at height 100 with fee measurement `12.5` and valid finality.
+
+The rebuilt compact dark-mode app rendered the persisted Bitcoin subject and moved populated Market
+and Chain authority ahead of empty Alerts and Research after the first observation exposed the
+ordering problem. The repeated view visibly showed the complete Market values and source identity;
+the Chain header was visible, while the exact Chain contents were verified through the strict API
+rather than claimed as a full visual inspection below the viewport. After engine/app shutdown and
+fresh restart, both exact observation IDs and values remained and Market rendered first again.
+
+Cleanup then exposed a separate managed-lifecycle issue: interrupting a launchd keepalive job caused
+an expected restart, and removing the job after Uvicorn's graceful SIGTERM log left the socket inode
+behind. Process-tree evidence ruled out the initially suspected parent/child leak. Commit `5881fbe`
+adapts Uvicorn's final SIGTERM re-raise so enclosing cleanup runs; the exact managed repetition ended
+with the job, process, and socket all absent. Disposable resources, logs, and inspection screenshots
+were moved to Trash.
+
 ## Remaining boundary
 
 Criterion 4 remains `not_proven`:
 
-- canonical identity, relationships, and Documents, Alerts, and Research authority are real, but
-  the remaining nine subject-linked dossier authorities are not yet composed from governed stores;
+- canonical identity, relationships, Documents, Alerts, Research, Market, and Chain authority are
+  real, but the remaining seven subject-linked dossier authorities are not yet composed from
+  governed stores;
 - the observed Research record was deliberately only `planned`; it did not claim evidence
   retrieval, a completed report, citation integrity, or analyst approval;
 - no production-qualified protocol/asset dataset or owner-sealed subject-resolution corpus was
@@ -150,7 +202,7 @@ Criterion 4 remains `not_proven`:
 - current resource admission is blocked and the production model registry remains degraded;
 - the runtime used an unsigned debug executable, not the exact signed distribution artifact.
 
-The next slice should connect the Market and Chain dossier authorities to immutable observations
-without collapsing source identity into canonical identity, then extend the same pattern to the
-remaining categories. The native accessibility/appearance matrix, production data/model
-qualification, and signed-artifact proof remain independent gates.
+The next slice should connect Tokenomics, Security, Governance, Treasury, Development, Claims, and
+Contradictions to governed subject-scoped authorities without deriving invented dossier facts from
+identity metadata. The native accessibility/appearance matrix, production data/model qualification,
+and signed-artifact proof remain independent gates.

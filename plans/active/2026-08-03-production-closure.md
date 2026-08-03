@@ -288,6 +288,28 @@
 - 2026-08-03: Next: connect immutable Market and Chain observation authority, then the remaining
   seven dossier categories. Criterion 4 remains `not_proven` until all categories, production
   data/models, accessibility/appearance, and exact signed-artifact gates close.
+- 2026-08-03: Completed immutable subject Market and Chain observation authority. Migration 0031
+  freezes canonical subject, durable observation, source subject, category, confidence, and
+  evidence while reads retain current quality/finality/reorg state. Strict projections cover Market
+  plus Bitcoin, EVM, and Solana Chain observations without rewriting provider identity. Domain
+  commit `c83870f` and native ordering `afaec06` introduced the slice.
+- 2026-08-03: Authenticated owner-private UDS POST/GETs bound one fixture-derived BTC-USD tick and
+  one regtest Bitcoin block to canonical Bitcoin. Exact IDs/decimals survived engine/app restart;
+  the compact app rendered populated Market first and showed the Chain authority header. Complete
+  Chain contents were API-verified below the visual viewport rather than claimed as a literal click
+  or scroll because Computer Use accessibility permission remained unavailable.
+- 2026-08-03: Cleanup exposed Uvicorn 0.51 re-raising SIGTERM with the OS default action before an
+  enclosing listener context could unlink its socket. Process evidence ruled out the initial
+  parent/child-leak hypothesis. Commit `5881fbe` adapts SIGTERM to Python interrupt semantics only
+  around Uvicorn and restores the prior handler; focused tests and exact launchctl removal ended with
+  no job, process, or socket.
+- 2026-08-03: Exact code head `5881fbe` passed the complete gate with 1,497 Python tests, one
+  optional ONNX skip, all 112 Swift tests, the Swift product build, lock validation, Ruff/format,
+  strict mypy across 185 source files, and parser dependency governance.
+- 2026-08-03: Next: compose Tokenomics, Security, Governance, Treasury, Development, Claims, and
+  Contradictions from governed subject-scoped stores. Production data/models, literal native
+  accessibility/appearance, and exact signed-artifact gates remain separate; criterion 4 stays
+  `not_proven`.
 
 ## Rollback / Recovery
 
