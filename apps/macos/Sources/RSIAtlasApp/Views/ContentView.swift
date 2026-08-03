@@ -3,6 +3,8 @@ import SwiftUI
 
 struct ContentView: View {
     @State private var selection: WorkspaceDestination? = .commandCenter
+    @AppStorage(VisibilityPreset.storageKey) private var visibilityPresetRawValue =
+        VisibilityPreset.analyst.rawValue
     @State private var store = CommandCenterStore(loader: EngineClient())
     @State private var documentImportStore: DocumentImportStore
     @State private var documentProcessingStore: DocumentProcessingStore
@@ -31,7 +33,10 @@ struct ContentView: View {
 
     var body: some View {
         NavigationSplitView {
-            SidebarView(selection: $selection)
+            SidebarView(
+                selection: $selection,
+                visibilityPresetRawValue: $visibilityPresetRawValue
+            )
                 .navigationSplitViewColumnWidth(min: 190, ideal: 220, max: 280)
         } detail: {
             switch selection {
@@ -50,6 +55,8 @@ struct ContentView: View {
                         if let documentID = researchStore.selectedDocument?.documentVersionID {
                             chunkStore.updateDocumentVersionID(documentID)
                         }
+                        let preset = visibilityPreset.presetEnsuringVisibility(of: .chunks)
+                        visibilityPresetRawValue = preset.rawValue
                         selection = .chunks
                     }
                 )
@@ -69,5 +76,9 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: .rsiAtlasEngineReady)) { _ in
             Task { await store.reload() }
         }
+    }
+
+    private var visibilityPreset: VisibilityPreset {
+        VisibilityPreset.resolve(rawValue: visibilityPresetRawValue)
     }
 }
