@@ -172,6 +172,7 @@ def assess_report_repair_candidate(
     assessment_hash = report_repair_assessment_hash(
         task_id=frozen_task.task_id,
         candidate_report_id=candidate.report_id,
+        candidate_content_hash=report_numerical_content_hash(candidate),
         disposition=ReportRepairDisposition.REQUIRES_FULL_REVALIDATION,
         next_round_allowed=next_round_allowed,
     )
@@ -179,6 +180,7 @@ def assess_report_repair_candidate(
         assessment_id=f"report-repair-assessment:{assessment_hash}",
         task_id=frozen_task.task_id,
         candidate_report_id=candidate.report_id,
+        candidate_content_hash=report_numerical_content_hash(candidate),
         disposition=ReportRepairDisposition.REQUIRES_FULL_REVALIDATION,
         deterministic_failures_cleared=False,
         frozen_sections_preserved=True,

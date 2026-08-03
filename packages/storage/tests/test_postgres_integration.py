@@ -33,8 +33,10 @@ from rsi_atlas_contracts import (
     EvidencePacket,
     FusedEvidenceItem,
     QueryFamily,
+    ReportDraft,
     ReportNumberBinding,
     ReportNumberSource,
+    ReportRepairFailureKind,
     ResearchAssertion,
     ResearchQuery,
     RetrievalAbstention,
@@ -51,6 +53,7 @@ from rsi_atlas_contracts import (
     citation_source_material_id,
     data_cutoff_manifest_hash,
     evidence_packet_id,
+    report_draft_id,
     report_number_binding_id,
     research_assertion_id,
     research_query_hash,
@@ -68,7 +71,9 @@ from rsi_atlas_research import (
     WorkflowAttempt,
     WorkflowCheckpoint,
     WorkflowStep,
+    assess_report_repair_candidate,
     bind_exact_assertion_sentences,
+    create_report_repair_task,
 )
 from rsi_atlas_storage import (
     ArtifactRepository,
@@ -86,6 +91,10 @@ from rsi_atlas_storage.retrieval_research_repository import (
     LineageValidationIntegrityError,
     NumericalValidationConflictError,
     NumericalValidationIntegrityError,
+    ReportDraftConflictError,
+    ReportDraftIntegrityError,
+    ReportRepairConflictError,
+    ReportRepairIntegrityError,
     RetrievalResearchRepository,
     RetrievalRunConflictError,
     RetrievalRunIntegrityError,
@@ -1480,6 +1489,8 @@ def test_research_artifact_tables_install_append_only_triggers(
                   'report_numerical_calculations',
                   'report_citation_validations',
                   'report_citation_dependencies',
+                  'report_repair_tasks',
+                  'report_repair_assessments',
                   'report_lineage_validations',
                   'report_lineage_sentences'
               )
@@ -1528,6 +1539,10 @@ def test_research_artifact_tables_install_append_only_triggers(
             "report_citation_dependencies",
             "report_citation_dependencies_reject_truncate",
         ),
+        ("report_repair_tasks", "report_repair_tasks_are_append_only"),
+        ("report_repair_tasks", "report_repair_tasks_reject_truncate"),
+        ("report_repair_assessments", "report_repair_assessments_are_append_only"),
+        ("report_repair_assessments", "report_repair_assessments_reject_truncate"),
         (
             "report_lineage_validations",
             "report_lineage_validations_are_append_only",
@@ -1645,6 +1660,125 @@ def test_citation_validation_is_replayable_append_only_and_workspace_isolated(
     )
     with pytest.raises(CitationValidationConflictError, match="different immutable"):
         repository.save_citation_validation(context=context, validation=conflicting)
+
+
+def test_report_repair_artifacts_are_append_only_replayable_and_workspace_isolated(
+    postgres_database: PostgresDatabase,
+) -> None:
+    context = _context()
+    snapshot, _ = _citation_snapshot(context=context)
+    packet = snapshot.result
+    assert isinstance(packet, EvidencePacket)
+    item = packet.items[0]
+    repository = RetrievalResearchRepository(postgres_database)
+    repository.save_run(context=context, snapshot=snapshot)
+    assertion_id = research_assertion_id(
+        run_id=packet.run_id,
+        finding_id="finding:" + ("6" * 64),
+        statement=item.text_preview,
+        supporting_chunk_ids=(item.chunk_id,),
+    )
+    assertion = ResearchAssertion(
+        assertion_id=assertion_id,
+        run_id=packet.run_id,
+        finding_id="finding:" + ("6" * 64),
+        statement=item.text_preview,
+        supporting_chunk_ids=(item.chunk_id,),
+        confidence=0.9,
+    )
+    citation = CitationBinding(
+        citation_id=citation_binding_id(
+            assertion_id=assertion_id,
+            chunk_id=item.chunk_id,
+            role=CitationRole.DIRECT_SUPPORT,
+            excerpt_hash=item.excerpt_hash,
+        ),
+        assertion_id=assertion_id,
+        chunk_id=item.chunk_id,
+        role=CitationRole.DIRECT_SUPPORT,
+        excerpt_hash=item.excerpt_hash,
+        locator=f"chunk:{item.chunk_id}:fusion_rank:{item.fusion_rank}",
+    )
+    report = ReportGate().draft(
+        context=context,
+        run_id=packet.run_id,
+        title="Repair persistence report",
+        assertions=(assertion,),
+        citations=(citation,),
+        prose=item.text_preview,
+        now=packet.recorded_at,
+    )
+    repository.save_report(context=context, report=report)
+    repository.save_report(context=context, report=report)
+    changed_section = report.sections[0].model_copy(
+        update={"prose": report.sections[0].prose + " Corrected."}
+    )
+    conflicting_report = ReportDraft.model_validate(
+        report.model_copy(update={"sections": (changed_section,)}).model_dump(mode="python")
+    )
+    with pytest.raises(ReportDraftConflictError, match="different immutable"):
+        repository.save_report(context=context, report=conflicting_report)
+    with pytest.raises(ReportDraftIntegrityError, match="command context"):
+        repository.save_report(
+            context=context.model_copy(update={"workspace_id": uuid4()}),
+            report=report,
+        )
+    task = create_report_repair_task(
+        report=report,
+        round_number=1,
+        failure_kind=ReportRepairFailureKind.OVERSTRONG_WORDING,
+        affected_section_ids=(report.sections[0].section_id,),
+        numerical_bindings=(),
+        deterministic_failure_codes=("unsupported_claim",),
+        created_at=packet.recorded_at,
+    )
+
+    repository.save_repair_task(context=context, task=task)
+    repository.save_repair_task(context=context, task=task)
+    assert repository.get_repair_task(context=context, task_id=task.task_id) == task
+
+    candidate = ReportDraft.model_validate(
+        report.model_copy(
+            update={
+                "report_id": report_draft_id(
+                    run_id=report.run_id,
+                    title=report.title,
+                    version=2,
+                    assertions=report.assertions,
+                    citations=report.citations,
+                ),
+                "version": 2,
+            }
+        )
+    )
+    repository.save_report(context=context, report=candidate)
+    assessment = assess_report_repair_candidate(
+        task=task,
+        original=report,
+        candidate=candidate,
+        original_numerical_bindings=(),
+        candidate_numerical_bindings=(),
+        evaluated_at=packet.recorded_at,
+    )
+    repository.save_repair_assessment(context=context, assessment=assessment)
+    repository.save_repair_assessment(context=context, assessment=assessment)
+    assert (
+        repository.get_repair_assessment(
+            context=context,
+            assessment_id=assessment.assessment_id,
+        )
+        == assessment
+    )
+
+    other_workspace = context.model_copy(update={"workspace_id": uuid4()})
+    assert repository.get_repair_task(context=other_workspace, task_id=task.task_id) is None
+    with pytest.raises(ReportRepairIntegrityError, match="not stored"):
+        repository.save_repair_task(context=other_workspace, task=task)
+    conflicting = assessment.model_copy(
+        update={"evaluated_at": assessment.evaluated_at + timedelta(seconds=1)}
+    )
+    with pytest.raises(ReportRepairConflictError, match="different immutable"):
+        repository.save_repair_assessment(context=context, assessment=conflicting)
 
 
 def test_numerical_validation_is_atomic_replayable_and_workspace_isolated(
