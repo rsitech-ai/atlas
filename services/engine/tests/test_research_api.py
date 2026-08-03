@@ -553,6 +553,30 @@ class FakeResearchService:
             candidate=candidate,
         )
 
+    def regenerate_workflow_repair_candidate(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        workflow_id: UUID,
+        task_id: str,
+        expanded_run_id: str,
+    ) -> ReportRepairWorkflowResult:
+        assert expanded_run_id == "retrievalrun:" + ("f" * 64)
+        original_section = self.repair_original.sections[0]
+        return self.submit_workflow_repair_edits(
+            context=context,
+            workflow_id=workflow_id,
+            task_id=task_id,
+            edits=(
+                ReportRepairSectionEdit(
+                    section_id=original_section.section_id,
+                    title="Regenerated findings",
+                    prose=original_section.prose,
+                ),
+            ),
+            expanded_run_id=None,
+        )
+
     def expand_workflow_repair_retrieval(
         self,
         *,
@@ -1420,6 +1444,15 @@ def test_research_workflow_scoped_repair_edit_route_derives_candidate_server_sid
         json={"edits": [], "candidate": service.repair_original.model_dump(mode="json")},
     )
     assert malformed.status_code == 422
+
+    regenerated = client.post(
+        f"/v1/workspaces/{WORKSPACE_ID}/research/workflows/{workflow_id}/repairs/"
+        f"{task_id}:regenerate",
+        headers=_headers(),
+        json={"expanded_run_id": "retrievalrun:" + ("f" * 64)},
+    )
+    assert regenerated.status_code == 200, regenerated.text
+    assert regenerated.json()["revalidation"]["next_action"] == "review_repaired_report"
 
 
 def test_research_workflow_repair_retrieval_expansion_route_is_typed() -> None:

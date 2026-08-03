@@ -310,6 +310,98 @@ def build_report_repair_candidate(
     return candidate
 
 
+def build_generated_report_repair_candidate(
+    *,
+    task: ReportRepairTask,
+    original: ReportDraft,
+    generated: ReportDraft,
+    recorded_at: datetime,
+) -> ReportDraft:
+    """Merge generated affected sections with exact frozen original lineage."""
+
+    frozen_task = ReportRepairTask.model_validate_json(task.model_dump_json())
+    frozen_original = ReportDraft.model_validate_json(original.model_dump_json())
+    frozen_generated = ReportDraft.model_validate_json(generated.model_dump_json())
+    if (
+        frozen_original.report_id != frozen_task.original_report_id
+        or report_numerical_content_hash(frozen_original) != frozen_task.original_content_hash
+    ):
+        raise ReportRepairError("repair task does not match original report")
+    if (
+        frozen_generated.context.tenant_id != frozen_original.context.tenant_id
+        or frozen_generated.context.workspace_id != frozen_original.context.workspace_id
+        or frozen_generated.run_id == frozen_original.run_id
+    ):
+        raise ReportRepairError("generated report changes repair authority scope")
+    generated_sections = {item.section_id: item for item in frozen_generated.sections}
+    missing = set(frozen_task.affected_section_ids).difference(generated_sections)
+    if missing:
+        raise ReportRepairError("generated report lacks affected section")
+    affected = set(frozen_task.affected_section_ids)
+    sections = tuple(
+        generated_sections[section.section_id] if section.section_id in affected else section
+        for section in frozen_original.sections
+    )
+    original_assertion_ids = {
+        assertion_id
+        for section in frozen_original.sections
+        if section.section_id not in affected
+        for assertion_id in section.assertion_ids
+    }
+    generated_assertion_ids = {
+        assertion_id
+        for section in sections
+        if section.section_id in affected
+        for assertion_id in section.assertion_ids
+    }
+    selected_assertion_ids = original_assertion_ids | generated_assertion_ids
+    assertions = tuple(
+        item
+        for item in (*frozen_original.assertions, *frozen_generated.assertions)
+        if item.assertion_id in selected_assertion_ids
+    )
+    assertion_ids = {item.assertion_id for item in assertions}
+    if assertion_ids != selected_assertion_ids or len(assertion_ids) != len(assertions):
+        raise ReportRepairError("generated report assertion lineage is ambiguous")
+    citations = tuple(
+        item
+        for item in (*frozen_original.citations, *frozen_generated.citations)
+        if item.assertion_id in selected_assertion_ids
+    )
+    citation_ids = {item.citation_id for item in citations}
+    if len(citation_ids) != len(citations):
+        raise ReportRepairError("generated report citation lineage is ambiguous")
+    version = frozen_original.version + 1
+    candidate = ReportDraft(
+        report_id=report_draft_id(
+            run_id=frozen_generated.run_id,
+            title=frozen_original.title,
+            version=version,
+            assertions=assertions,
+            citations=citations,
+        ),
+        run_id=frozen_generated.run_id,
+        context=frozen_original.context,
+        title=frozen_original.title,
+        sections=sections,
+        assertions=assertions,
+        citations=citations,
+        outcome=frozen_original.outcome,
+        version=version,
+        recorded_at=recorded_at,
+    )
+    if all(
+        _section_hash(candidate_section) == _section_hash(original_section)
+        for candidate_section, original_section in zip(
+            candidate.sections,
+            frozen_original.sections,
+            strict=True,
+        )
+    ):
+        raise ReportRepairError("generated repair does not change an affected section")
+    return candidate
+
+
 def assess_report_repair_candidate(
     *,
     task: ReportRepairTask,
@@ -457,6 +549,7 @@ def record_report_repair_revalidation(
 __all__ = [
     "ReportRepairError",
     "assess_report_repair_candidate",
+    "build_generated_report_repair_candidate",
     "build_report_repair_candidate",
     "create_report_repair_task",
     "record_report_repair_revalidation",

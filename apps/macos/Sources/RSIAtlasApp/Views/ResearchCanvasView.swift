@@ -526,36 +526,52 @@ struct ResearchCanvasView: View {
                                     .capitalized
                             )
                             .font(.caption.weight(.semibold))
-                            TextField(
-                                "Section title",
-                                text: Binding(
-                                    get: { store.repairTitles[section.sectionID] ?? section.title },
-                                    set: {
-                                        store.updateRepairTitle(
-                                            sectionID: section.sectionID,
-                                            value: $0
-                                        )
-                                    }
+                            if store.repairRequiresRetrieval {
+                                Text(section.title)
+                                    .font(.headline)
+                                Text(section.prose)
+                                    .textSelection(.enabled)
+                                Text(
+                                    "This section will be regenerated from the authorized evidence packet; its current text is shown for comparison."
                                 )
-                            )
-                            .accessibilityIdentifier(
-                                "research.report.repair-title.\(section.sectionID)"
-                            )
-                            TextEditor(
-                                text: Binding(
-                                    get: { store.repairProse[section.sectionID] ?? section.prose },
-                                    set: {
-                                        store.updateRepairProse(
-                                            sectionID: section.sectionID,
-                                            value: $0
-                                        )
-                                    }
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            } else {
+                                TextField(
+                                    "Section title",
+                                    text: Binding(
+                                        get: {
+                                            store.repairTitles[section.sectionID] ?? section.title
+                                        },
+                                        set: {
+                                            store.updateRepairTitle(
+                                                sectionID: section.sectionID,
+                                                value: $0
+                                            )
+                                        }
+                                    )
                                 )
-                            )
-                            .frame(minHeight: 100)
-                            .accessibilityIdentifier(
-                                "research.report.repair-prose.\(section.sectionID)"
-                            )
+                                .accessibilityIdentifier(
+                                    "research.report.repair-title.\(section.sectionID)"
+                                )
+                                TextEditor(
+                                    text: Binding(
+                                        get: {
+                                            store.repairProse[section.sectionID] ?? section.prose
+                                        },
+                                        set: {
+                                            store.updateRepairProse(
+                                                sectionID: section.sectionID,
+                                                value: $0
+                                            )
+                                        }
+                                    )
+                                )
+                                .frame(minHeight: 100)
+                                .accessibilityIdentifier(
+                                    "research.report.repair-prose.\(section.sectionID)"
+                                )
+                            }
                         }
                     }
 
@@ -593,13 +609,15 @@ struct ResearchCanvasView: View {
                         }
                     }
 
-                    Button("Submit Repair") {
+                    Button(store.repairRequiresRetrieval ? "Regenerate & Submit" : "Submit Repair") {
                         Task { await store.submitRepair() }
                     }
                     .disabled(!store.canSubmitRepair)
                     .accessibilityIdentifier(ResearchAccessibility.repairSubmit)
                     Text(
-                        "Submission creates a new immutable report version and reruns numerical, citation, and sentence-lineage validation before review."
+                        store.repairRequiresRetrieval
+                            ? "Regeneration replaces only the affected sections and their assertion/citation lineage from the exact frozen packet. Frozen sections remain unchanged, then every validator reruns before review."
+                            : "Submission creates a new immutable report version and reruns numerical, citation, and sentence-lineage validation before review."
                     )
                     .font(.caption)
                     .foregroundStyle(.secondary)

@@ -35,6 +35,7 @@ from rsi_atlas_research.report_lineage import (
 from rsi_atlas_research.report_repair import (
     ReportRepairError,
     assess_report_repair_candidate,
+    build_generated_report_repair_candidate,
     build_report_repair_candidate,
     create_report_repair_retrieval_expansion,
     create_report_repair_task,
@@ -94,6 +95,7 @@ __all__ = [
     "assess_report_repair_candidate",
     "bind_cited_source_numbers",
     "bind_exact_assertion_sentences",
+    "build_generated_report_repair_candidate",
     "build_report_repair_candidate",
     "create_report_repair_retrieval_expansion",
     "create_report_repair_task",

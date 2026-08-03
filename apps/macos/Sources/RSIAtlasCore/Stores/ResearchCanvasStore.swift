@@ -112,10 +112,11 @@ public final class ResearchCanvasStore {
     }
 
     public var canSubmitRepair: Bool {
-        guard !isBusy, pendingRepairCycle != nil, !currentRepairEdits.isEmpty else {
-            return false
+        guard !isBusy, pendingRepairCycle != nil else { return false }
+        if repairRequiresRetrieval {
+            return repairPacketExpansion != nil
         }
-        if repairRequiresRetrieval, repairPacketExpansion == nil { return false }
+        guard !currentRepairEdits.isEmpty else { return false }
         return currentRepairEdits.allSatisfy {
             let title = $0.title.trimmingCharacters(in: .whitespacesAndNewlines)
             let prose = $0.prose.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -346,15 +347,22 @@ public final class ResearchCanvasStore {
             let workflowID = detail?.checkpoint.workflowID,
             let taskID = pendingRepairCycle?.task.taskID
         else { return }
-        let edits = currentRepairEdits
         phase = .submittingRepair
         do {
-            _ = try await client.submitRepairEdits(
-                workflowID: workflowID,
-                taskID: taskID,
-                edits: edits,
-                expandedRunID: repairRequiresRetrieval ? repairPacketExpansion?.expandedRunID : nil
-            )
+            if repairRequiresRetrieval, let expandedRunID = repairPacketExpansion?.expandedRunID {
+                _ = try await client.regenerateRepair(
+                    workflowID: workflowID,
+                    taskID: taskID,
+                    expandedRunID: expandedRunID
+                )
+            } else {
+                _ = try await client.submitRepairEdits(
+                    workflowID: workflowID,
+                    taskID: taskID,
+                    edits: currentRepairEdits,
+                    expandedRunID: nil
+                )
+            }
             try await hydrate(workflowID: workflowID)
             recent = (try? await client.list()) ?? recent
         } catch {

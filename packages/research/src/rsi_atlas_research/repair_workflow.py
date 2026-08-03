@@ -38,6 +38,7 @@ from rsi_atlas_research.report_lineage import ReportLineageValidatorError
 from rsi_atlas_research.report_repair import (
     ReportRepairError,
     assess_report_repair_candidate,
+    build_generated_report_repair_candidate,
     build_report_repair_candidate,
     create_report_repair_task,
     record_report_repair_revalidation,
@@ -361,35 +362,12 @@ class ReportRepairCoordinator:
         original = self._stored_report(context=context, report_id=task.original_report_id)
         candidate_run_id: str | None = None
         if task.failure_kind in _RETRIEVAL_REQUIRED:
-            expansions = self._store.list_repair_retrieval_expansions_for_task(
+            candidate_run_id = self._authorized_candidate_run(
                 context=context,
-                task_id=task.task_id,
+                task=task,
+                original=original,
+                expanded_run_id=expanded_run_id,
             )
-            packets = tuple(
-                item
-                for item in expansions
-                if item.outcome is RetrievalOutcome.PACKET
-                and item.packet_id is not None
-                and item.task_id == task.task_id
-                and item.original_report_id == original.report_id
-                and item.original_run_id == original.run_id
-            )
-            if expanded_run_id is None:
-                if len(packets) != 1:
-                    raise ReportRepairRetrievalRequired(
-                        "repair requires one explicitly authorized frozen retrieval run"
-                    )
-                candidate_run_id = packets[0].expanded_run_id
-            else:
-                selected = next(
-                    (item for item in packets if item.expanded_run_id == expanded_run_id),
-                    None,
-                )
-                if selected is None:
-                    raise ReportRepairRetrievalRequired(
-                        "repair retrieval expansion does not authorize scoped edits"
-                    )
-                candidate_run_id = selected.expanded_run_id
         elif expanded_run_id is not None:
             raise ReportRepairWorkflowError("repair does not accept expanded retrieval")
         return build_report_repair_candidate(
@@ -399,6 +377,95 @@ class ReportRepairCoordinator:
             candidate_run_id=candidate_run_id,
             recorded_at=now,
         )
+
+    def build_generated_candidate(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        task_id: str,
+        generated: ReportDraft,
+        expanded_run_id: str,
+        now: datetime,
+    ) -> ReportDraft:
+        task = self._store.get_repair_task(context=context, task_id=task_id)
+        if task is None:
+            raise ReportRepairWorkflowError("repair task is not stored")
+        if task.failure_kind not in _RETRIEVAL_REQUIRED:
+            raise ReportRepairWorkflowError("repair does not accept evidence regeneration")
+        original = self._stored_report(context=context, report_id=task.original_report_id)
+        authorized_run_id = self._authorized_candidate_run(
+            context=context,
+            task=task,
+            original=original,
+            expanded_run_id=expanded_run_id,
+        )
+        if generated.run_id != authorized_run_id:
+            raise ReportRepairRetrievalRequired(
+                "generated report does not use the authorized frozen retrieval run"
+            )
+        return build_generated_report_repair_candidate(
+            task=task,
+            original=original,
+            generated=generated,
+            recorded_at=now,
+        )
+
+    def require_authorized_packet_run(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        task_id: str,
+        expanded_run_id: str,
+    ) -> str:
+        task = self._store.get_repair_task(context=context, task_id=task_id)
+        if task is None:
+            raise ReportRepairWorkflowError("repair task is not stored")
+        if task.failure_kind not in _RETRIEVAL_REQUIRED:
+            raise ReportRepairWorkflowError("repair does not accept expanded retrieval")
+        original = self._stored_report(context=context, report_id=task.original_report_id)
+        return self._authorized_candidate_run(
+            context=context,
+            task=task,
+            original=original,
+            expanded_run_id=expanded_run_id,
+        )
+
+    def _authorized_candidate_run(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        task: ReportRepairTask,
+        original: ReportDraft,
+        expanded_run_id: str | None,
+    ) -> str:
+        expansions = self._store.list_repair_retrieval_expansions_for_task(
+            context=context,
+            task_id=task.task_id,
+        )
+        packets = tuple(
+            item
+            for item in expansions
+            if item.outcome is RetrievalOutcome.PACKET
+            and item.packet_id is not None
+            and item.task_id == task.task_id
+            and item.original_report_id == original.report_id
+            and item.original_run_id == original.run_id
+        )
+        if expanded_run_id is None:
+            if len(packets) != 1:
+                raise ReportRepairRetrievalRequired(
+                    "repair requires one explicitly authorized frozen retrieval run"
+                )
+            return packets[0].expanded_run_id
+        selected = next(
+            (item for item in packets if item.expanded_run_id == expanded_run_id),
+            None,
+        )
+        if selected is None:
+            raise ReportRepairRetrievalRequired(
+                "repair retrieval expansion does not authorize candidate generation"
+            )
+        return selected.expanded_run_id
 
     def _stored_report(
         self,

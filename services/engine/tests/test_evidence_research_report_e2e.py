@@ -357,17 +357,11 @@ def test_evidence_to_cited_report_survives_facade_restart_and_one_review(
     )
     assert evidence_task_response.status_code == 200, evidence_task_response.text
     evidence_task_id = evidence_task_response.json()["task"]["task_id"]
-    repair_edit = {
-        "schema_version": "1.0.0",
-        "section_id": evidence_original.sections[0].section_id,
-        "title": "Evidence-expanded findings",
-        "prose": evidence_original.sections[0].prose,
-    }
     blocked_same_run = restarted_client.post(
         f"/v1/workspaces/{context.workspace_id}/research/workflows/"
-        f"{evidence_workflow_id}/repairs/{evidence_task_id}:submit-edits",
+        f"{evidence_workflow_id}/repairs/{evidence_task_id}:regenerate",
         headers=headers,
-        json={"edits": [repair_edit]},
+        json={"expanded_run_id": evidence_original.run_id},
     )
     assert blocked_same_run.status_code == 409
 
@@ -445,12 +439,9 @@ def test_evidence_to_cited_report_survives_facade_restart_and_one_review(
     assert fifth_response.status_code == 422
     expanded_submitted = restarted_client.post(
         f"/v1/workspaces/{context.workspace_id}/research/workflows/"
-        f"{evidence_workflow_id}/repairs/{evidence_task_id}:submit-edits",
+        f"{evidence_workflow_id}/repairs/{evidence_task_id}:regenerate",
         headers=headers,
-        json={
-            "edits": [repair_edit],
-            "expanded_run_id": expansion["expanded_run_id"],
-        },
+        json={"expanded_run_id": expansion["expanded_run_id"]},
     )
     assert expanded_submitted.status_code == 200, expanded_submitted.text
     assert expanded_submitted.json()["revalidation"]["next_action"] == ("review_repaired_report")
