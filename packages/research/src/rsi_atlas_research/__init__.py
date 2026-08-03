@@ -6,6 +6,10 @@ from rsi_atlas_research.calculations import (
     CalculationError,
     DeterministicCalculator,
 )
+from rsi_atlas_research.citation_dependencies import (
+    CitationDependencyValidator,
+    CitationDependencyValidatorError,
+)
 from rsi_atlas_research.citations import CitationBinder, CitationError
 from rsi_atlas_research.document_specialist import DocumentEvidenceSpecialist, SpecialistError
 from rsi_atlas_research.numerical_reports import (
@@ -39,6 +43,8 @@ __all__ = [
     "AssertionBuilder",
     "CalculationError",
     "CitationBinder",
+    "CitationDependencyValidator",
+    "CitationDependencyValidatorError",
     "CitationError",
     "DeterministicCalculator",
     "DocumentEvidenceSpecialist",
