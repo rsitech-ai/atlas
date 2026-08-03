@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import os
 import secrets
+import socket
 import stat
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -99,6 +102,49 @@ def prepare_uds_path(uds_path: Path) -> Path:
     return uds_path
 
 
+@contextmanager
+def owner_private_uds_listener(uds_path: Path) -> Iterator[socket.socket]:
+    """Bind one exact Unix socket as owner-only before handing it to a server."""
+
+    path = prepare_uds_path(uds_path)
+    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    identity: tuple[int, int] | None = None
+    try:
+        try:
+            listener.bind(str(path))
+        except OSError as error:
+            raise IpcTransportError("release IPC socket could not be bound") from error
+        metadata = path.stat(follow_symlinks=False)
+        if not stat.S_ISSOCK(metadata.st_mode):
+            raise IpcTransportError("release IPC path is not a Unix socket")
+        identity = (metadata.st_dev, metadata.st_ino)
+        path.chmod(stat.S_IRUSR | stat.S_IWUSR)  # 0600
+        secured = path.stat(follow_symlinks=False)
+        if (
+            not stat.S_ISSOCK(secured.st_mode)
+            or (secured.st_dev, secured.st_ino) != identity
+            or stat.S_IMODE(secured.st_mode) != 0o600
+        ):
+            raise IpcTransportError("release IPC socket could not be secured")
+        yield listener
+    finally:
+        listener.close()
+        if identity is not None:
+            try:
+                metadata = path.stat(follow_symlinks=False)
+                if (
+                    stat.S_ISSOCK(metadata.st_mode)
+                    and (
+                        metadata.st_dev,
+                        metadata.st_ino,
+                    )
+                    == identity
+                ):
+                    path.unlink()
+            except FileNotFoundError:
+                pass
+
+
 def load_ipc_token(token_path: Path) -> str | None:
     if not token_path.is_file():
         return None
@@ -125,6 +171,7 @@ __all__ = [
     "ensure_ipc_token",
     "ensure_owner_private_dir",
     "load_ipc_token",
+    "owner_private_uds_listener",
     "prepare_uds_path",
     "resolve_ipc_bind",
     "tokens_match",

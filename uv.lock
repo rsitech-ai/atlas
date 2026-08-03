@@ -1187,10 +1187,14 @@ version = "0.1.0"
 source = { editable = "packages/evaluation" }
 dependencies = [
     { name = "rsi-atlas-contracts" },
+    { name = "rsi-atlas-retrieval" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "rsi-atlas-contracts", editable = "packages/contracts" }]
+requires-dist = [
+    { name = "rsi-atlas-contracts", editable = "packages/contracts" },
+    { name = "rsi-atlas-retrieval", editable = "packages/retrieval" },
+]
 
 [[package]]
 name = "rsi-atlas-ingestion"

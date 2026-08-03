@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from json import dumps
 from pathlib import Path
 from threading import Event
+from types import SimpleNamespace
 from uuid import UUID
 
 import pytest
@@ -25,11 +26,18 @@ from rsi_atlas_contracts import (
     QueryFamily,
     ReportDraft,
     ReportPublicationOutcome,
+    ReportRepairFailureKind,
+    ReportRepairNextAction,
+    ReportRepairRetrievalExpansion,
+    ReportRepairRetrievalStrategy,
+    ReportRepairSectionEdit,
     ReportSection,
     ResearchAssertion,
     ResearchQuery,
     RetrievalAbstention,
     RetrievalDataPlane,
+    RetrievalOutcome,
+    RetrievalReplayComparison,
     ReviewAction,
     ReviewDecision,
     SpecialistFinding,
@@ -38,7 +46,10 @@ from rsi_atlas_contracts import (
     data_cutoff_manifest_hash,
     evidence_packet_id,
     report_draft_id,
+    report_repair_retrieval_expansion_hash,
     research_assertion_id,
+    research_query_hash,
+    retrieval_comparison_hash,
     retrieval_run_id,
     specialist_finding_id,
 )
@@ -50,13 +61,22 @@ from rsi_atlas_engine.research_projection import (
     ResearchProjectionService,
     ResearchWorkflowDetail,
 )
+from rsi_atlas_ingestion.embedding import EmbeddingError
 from rsi_atlas_recovery import SafeModeBlocked, SafeModeController, SafeModeStore
+from rsi_atlas_research import (
+    ReportRepairWorkflowResult,
+    assess_report_repair_candidate,
+    build_report_repair_candidate,
+    create_report_repair_task,
+    record_report_repair_revalidation,
+)
 from rsi_atlas_research.workflow import (
     WorkflowAttempt,
     WorkflowCheckpoint,
     WorkflowStep,
     workflow_id_for_query,
 )
+from rsi_atlas_retrieval import DenseQueryUnavailable
 from rsi_atlas_storage.retrieval_research_repository import (
     ReviewDecisionConflictError,
 )
@@ -178,7 +198,10 @@ class FakeResearchService:
             }
         )
 
-    def retrieve(self, *, query: ResearchQuery) -> EvidencePacket | RetrievalAbstention:
+    def retrieve(
+        self, *, query: ResearchQuery, persist: bool = True
+    ) -> EvidencePacket | RetrievalAbstention:
+        del persist
         if "missing" in query.text:
             cutoff_hash = data_cutoff_manifest_hash(
                 effective_as_of=NOW,
@@ -214,6 +237,53 @@ class FakeResearchService:
                 recorded_at=NOW,
             )
         return _packet()
+
+    def replay_exact(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        run_id: str,
+    ) -> EvidencePacket | RetrievalAbstention | None:
+        packet = _packet()
+        if context.workspace_id == WORKSPACE_ID and run_id == packet.run_id:
+            return packet
+        return None
+
+    def replay_recomputed(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        run_id: str,
+    ) -> EvidencePacket | RetrievalAbstention | None:
+        return self.replay_exact(context=context, run_id=run_id)
+
+    def replay_comparative(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        run_id: str,
+    ) -> RetrievalReplayComparison | None:
+        packet = self.replay_exact(context=context, run_id=run_id)
+        if packet is None:
+            return None
+        comparison_hash = retrieval_comparison_hash(
+            baseline_snapshot_hash="1" * 64,
+            candidate_fusion_configuration_hash="2" * 64,
+            candidate_rerank_configuration_hash="3" * 64,
+            baseline_result=packet,
+            candidate_result=packet,
+            item_differences=(),
+        )
+        return RetrievalReplayComparison(
+            baseline_snapshot_hash="1" * 64,
+            candidate_fusion_configuration_hash="2" * 64,
+            candidate_rerank_configuration_hash="3" * 64,
+            baseline_result=packet,
+            candidate_result=packet,
+            item_differences=(),
+            changed=False,
+            comparison_hash=comparison_hash,
+        )
 
     def run_document_specialist(
         self,
@@ -383,6 +453,170 @@ class FakeResearchService:
         del context, limit
         return []
 
+    def start_workflow_repair(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        workflow_id: UUID,
+        failure_kind: ReportRepairFailureKind,
+        affected_section_ids: tuple[str, ...],
+        deterministic_failure_codes: tuple[str, ...],
+    ):
+        assert context == _context()
+        assert workflow_id == workflow_id_for_query(query_id=QUERY_ID)
+        query = ResearchQuery(
+            context=context,
+            query_id=QUERY_ID,
+            text="Bitcoin unlock schedule",
+            document_version_ids=(DOCUMENT_VERSION,),
+            chunk_set_ids=(CHUNK_SET_ID,),
+            as_of=NOW,
+            query_family=QueryFamily.NARRATIVE_EXPLANATION,
+            latency_budget_ms=5_000,
+            context_budget_tokens=2_048,
+        )
+        packet = _packet()
+        finding = self.run_document_specialist(query=query, packet=packet)
+        report = self.draft_report(
+            query=query,
+            packet=packet,
+            finding=finding,
+            title="Unlock note",
+        )
+        self.repair_original = report
+        self.repair_task = create_report_repair_task(
+            report=report,
+            round_number=1,
+            failure_kind=failure_kind,
+            affected_section_ids=affected_section_ids,
+            numerical_bindings=(),
+            deterministic_failure_codes=deterministic_failure_codes,
+            created_at=NOW,
+        )
+        return self.repair_task
+
+    def submit_workflow_repair_candidate(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        workflow_id: UUID,
+        task_id: str,
+        candidate: ReportDraft,
+    ) -> ReportRepairWorkflowResult:
+        assert context == _context()
+        assert workflow_id == workflow_id_for_query(query_id=QUERY_ID)
+        assert task_id == self.repair_task.task_id
+        assessment = assess_report_repair_candidate(
+            task=self.repair_task,
+            original=self.repair_original,
+            candidate=candidate,
+            original_numerical_bindings=(),
+            candidate_numerical_bindings=(),
+            evaluated_at=NOW,
+        )
+        revalidation = record_report_repair_revalidation(
+            task=self.repair_task,
+            assessment=assessment,
+            numerical_validation_id="report-numerical-validation:" + ("6" * 64),
+            citation_validation_id="citation-dependency-validation:" + ("7" * 64),
+            lineage_validation_id="report-lineage-validation:" + ("8" * 64),
+            deterministic_failure_codes=(),
+            evaluated_at=NOW,
+        )
+        return ReportRepairWorkflowResult(
+            task=self.repair_task,
+            assessment=assessment,
+            revalidation=revalidation,
+        )
+
+    def submit_workflow_repair_edits(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        workflow_id: UUID,
+        task_id: str,
+        edits: tuple[ReportRepairSectionEdit, ...],
+        expanded_run_id: str | None,
+    ) -> ReportRepairWorkflowResult:
+        assert expanded_run_id is None
+        candidate = build_report_repair_candidate(
+            task=self.repair_task,
+            original=self.repair_original,
+            edits=edits,
+            candidate_run_id=None,
+            recorded_at=NOW,
+        )
+        return self.submit_workflow_repair_candidate(
+            context=context,
+            workflow_id=workflow_id,
+            task_id=task_id,
+            candidate=candidate,
+        )
+
+    def regenerate_workflow_repair_candidate(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        workflow_id: UUID,
+        task_id: str,
+        expanded_run_id: str,
+    ) -> ReportRepairWorkflowResult:
+        assert expanded_run_id == "retrievalrun:" + ("f" * 64)
+        original_section = self.repair_original.sections[0]
+        return self.submit_workflow_repair_edits(
+            context=context,
+            workflow_id=workflow_id,
+            task_id=task_id,
+            edits=(
+                ReportRepairSectionEdit(
+                    section_id=original_section.section_id,
+                    title="Regenerated findings",
+                    prose=original_section.prose,
+                ),
+            ),
+            expanded_run_id=None,
+        )
+
+    def expand_workflow_repair_retrieval(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        workflow_id: UUID,
+        task_id: str,
+        query: ResearchQuery,
+    ) -> ReportRepairRetrievalExpansion:
+        assert context == _context()
+        assert workflow_id == workflow_id_for_query(query_id=QUERY_ID)
+        assert task_id == self.repair_task.task_id
+        expanded_run_id = "retrievalrun:" + ("f" * 64)
+        strategy = ReportRepairRetrievalStrategy.EXACT_CITATION_SEARCH
+        expansion_hash = report_repair_retrieval_expansion_hash(
+            task_id=task_id,
+            original_report_id=self.repair_original.report_id,
+            original_run_id=self.repair_original.run_id,
+            original_snapshot_hash="a" * 64,
+            expanded_query_hash=research_query_hash(query),
+            expanded_run_id=expanded_run_id,
+            expanded_snapshot_hash="b" * 64,
+            strategy=strategy,
+            outcome=RetrievalOutcome.PACKET,
+            packet_id="evidencepacket:" + ("c" * 64),
+        )
+        return ReportRepairRetrievalExpansion(
+            expansion_id=f"report-repair-retrieval:{expansion_hash}",
+            task_id=task_id,
+            original_report_id=self.repair_original.report_id,
+            original_run_id=self.repair_original.run_id,
+            original_snapshot_hash="a" * 64,
+            expanded_query_hash=research_query_hash(query),
+            expanded_run_id=expanded_run_id,
+            expanded_snapshot_hash="b" * 64,
+            strategy=strategy,
+            outcome=RetrievalOutcome.PACKET,
+            packet_id="evidencepacket:" + ("c" * 64),
+            created_at=NOW,
+        )
+
 
 def test_research_context_route_returns_active_evidence_and_requires_identity() -> None:
     client = TestClient(create_app(research_service=FakeResearchService()))
@@ -504,6 +738,47 @@ def test_workflow_detail_resolves_report_citations_to_persisted_chunks() -> None
         finding=finding,
         title="Unlock note",
     )
+    repaired = ReportDraft.model_validate(
+        report.model_copy(
+            update={
+                "report_id": report_draft_id(
+                    run_id=report.run_id,
+                    title=report.title,
+                    version=2,
+                    assertions=report.assertions,
+                    citations=report.citations,
+                ),
+                "sections": (report.sections[0].model_copy(update={"title": "Repaired findings"}),),
+                "version": 2,
+            }
+        )
+    )
+    repair_task = create_report_repair_task(
+        report=report,
+        round_number=1,
+        failure_kind=ReportRepairFailureKind.OVERSTRONG_WORDING,
+        affected_section_ids=(report.sections[0].section_id,),
+        numerical_bindings=(),
+        deterministic_failure_codes=("unsupported_claim",),
+        created_at=NOW,
+    )
+    repair_assessment = assess_report_repair_candidate(
+        task=repair_task,
+        original=report,
+        candidate=repaired,
+        original_numerical_bindings=(),
+        candidate_numerical_bindings=(),
+        evaluated_at=NOW,
+    )
+    repair_revalidation = record_report_repair_revalidation(
+        task=repair_task,
+        assessment=repair_assessment,
+        numerical_validation_id=None,
+        citation_validation_id=None,
+        lineage_validation_id=None,
+        deterministic_failure_codes=("unsupported_claim",),
+        evaluated_at=NOW,
+    )
     workflow_id = workflow_id_for_query(query_id=query.query_id)
     checkpoint = WorkflowCheckpoint(
         workflow_id=workflow_id,
@@ -570,10 +845,43 @@ def test_workflow_detail_resolves_report_citations_to_persisted_chunks() -> None
             assert report_id == report.report_id
             return []
 
+    class FakeRepairRepository:
+        def list_report_versions(
+            self, *, context: ArtifactCommandContext, run_id: str
+        ) -> tuple[ReportDraft, ...]:
+            assert context == _context()
+            assert run_id == report.run_id
+            return report, repaired
+
+        def list_repair_tasks_for_run(self, *, context: ArtifactCommandContext, run_id: str):
+            assert context == _context()
+            assert run_id == report.run_id
+            return (repair_task,)
+
+        def get_repair_assessment_for_task(self, *, context: ArtifactCommandContext, task_id: str):
+            assert context == _context()
+            assert task_id == repair_task.task_id
+            return repair_assessment
+
+        def get_repair_revalidation_for_task(
+            self, *, context: ArtifactCommandContext, task_id: str
+        ):
+            assert context == _context()
+            assert task_id == repair_task.task_id
+            return repair_revalidation
+
+        def list_repair_retrieval_expansions_for_task(
+            self, *, context: ArtifactCommandContext, task_id: str
+        ) -> tuple[object, ...]:
+            assert context == _context()
+            assert task_id == repair_task.task_id
+            return ()
+
     service = ResearchProjectionService(
         FakeProcessingRepository(),
         workflow_repository=FakeWorkflowRepository(),
         research_repository=FakeResearchRepository(),
+        repair_repository=FakeRepairRepository(),
     )
 
     detail = service.workflow_detail(context=_context(), workflow_id=workflow_id)
@@ -585,6 +893,10 @@ def test_workflow_detail_resolves_report_citations_to_persisted_chunks() -> None
     assert detail.abstention is None
     assert detail.finding == finding
     assert detail.report == report
+    assert detail.report_versions == (report, repaired)
+    assert detail.repair_cycles[0].task == repair_task
+    assert detail.repair_cycles[0].assessment == repair_assessment
+    assert detail.repair_cycles[0].revalidation == repair_revalidation
     assert detail.citations[0].chunk_id == report.citations[0].chunk_id
     assert detail.citations[0].text_preview == packet.items[0].text_preview
     assert detail.citations[0].page_numbers == (1,)
@@ -846,6 +1158,36 @@ def test_research_retrieve_and_report_routes() -> None:
     assert retrieved.json()["outcome"] == "packet"
     packet = EvidencePacket.model_validate_json(dumps(retrieved.json()))
 
+    replayed = client.get(
+        f"/v1/workspaces/{WORKSPACE_ID}/research/runs/{packet.run_id}/replay",
+        headers=_headers(),
+    )
+    assert replayed.status_code == 200
+    assert EvidencePacket.model_validate_json(dumps(replayed.json())) == packet
+
+    recomputed = client.get(
+        f"/v1/workspaces/{WORKSPACE_ID}/research/runs/{packet.run_id}/replay/recomputed",
+        headers=_headers(),
+    )
+    assert recomputed.status_code == 200
+    assert EvidencePacket.model_validate_json(dumps(recomputed.json())) == packet
+
+    comparative = client.get(
+        f"/v1/workspaces/{WORKSPACE_ID}/research/runs/{packet.run_id}/replay/comparative",
+        headers=_headers(),
+    )
+    assert comparative.status_code == 200
+    comparison = RetrievalReplayComparison.model_validate_json(dumps(comparative.json()))
+    assert comparison.baseline_result == packet
+    assert comparison.changed is False
+
+    missing_replay = client.get(
+        f"/v1/workspaces/{WORKSPACE_ID}/research/runs/retrievalrun:{'0' * 64}/replay",
+        headers=_headers(),
+    )
+    assert missing_replay.status_code == 404
+    assert missing_replay.json() == {"detail": "Research run was not found."}
+
     finding_response = client.post(
         f"/v1/workspaces/{WORKSPACE_ID}/research/specialist:document",
         headers=_headers(),
@@ -879,6 +1221,66 @@ def test_research_retrieve_and_report_routes() -> None:
     )
     assert review_response.status_code == 200
     assert review_response.json()["action"] == "approve"
+
+
+def test_query_bearing_research_routes_reject_cross_tenant_context() -> None:
+    service = FakeResearchService()
+    client = TestClient(create_app(research_service=service))
+    query = ResearchQuery(
+        context=_context().model_copy(update={"tenant_id": UUID(int=999)}),
+        query_id=QUERY_ID,
+        text="Bitcoin unlock schedule",
+        document_version_ids=(DOCUMENT_VERSION,),
+        chunk_set_ids=(CHUNK_SET_ID,),
+        as_of=NOW,
+        query_family=QueryFamily.NARRATIVE_EXPLANATION,
+        latency_budget_ms=5_000,
+        context_budget_tokens=2_048,
+    )
+    packet = _packet()
+    finding = service.run_document_specialist(query=query, packet=packet)
+    report = service.draft_report(
+        query=query,
+        packet=packet,
+        finding=finding,
+        title="Unlock note",
+    )
+    cases = (
+        (
+            f"/v1/workspaces/{WORKSPACE_ID}/research:retrieve",
+            query.model_dump(mode="json"),
+        ),
+        (
+            f"/v1/workspaces/{WORKSPACE_ID}/research/specialist:document",
+            {
+                "query": query.model_dump(mode="json"),
+                "packet": packet.model_dump(mode="json"),
+            },
+        ),
+        (
+            f"/v1/workspaces/{WORKSPACE_ID}/research/reports:draft",
+            {
+                "query": query.model_dump(mode="json"),
+                "packet": packet.model_dump(mode="json"),
+                "finding": finding.model_dump(mode="json"),
+                "title": "Unlock note",
+            },
+        ),
+        (
+            f"/v1/workspaces/{WORKSPACE_ID}/research/reports/{report.report_id}/review",
+            {
+                "query": query.model_dump(mode="json"),
+                "report": report.model_dump(mode="json"),
+                "action": "approve",
+                "rationale": "Citations resolve.",
+            },
+        ),
+    )
+
+    for path, body in cases:
+        response = client.post(path, headers=_headers(), json=body)
+        assert response.status_code == 422, path
+        assert response.json() == {"detail": "Workspace identity is invalid."}, path
 
 
 def test_research_retrieve_can_abstain() -> None:
@@ -945,6 +1347,144 @@ def test_research_workflow_start_and_resume_routes() -> None:
     assert resumed.status_code == 200
     assert resumed.json()["checkpoint"]["step"] == "completed"
     assert resumed.json()["interrupted"] is False
+
+
+def test_research_workflow_repair_submission_is_typed_and_server_authoritative() -> None:
+    service = FakeResearchService()
+    client = TestClient(create_app(research_service=service))
+    workflow_id = workflow_id_for_query(query_id=QUERY_ID)
+    task = service.start_workflow_repair(
+        context=_context(),
+        workflow_id=workflow_id,
+        failure_kind=ReportRepairFailureKind.OVERSTRONG_WORDING,
+        affected_section_ids=("findings",),
+        deterministic_failure_codes=("unsupported_claim",),
+    )
+    task_id = task.task_id
+    caller_authored_start = client.post(
+        f"/v1/workspaces/{WORKSPACE_ID}/research/workflows/{workflow_id}/repairs:start",
+        headers=_headers(),
+        json={
+            "failure_kind": "overstrong_wording",
+            "affected_section_ids": ["findings"],
+            "deterministic_failure_codes": ["unsupported_claim"],
+        },
+    )
+    assert caller_authored_start.status_code == 404
+    original = service.repair_original
+    candidate = ReportDraft.model_validate(
+        original.model_copy(
+            update={
+                "report_id": report_draft_id(
+                    run_id=original.run_id,
+                    title=original.title,
+                    version=2,
+                    assertions=original.assertions,
+                    citations=original.citations,
+                ),
+                "sections": (
+                    original.sections[0].model_copy(update={"title": "Repaired findings"}),
+                ),
+                "version": 2,
+            }
+        )
+    )
+    submitted = client.post(
+        f"/v1/workspaces/{WORKSPACE_ID}/research/workflows/{workflow_id}/repairs/{task_id}:submit",
+        headers=_headers(),
+        json={"candidate": candidate.model_dump(mode="json")},
+    )
+    assert submitted.status_code == 200, submitted.text
+    assert submitted.json()["revalidation"]["next_action"] == "review_repaired_report"
+
+
+def test_research_workflow_scoped_repair_edit_route_derives_candidate_server_side() -> None:
+    service = FakeResearchService()
+    client = TestClient(create_app(research_service=service))
+    workflow_id = workflow_id_for_query(query_id=QUERY_ID)
+    task = service.start_workflow_repair(
+        context=_context(),
+        workflow_id=workflow_id,
+        failure_kind=ReportRepairFailureKind.OVERSTRONG_WORDING,
+        affected_section_ids=("findings",),
+        deterministic_failure_codes=("unsupported_claim",),
+    )
+    task_id = task.task_id
+    original_section = service.repair_original.sections[0]
+
+    submitted = client.post(
+        f"/v1/workspaces/{WORKSPACE_ID}/research/workflows/{workflow_id}/repairs/"
+        f"{task_id}:submit-edits",
+        headers=_headers(),
+        json={
+            "edits": [
+                {
+                    "schema_version": "1.0.0",
+                    "section_id": "findings",
+                    "title": "Qualified findings",
+                    "prose": original_section.prose,
+                }
+            ]
+        },
+    )
+
+    assert submitted.status_code == 200, submitted.text
+    assert submitted.json()["assessment"]["candidate_report_id"] != (
+        service.repair_original.report_id
+    )
+    assert submitted.json()["revalidation"]["next_action"] == "review_repaired_report"
+
+    malformed = client.post(
+        f"/v1/workspaces/{WORKSPACE_ID}/research/workflows/{workflow_id}/repairs/"
+        f"{task_id}:submit-edits",
+        headers=_headers(),
+        json={"edits": [], "candidate": service.repair_original.model_dump(mode="json")},
+    )
+    assert malformed.status_code == 422
+
+    regenerated = client.post(
+        f"/v1/workspaces/{WORKSPACE_ID}/research/workflows/{workflow_id}/repairs/"
+        f"{task_id}:regenerate",
+        headers=_headers(),
+        json={"expanded_run_id": "retrievalrun:" + ("f" * 64)},
+    )
+    assert regenerated.status_code == 200, regenerated.text
+    assert regenerated.json()["revalidation"]["next_action"] == "review_repaired_report"
+
+
+def test_research_workflow_repair_retrieval_expansion_route_is_typed() -> None:
+    service = FakeResearchService()
+    client = TestClient(create_app(research_service=service))
+    workflow_id = workflow_id_for_query(query_id=QUERY_ID)
+    task = service.start_workflow_repair(
+        context=_context(),
+        workflow_id=workflow_id,
+        failure_kind=ReportRepairFailureKind.MISSING_CITATION,
+        affected_section_ids=("findings",),
+        deterministic_failure_codes=("missing_citation",),
+    )
+    task_id = task.task_id
+    expanded_query = ResearchQuery(
+        context=_context(),
+        query_id=UUID("00000000-0000-4000-8000-0000000000ab"),
+        text="Find exact primary support for the Bitcoin unlock schedule",
+        document_version_ids=(DOCUMENT_VERSION,),
+        chunk_set_ids=(CHUNK_SET_ID,),
+        as_of=NOW,
+        query_family=QueryFamily.EXACT_LOOKUP,
+        latency_budget_ms=5_000,
+        context_budget_tokens=2_048,
+    )
+
+    expanded = client.post(
+        f"/v1/workspaces/{WORKSPACE_ID}/research/workflows/{workflow_id}/repairs/{task_id}/retrieval:expand",
+        headers=_headers(),
+        json={"query": expanded_query.model_dump(mode="json")},
+    )
+
+    assert expanded.status_code == 200, expanded.text
+    assert expanded.json()["expansion"]["task_id"] == task_id
+    assert expanded.json()["expansion"]["strategy"] == "exact_citation_search"
 
 
 def test_research_workflow_start_rejects_cross_tenant_query_context() -> None:
@@ -1043,7 +1583,7 @@ def test_research_workflow_resume_rejects_invalid_intent_and_maps_conflict() -> 
     assert conflict.json() == {"detail": "The report already has a different review decision."}
 
 
-def test_safe_mode_blocks_models_and_workflow_mutation_but_keeps_listing_readable(
+def test_safe_mode_allows_retrieval_but_blocks_workflow_mutation_and_keeps_listing_readable(
     tmp_path: Path, monkeypatch
 ) -> None:
     monkeypatch.setenv("RSI_ATLAS_DATA_ROOT", str(tmp_path / "runtime"))
@@ -1073,8 +1613,8 @@ def test_safe_mode_blocks_models_and_workflow_mutation_but_keeps_listing_readabl
         headers=_headers(),
         json=query.model_dump(mode="json"),
     )
-    assert retrieval.status_code == 423
-    assert retrieval.json() == {"detail": "Safe Mode blocks models."}
+    assert retrieval.status_code == 200
+    assert retrieval.json()["outcome"] == "packet"
 
     started = client.post(
         f"/v1/workspaces/{WORKSPACE_ID}/research/workflows:start",
@@ -1101,7 +1641,7 @@ def test_safe_mode_blocks_models_and_workflow_mutation_but_keeps_listing_readabl
     assert listed.json() == {"workflows": []}
 
 
-def test_research_facade_guards_direct_model_and_workflow_calls(
+def test_research_facade_allows_degraded_retrieval_but_guards_workflow_calls(
     tmp_path: Path,
 ) -> None:
     controller = SafeModeController(SafeModeStore(tmp_path / "runtime"))
@@ -1126,8 +1666,7 @@ def test_research_facade_guards_direct_model_and_workflow_calls(
     )
     controller.enter(reason="operator", entered_at=NOW)
 
-    with pytest.raises(SafeModeBlocked, match="models"):
-        research.retrieve(query=query)
+    assert isinstance(research.retrieve(query=query), EvidencePacket)
     with pytest.raises(SafeModeBlocked, match="workflow_resumption"):
         research.start_workflow(query=query, title="Unlock note")
 
@@ -1224,11 +1763,13 @@ def test_research_facade_resumes_from_persisted_inputs_and_exact_decision_intent
             *,
             query: ResearchQuery,
             title: str,
+            workflow_id: UUID | None = None,
             human_decision: ReviewDecision | None = None,
             now: datetime | None = None,
         ) -> WorkflowCheckpoint:
             assert query == attempt.query
             assert title == attempt.title
+            assert workflow_id == attempt.checkpoint.workflow_id
             assert now == NOW
             self.decision = human_decision
             self.current_checkpoint = checkpoint.model_copy(
@@ -1288,6 +1829,26 @@ def test_research_facade_resumes_from_persisted_inputs_and_exact_decision_intent
             del context
             assert report_id == report.report_id
             return workflow.decision
+
+        def list_report_versions(
+            self, *, context: ArtifactCommandContext, run_id: str
+        ) -> tuple[ReportDraft, ...]:
+            del context
+            assert run_id == report.run_id
+            return (report,)
+
+        def list_repair_tasks_for_run(
+            self, *, context: ArtifactCommandContext, run_id: str
+        ) -> tuple[object, ...]:
+            del context
+            assert run_id == report.run_id
+            return ()
+
+        def get_repair_assessment_for_task(self, **kwargs: object) -> None:
+            raise AssertionError(kwargs)
+
+        def get_repair_revalidation_for_task(self, **kwargs: object) -> None:
+            raise AssertionError(kwargs)
 
     controller = SafeModeController(SafeModeStore(tmp_path / "runtime"))
 
@@ -1350,6 +1911,13 @@ def test_research_facade_resumes_from_persisted_inputs_and_exact_decision_intent
     )
     assert repeated["checkpoint"]["step"] == "completed"
 
+    resumed_with_stored_decision = facade.resume_workflow(
+        context=_context(),
+        workflow_id=workflow_id,
+        now=NOW,
+    )
+    assert resumed_with_stored_decision["checkpoint"]["step"] == "completed"
+
     with pytest.raises(ReviewDecisionConflictError):
         facade.resume_workflow(
             context=_context(),
@@ -1374,6 +1942,279 @@ def test_research_facade_resumes_from_persisted_inputs_and_exact_decision_intent
     assert rejected["checkpoint"]["step"] == "completed"
     assert workflow.decision is not None
     assert workflow.decision.action is ReviewAction.REJECT
+
+
+def test_research_facade_resolves_repeated_repair_failure_without_approval(
+    tmp_path: Path,
+) -> None:
+    query = ResearchQuery(
+        context=_context(),
+        query_id=QUERY_ID,
+        text="Bitcoin unlock schedule",
+        document_version_ids=(DOCUMENT_VERSION,),
+        chunk_set_ids=(CHUNK_SET_ID,),
+        as_of=NOW,
+        query_family=QueryFamily.NARRATIVE_EXPLANATION,
+        latency_budget_ms=5_000,
+        context_budget_tokens=2_048,
+    )
+    packet = _packet()
+    orchestrator = FakeResearchService()
+    finding = orchestrator.run_document_specialist(query=query, packet=packet)
+    report = orchestrator.draft_report(
+        query=query,
+        packet=packet,
+        finding=finding,
+        title="Unlock note",
+    )
+    workflow_id = workflow_id_for_query(query_id=query.query_id)
+    repair_checkpoint = WorkflowCheckpoint(
+        workflow_id=workflow_id,
+        query_id=query.query_id,
+        step=WorkflowStep.REPAIR_REVIEW_REQUIRED,
+        run_id=report.run_id,
+        report_id=report.report_id,
+        repair_task_id="report-repair:" + ("a" * 64),
+        repair_revalidation_id="report-repair-revalidation:" + ("b" * 64),
+        updated_at=NOW,
+    )
+    attempt = WorkflowAttempt(
+        checkpoint=repair_checkpoint,
+        title="Unlock note",
+        query=query,
+        packet=packet,
+        finding=finding,
+        report=report,
+    )
+
+    class FakeWorkflow:
+        current = attempt
+        decision: ReviewDecision | None = None
+
+        def get(self, requested_workflow_id: UUID) -> WorkflowAttempt | None:
+            assert requested_workflow_id == workflow_id
+            return self.current
+
+        def resume(
+            self,
+            *,
+            query: ResearchQuery,
+            title: str,
+            workflow_id: UUID | None = None,
+            human_decision: ReviewDecision | None = None,
+            now: datetime | None = None,
+        ) -> WorkflowCheckpoint:
+            assert title == "Unlock note"
+            assert workflow_id == self.current.checkpoint.workflow_id
+            assert now == NOW
+            assert human_decision is not None
+            self.decision = human_decision
+            checkpoint = self.current.checkpoint.model_copy(update={"step": WorkflowStep.ABORTED})
+            self.current = self.current.model_copy(update={"checkpoint": checkpoint})
+            return checkpoint
+
+    workflow = FakeWorkflow()
+
+    class FakeResearchRepository:
+        def get_review(
+            self, *, context: ArtifactCommandContext, report_id: str
+        ) -> ReviewDecision | None:
+            assert context == _context()
+            assert report_id == report.report_id
+            return workflow.decision
+
+    controller = SafeModeController(SafeModeStore(tmp_path / "runtime"))
+
+    class FakeServices:
+        safe_mode = controller
+        processing_repository = None
+        workflow_repository = object()
+        research_repository = FakeResearchRepository()
+
+        def workflow_for(self, context: ArtifactCommandContext) -> FakeWorkflow:
+            assert context == _context()
+            return workflow
+
+    facade = ResearchFacade(FakeServices())  # type: ignore[arg-type]
+
+    with pytest.raises(ValueError, match="approval is unavailable"):
+        facade.resume_workflow(
+            context=_context(),
+            workflow_id=workflow_id,
+            action=ReviewAction.APPROVE,
+            rationale="Must not approve a deterministically failed candidate.",
+            decision_id=DECISION_ID,
+            now=NOW,
+        )
+
+    response = facade.resume_workflow(
+        context=_context(),
+        workflow_id=workflow_id,
+        action=ReviewAction.MARK_UNRESOLVED,
+        rationale="Second repair still fails citation validation.",
+        decision_id=DECISION_ID,
+        now=NOW,
+    )
+    assert response["checkpoint"]["step"] == "aborted"
+    assert workflow.decision is not None
+    assert workflow.decision.report_id == report.report_id
+    assert workflow.decision.action is ReviewAction.MARK_UNRESOLVED
+
+    repeated = facade.resume_workflow(
+        context=_context(),
+        workflow_id=workflow_id,
+        action=ReviewAction.MARK_UNRESOLVED,
+        rationale="Second repair still fails citation validation.",
+        decision_id=DECISION_ID,
+        now=NOW,
+    )
+    assert repeated["checkpoint"]["step"] == "aborted"
+
+
+def test_research_facade_binds_second_failed_candidate_to_repair_review(
+    tmp_path: Path,
+) -> None:
+    query = ResearchQuery(
+        context=_context(),
+        query_id=QUERY_ID,
+        text="Bitcoin unlock schedule",
+        document_version_ids=(DOCUMENT_VERSION,),
+        chunk_set_ids=(CHUNK_SET_ID,),
+        as_of=NOW,
+        query_family=QueryFamily.NARRATIVE_EXPLANATION,
+        latency_budget_ms=5_000,
+        context_budget_tokens=2_048,
+    )
+    packet = _packet()
+    orchestrator = FakeResearchService()
+    finding = orchestrator.run_document_specialist(query=query, packet=packet)
+    original = orchestrator.draft_report(
+        query=query,
+        packet=packet,
+        finding=finding,
+        title="Unlock note",
+    )
+    candidate = ReportDraft.model_validate(
+        original.model_copy(
+            update={
+                "report_id": report_draft_id(
+                    run_id=original.run_id,
+                    title=original.title,
+                    version=2,
+                    assertions=original.assertions,
+                    citations=original.citations,
+                ),
+                "sections": (original.sections[0].model_copy(update={"title": "Failed repair"}),),
+                "version": 2,
+            }
+        )
+    )
+    workflow_id = workflow_id_for_query(query_id=query.query_id)
+    attempt = WorkflowAttempt(
+        checkpoint=WorkflowCheckpoint(
+            workflow_id=workflow_id,
+            query_id=query.query_id,
+            step=WorkflowStep.AWAITING_HUMAN,
+            run_id=original.run_id,
+            report_id=original.report_id,
+            updated_at=NOW,
+        ),
+        title="Unlock note",
+        query=query,
+        packet=packet,
+        finding=finding,
+        report=original,
+    )
+    task_id = "report-repair:" + ("a" * 64)
+    revalidation_id = "report-repair-revalidation:" + ("b" * 64)
+    task = SimpleNamespace(task_id=task_id, original_report_id=original.report_id)
+    revalidation = SimpleNamespace(
+        task_id=task_id,
+        revalidation_id=revalidation_id,
+        candidate_report_id=candidate.report_id,
+        next_action=ReportRepairNextAction.REVIEW_REPEATED_FAILURE,
+    )
+    result = SimpleNamespace(task=task, assessment=object(), revalidation=revalidation)
+
+    class FakeWorkflow:
+        def get(self, requested_workflow_id: UUID) -> WorkflowAttempt | None:
+            assert requested_workflow_id == workflow_id
+            return attempt
+
+    class FakeRepairCoordinator:
+        def submit_candidate(self, **kwargs: object) -> object:
+            assert kwargs["task_id"] == task_id
+            assert kwargs["candidate"] == candidate
+            return result
+
+    class FakeResearchRepository:
+        def get_repair_task(self, **kwargs: object) -> object:
+            assert kwargs["task_id"] == task_id
+            return task
+
+        def get_report(self, **kwargs: object) -> dict[str, object]:
+            assert kwargs["report_id"] == original.report_id
+            return original.model_dump(mode="json")
+
+        def list_repair_retrieval_expansions_for_task(self, **kwargs: object) -> tuple[object, ...]:
+            assert kwargs["task_id"] == task_id
+            return ()
+
+    class FakeWorkflowRepository:
+        saved: dict[str, object] | None = None
+
+        def save_attempt(self, **kwargs: object) -> None:
+            self.saved = kwargs
+
+    workflow_repo = FakeWorkflowRepository()
+    controller = SafeModeController(SafeModeStore(tmp_path / "runtime"))
+
+    class FakeServices:
+        safe_mode = controller
+        processing_repository = None
+        research_repository = FakeResearchRepository()
+        workflow_repository = workflow_repo
+
+        def workflow_for(self, context: ArtifactCommandContext) -> FakeWorkflow:
+            assert context == _context()
+            return FakeWorkflow()
+
+        def repair_coordinator(self) -> FakeRepairCoordinator:
+            return FakeRepairCoordinator()
+
+    facade = ResearchFacade(FakeServices())  # type: ignore[arg-type]
+
+    returned = facade.submit_workflow_repair_candidate(
+        context=_context(),
+        workflow_id=workflow_id,
+        task_id=task_id,
+        candidate=candidate,
+        now=NOW,
+    )
+
+    assert returned is result
+    assert workflow_repo.saved is not None
+    assert workflow_repo.saved["step"] == "repair_review_required"
+    assert workflow_repo.saved["report_id"] == candidate.report_id
+    checkpoint = workflow_repo.saved["checkpoint"]
+    assert isinstance(checkpoint, dict)
+    assert checkpoint["repair_task_id"] == task_id
+    assert checkpoint["repair_revalidation_id"] == revalidation_id
+    assert workflow_repo.saved["numerical_validation_id"] is None
+    assert workflow_repo.saved["citation_validation_id"] is None
+    assert workflow_repo.saved["lineage_validation_id"] is None
+
+    revalidation.candidate_report_id = original.report_id
+    workflow_repo.saved = None
+    with pytest.raises(RuntimeError, match="repair candidate binding mismatch"):
+        facade.submit_workflow_repair_candidate(
+            context=_context(),
+            workflow_id=workflow_id,
+            task_id=task_id,
+            candidate=candidate,
+            now=NOW,
+        )
+    assert workflow_repo.saved is None
 
 
 def test_lazy_embedder_initializes_once_under_concurrent_first_use(tmp_path: Path) -> None:
@@ -1405,3 +2246,38 @@ def test_lazy_embedder_initializes_once_under_concurrent_first_use(tmp_path: Pat
         assert [future.result(timeout=2) for future in futures] == [(1.0,)] * 8
 
     assert resolver_calls == 1
+
+
+def test_lazy_embedder_translates_expected_model_unavailability_for_degraded_retrieval(
+    tmp_path: Path,
+) -> None:
+    controller = SafeModeController(SafeModeStore(tmp_path / "runtime"))
+    controller.enter(reason="recovery validation", entered_at=NOW)
+
+    def resolver():
+        raise AssertionError("safe mode must block model resolution")
+
+    embedder = research_module._LazySafeModeEmbedder(  # type: ignore[attr-defined]
+        safe_mode=controller,
+        resolver=resolver,
+    )
+
+    with pytest.raises(DenseQueryUnavailable, match="dense_query_embedding_unavailable"):
+        embedder.embed_text("btc")
+
+
+def test_lazy_embedder_does_not_hide_invalid_model_output(tmp_path: Path) -> None:
+    controller = SafeModeController(SafeModeStore(tmp_path / "runtime"))
+
+    class BrokenEmbedder:
+        def embed_text(self, text: str) -> tuple[float, ...]:
+            del text
+            raise EmbeddingError("onnx output dimension mismatch")
+
+    embedder = research_module._LazySafeModeEmbedder(  # type: ignore[attr-defined]
+        safe_mode=controller,
+        resolver=BrokenEmbedder,
+    )
+
+    with pytest.raises(EmbeddingError, match="onnx output dimension mismatch"):
+        embedder.embed_text("btc")

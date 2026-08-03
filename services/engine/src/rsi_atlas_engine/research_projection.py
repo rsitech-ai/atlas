@@ -6,15 +6,19 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime
 from json import dumps
 from pathlib import PurePath
-from typing import Any, Literal, Protocol, TypeVar
+from typing import Any, Literal, Protocol, Self, TypeVar
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from rsi_atlas_contracts import (
     ArtifactCommandContext,
     ComponentRank,
     EvidencePacket,
     ReportDraft,
+    ReportRepairAssessment,
+    ReportRepairRetrievalExpansion,
+    ReportRepairRevalidation,
+    ReportRepairTask,
     ResearchQuery,
     RetrievalAbstention,
     ReviewDecision,
@@ -65,6 +69,43 @@ class ResearchRecordReader(Protocol):
         context: ArtifactCommandContext,
         report_id: str,
     ) -> list[dict[str, Any]]: ...
+
+
+class ResearchRepairReader(Protocol):
+    def list_report_versions(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        run_id: str,
+    ) -> tuple[ReportDraft, ...]: ...
+
+    def list_repair_tasks_for_run(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        run_id: str,
+    ) -> tuple[ReportRepairTask, ...]: ...
+
+    def get_repair_assessment_for_task(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        task_id: str,
+    ) -> ReportRepairAssessment | None: ...
+
+    def get_repair_revalidation_for_task(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        task_id: str,
+    ) -> ReportRepairRevalidation | None: ...
+
+    def list_repair_retrieval_expansions_for_task(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        task_id: str,
+    ) -> tuple[ReportRepairRetrievalExpansion, ...]: ...
 
 
 class ResearchChunkSetOption(BaseModel):
@@ -126,6 +167,32 @@ class ResolvedCitationTarget(BaseModel):
     component_ranks: tuple[ComponentRank, ...] = Field(min_length=1, max_length=8)
 
 
+class ReportRepairCycleProjection(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    task: ReportRepairTask
+    assessment: ReportRepairAssessment | None = None
+    revalidation: ReportRepairRevalidation | None = None
+    retrieval_expansions: tuple[ReportRepairRetrievalExpansion, ...] = Field(
+        default=(),
+        max_length=4,
+    )
+
+    @model_validator(mode="after")
+    def cycle_is_consistent(self) -> Self:
+        if self.assessment is not None and self.assessment.task_id != self.task.task_id:
+            raise ValueError("repair cycle assessment does not match task")
+        if self.revalidation is not None and (
+            self.assessment is None
+            or self.revalidation.task_id != self.task.task_id
+            or self.revalidation.assessment_id != self.assessment.assessment_id
+        ):
+            raise ValueError("repair cycle revalidation does not match assessment")
+        if any(item.task_id != self.task.task_id for item in self.retrieval_expansions):
+            raise ValueError("repair cycle retrieval expansion does not match task")
+        return self
+
+
 class ResearchWorkflowDetail(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -136,6 +203,8 @@ class ResearchWorkflowDetail(BaseModel):
     abstention: RetrievalAbstention | None = None
     finding: SpecialistFinding | None = None
     report: ReportDraft | None = None
+    report_versions: tuple[ReportDraft, ...] = Field(default=(), max_length=10_000)
+    repair_cycles: tuple[ReportRepairCycleProjection, ...] = Field(default=(), max_length=128)
     citations: tuple[ResolvedCitationTarget, ...] = Field(default=(), max_length=256)
     issues: tuple[WorkflowIssue, ...] = Field(default=(), max_length=768)
     review: ReviewDecision | None = None
@@ -148,10 +217,12 @@ class ResearchProjectionService:
         *,
         workflow_repository: WorkflowAttemptReader | None = None,
         research_repository: ResearchRecordReader | None = None,
+        repair_repository: ResearchRepairReader | None = None,
     ) -> None:
         self._processing = processing
         self._workflow_repository = workflow_repository
         self._research_repository = research_repository
+        self._repair_repository = repair_repository
 
     def list_context(
         self,
@@ -226,6 +297,11 @@ class ResearchProjectionService:
             context=context,
             report=report,
         )
+        report_versions, repair_cycles = self._repair_history(
+            context=context,
+            checkpoint=checkpoint,
+            report=report,
+        )
         title_value = str(row.get("title") or "").strip()
         title = title_value or (report.title if report is not None else "Research draft")
         return ResearchWorkflowDetail(
@@ -236,10 +312,57 @@ class ResearchProjectionService:
             abstention=abstention,
             finding=finding,
             report=report,
+            report_versions=report_versions,
+            repair_cycles=repair_cycles,
             citations=citations,
             issues=issues,
             review=review,
         )
+
+    def _repair_history(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        checkpoint: WorkflowCheckpoint,
+        report: ReportDraft | None,
+    ) -> tuple[tuple[ReportDraft, ...], tuple[ReportRepairCycleProjection, ...]]:
+        if self._repair_repository is None or checkpoint.run_id is None:
+            return ((report,) if report is not None else ()), ()
+        versions = self._repair_repository.list_report_versions(
+            context=context,
+            run_id=checkpoint.run_id,
+        )
+        if report is not None and report.report_id not in {item.report_id for item in versions}:
+            raise ValueError("workflow report is missing from report version history")
+        if tuple(item.version for item in versions) != tuple(
+            sorted(item.version for item in versions)
+        ):
+            raise ValueError("report version history is invalid")
+        tasks = self._repair_repository.list_repair_tasks_for_run(
+            context=context,
+            run_id=checkpoint.run_id,
+        )
+        cycles = tuple(
+            ReportRepairCycleProjection(
+                task=task,
+                assessment=self._repair_repository.get_repair_assessment_for_task(
+                    context=context,
+                    task_id=task.task_id,
+                ),
+                revalidation=self._repair_repository.get_repair_revalidation_for_task(
+                    context=context,
+                    task_id=task.task_id,
+                ),
+                retrieval_expansions=(
+                    self._repair_repository.list_repair_retrieval_expansions_for_task(
+                        context=context,
+                        task_id=task.task_id,
+                    )
+                ),
+            )
+            for task in tasks
+        )
+        return versions, cycles
 
     def _research_result(
         self,
@@ -431,6 +554,7 @@ def _chunk_pages(
 
 
 __all__ = [
+    "ReportRepairCycleProjection",
     "ResearchChunkSetOption",
     "ResearchContextProjection",
     "ResearchEvidenceOption",

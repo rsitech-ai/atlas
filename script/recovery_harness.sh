@@ -2,7 +2,7 @@
 # Offline recovery helpers: backup → verify (Safe Mode/restore covered by package tests).
 set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-export RSI_ATLAS_DATA_ROOT="${RSI_ATLAS_DATA_ROOT:-$ROOT_DIR/.local}"
+export RSI_ATLAS_DATA_ROOT="${RSI_ATLAS_DATA_ROOT:-${HOME:?Home directory is required}/Library/Application Support/ai.rsitech.RSIAtlas}"
 export RSI_ATLAS_BACKUP_ROOT="${RSI_ATLAS_BACKUP_ROOT:-$ROOT_DIR/dist/backups}"
 mkdir -p "$RSI_ATLAS_BACKUP_ROOT" "$RSI_ATLAS_DATA_ROOT"
 cd "$ROOT_DIR"

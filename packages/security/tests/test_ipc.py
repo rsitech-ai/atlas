@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,7 @@ from rsi_atlas_security.ipc import (
     IpcTransportMode,
     assert_no_unintended_tcp,
     ensure_ipc_token,
+    owner_private_uds_listener,
     resolve_ipc_bind,
     tokens_match,
 )
@@ -58,6 +60,17 @@ def test_token_roundtrip(tmp_path: Path) -> None:
     assert again == token
     assert tokens_match(provided=token, expected=token)
     assert not tokens_match(provided="wrong", expected=token)
+
+
+def test_owner_private_uds_listener_binds_mode_0600_and_cleans_up() -> None:
+    with tempfile.TemporaryDirectory(prefix="atlas-ipc-", dir="/private/tmp") as directory:
+        path = Path(directory) / "ipc" / "engine.sock"
+
+        with owner_private_uds_listener(path) as listener:
+            assert listener.getsockname() == str(path)
+            assert path.stat().st_mode & 0o777 == 0o600
+
+        assert not path.exists()
 
 
 def test_non_loopback_host_rejected(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import os
+import signal
+import threading
 from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
 from typing import Protocol
 
@@ -12,7 +15,7 @@ from rsi_atlas_security.ipc import (
     IpcTransportMode,
     assert_no_unintended_tcp,
     ensure_ipc_token,
-    prepare_uds_path,
+    owner_private_uds_listener,
     resolve_ipc_bind,
 )
 
@@ -28,6 +31,30 @@ class PostgresLifecycle(Protocol):
 
 def _postgres_factory(runtime_root: Path, data_root: Path) -> PostgresLifecycle:
     return EmbeddedPostgres(runtime_root=runtime_root, data_root=data_root)
+
+
+def run_uvicorn_preserving_outer_cleanup(
+    uvicorn_runner: Callable[..., object],
+    application: str,
+    **kwargs: object,
+) -> None:
+    """Let Uvicorn handle SIGTERM without bypassing enclosing cleanup contexts.
+
+    Uvicorn restores and re-raises captured signals after graceful shutdown.  The
+    process-default SIGTERM action exits immediately, before an outer listener or
+    database context can finish.  Installing Python's interrupt handler makes that
+    final re-raise unwind normally; Uvicorn (or this boundary for injected runners)
+    consumes the resulting ``KeyboardInterrupt`` and the outer cleanup can run.
+    """
+
+    if threading.current_thread() is not threading.main_thread():
+        raise RuntimeError("the Uvicorn lifecycle boundary must run on the main thread")
+    original_handler = signal.signal(signal.SIGTERM, signal.default_int_handler)
+    try:
+        with suppress(KeyboardInterrupt):
+            uvicorn_runner(application, **kwargs)
+    finally:
+        signal.signal(signal.SIGTERM, original_handler)
 
 
 def serve_release(
@@ -53,16 +80,17 @@ def serve_release(
         if config.mode is not IpcTransportMode.UNIX_DOMAIN or config.uds_path is None:
             raise RuntimeError("release engine requires Unix-domain IPC")
         ensure_ipc_token(config.token_path)
-        uds_path = prepare_uds_path(config.uds_path)
-        uvicorn_runner(
-            "rsi_atlas_engine.api:app",
-            uds=str(uds_path),
-            factory=False,
-            log_level="info",
-        )
+        with owner_private_uds_listener(config.uds_path) as listener:
+            run_uvicorn_preserving_outer_cleanup(
+                uvicorn_runner,
+                "rsi_atlas_engine.api:app",
+                fd=listener.fileno(),
+                factory=False,
+                log_level="info",
+            )
     finally:
         postgres.stop()
     return 0
 
 
-__all__ = ["serve_release"]
+__all__ = ["run_uvicorn_preserving_outer_cleanup", "serve_release"]

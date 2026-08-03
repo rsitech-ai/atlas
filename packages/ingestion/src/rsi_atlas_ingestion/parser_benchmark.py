@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import os
 import time
@@ -20,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[4]
 CORPUS = ROOT / "packages/ingestion/benchmarks/pdf"
 MANIFEST = CORPUS / "manifest.json"
 QUALIFICATION_PATH = ROOT / ".superpowers/sdd/phase-2b-parser-qualification.json"
+QUALIFICATION_SCHEMA_VERSION = "rsi-atlas.phase-2b-parser-qualification.v2"
 
 # Development qualification targets born-digital accept fixtures only.
 _QUALIFY_PARTITIONS = frozenset({"development", "calibration", "validation"})
@@ -154,6 +156,59 @@ def score_candidate(
     return scores
 
 
+def _benchmark_policy_sha256() -> str:
+    return hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+
+
+def _candidate_implementation_sha256(candidate: str) -> str:
+    candidate_types = {
+        "pypdf": PyPdfParserCandidate,
+        "pdfminer.six": PdfMinerParserCandidate,
+    }
+    candidate_type = candidate_types.get(candidate)
+    if candidate_type is None:
+        raise ValueError("unknown parser candidate")
+    source = inspect.getsourcefile(candidate_type)
+    if source is None:
+        raise RuntimeError("parser candidate source is unavailable")
+    return hashlib.sha256(Path(source).read_bytes()).hexdigest()
+
+
+def _score_evidence_is_complete(payload: dict[str, Any], candidate: str) -> bool:
+    candidates = payload.get("candidates")
+    if not isinstance(candidates, dict):
+        return False
+    scores = candidates.get(candidate)
+    if not isinstance(scores, list) or not all(isinstance(score, dict) for score in scores):
+        return False
+
+    manifest = load_manifest()
+    expected = {
+        fixture["fixture"]: fixture
+        for fixture in manifest["fixtures"]
+        if fixture["partition"] in _QUALIFY_PARTITIONS
+    }
+    actual: dict[str, dict[str, Any]] = {}
+    for score in scores:
+        fixture_name = score.get("fixture")
+        if not isinstance(fixture_name, str) or fixture_name in actual:
+            return False
+        actual[fixture_name] = score
+    if set(actual) != set(expected):
+        return False
+    for fixture_name, fixture in expected.items():
+        score = actual[fixture_name]
+        if (
+            score.get("candidate") != candidate
+            or score.get("partition") != fixture["partition"]
+            or score.get("route") != fixture["expected_preflight_route"]
+        ):
+            return False
+        if fixture["expected_preflight_route"] == "accept" and score.get("status") != "passed":
+            return False
+    return True
+
+
 def _load_valid_qualification() -> dict[str, Any] | None:
     if not QUALIFICATION_PATH.is_file():
         return None
@@ -161,10 +216,38 @@ def _load_valid_qualification() -> dict[str, Any] | None:
         payload: dict[str, Any] = json.loads(QUALIFICATION_PATH.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return None
+    if payload.get("schema_version") != QUALIFICATION_SCHEMA_VERSION:
+        return None
+    if (
+        payload.get("benchmark_manifest_sha256")
+        != hashlib.sha256(MANIFEST.read_bytes()).hexdigest()
+    ):
+        return None
+    if payload.get("benchmark_policy_sha256") != _benchmark_policy_sha256():
+        return None
     qualified = payload.get("qualified_development_candidate")
     if not isinstance(qualified, dict):
         return None
-    if qualified.get("candidate") not in {"pypdf", "pdfminer.six"}:
+    expected_versions = {
+        "pypdf": PyPdfParserCandidate.version,
+        "pdfminer.six": PdfMinerParserCandidate.version,
+    }
+    candidate = qualified.get("candidate")
+    if (
+        not isinstance(candidate, str)
+        or candidate not in expected_versions
+        or qualified.get("version") != expected_versions[candidate]
+    ):
+        return None
+    if qualified.get("implementation_sha256") != _candidate_implementation_sha256(candidate):
+        return None
+    if (
+        qualified.get("tier") != 0
+        or qualified.get("scope") != "development_born_digital"
+        or qualified.get("production_promoted") is not False
+    ):
+        return None
+    if not _score_evidence_is_complete(payload, candidate):
         return None
     return payload
 
@@ -222,7 +305,9 @@ def qualify_development_candidate(*, force: bool = False) -> dict[str, Any]:
         raise RuntimeError("parser_qualification_failed")
 
     record = {
-        "schema_version": "rsi-atlas.phase-2b-parser-qualification.v1",
+        "schema_version": QUALIFICATION_SCHEMA_VERSION,
+        "benchmark_manifest_sha256": hashlib.sha256(MANIFEST.read_bytes()).hexdigest(),
+        "benchmark_policy_sha256": _benchmark_policy_sha256(),
         "docling": {
             "status": "blocked_dependency_governance",
             "scores": [asdict(score) for score in docling_scores],
@@ -238,5 +323,6 @@ def qualify_development_candidate(*, force: bool = False) -> dict[str, Any]:
             else None
         ),
     }
+    qualified["implementation_sha256"] = _candidate_implementation_sha256(qualified["candidate"])
     _write_qualification(record)
     return record

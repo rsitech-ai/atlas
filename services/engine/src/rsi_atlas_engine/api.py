@@ -1,10 +1,11 @@
 import os
+import re
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 from json import dumps
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 from uuid import UUID
 
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -13,8 +14,10 @@ from rsi_atlas_collectors import FixtureNormalizationError
 from rsi_atlas_contracts import (
     AcquisitionMethod,
     AcquisitionRequest,
+    Alert,
     AlertLifecycle,
     ArtifactCommandContext,
+    CommandCenterOverview,
     ComparisonAxis,
     DocumentAdmissionRecord,
     EvidencePacket,
@@ -22,15 +25,32 @@ from rsi_atlas_contracts import (
     Observation,
     ProviderQualityState,
     ReportDraft,
+    ReportRepairRetrievalExpansion,
+    ReportRepairSectionEdit,
     ResearchQuery,
     RetrievalAbstention,
     RetrievalPlan,
+    RetrievalReplayComparison,
     ReviewAction,
     ReviewDecision,
     SafeModeCapability,
     SemanticTriageRequest,
     SpecialistFinding,
+    SubjectAlertBinding,
+    SubjectAlertRegistrationRequest,
+    SubjectDocumentBinding,
+    SubjectDocumentRegistrationRequest,
+    SubjectDocumentRole,
+    SubjectObservationAuthority,
+    SubjectObservationBinding,
+    SubjectObservationRegistrationRequest,
+    SubjectRecord,
+    SubjectRegistrationRequest,
+    SubjectRelationship,
+    SubjectRelationshipRequest,
     SystemStatus,
+    build_subject_record,
+    build_subject_relationship,
 )
 from rsi_atlas_ingestion import MAX_PDF_BYTES, StagedPDFEvidence
 from rsi_atlas_ingestion.processing_pipeline import (
@@ -41,12 +61,24 @@ from rsi_atlas_ingestion.processing_pipeline import (
     RetrievalIndexSummary,
 )
 from rsi_atlas_recovery import SafeModeBlocked, SafeModeController
+from rsi_atlas_research import (
+    ReportRepairRetrievalRequired,
+    ReportRepairWorkflowError,
+    ReportRepairWorkflowResult,
+)
 from rsi_atlas_security.ipc import load_ipc_token, tokens_match
 from rsi_atlas_storage import (
     AcquisitionConflictError,
     DatabaseSettings,
     MigrationRunner,
     PostgresDatabase,
+    SubjectAlertEndpointError,
+    SubjectConflictError,
+    SubjectDocumentEndpointError,
+    SubjectIntegrityError,
+    SubjectObservationEndpointError,
+    SubjectRelationshipEndpointError,
+    SubjectRepository,
 )
 from rsi_atlas_storage.retrieval_research_repository import (
     ReviewDecisionConflictError,
@@ -55,6 +87,13 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 
 from rsi_atlas_engine.collectors import CollectorPort, CollectorServices
+from rsi_atlas_engine.command_center import (
+    COMMAND_CENTER_VISIBLE_LIMIT,
+    AlertEvidence,
+    ObservationEvidence,
+    WorkflowEvidence,
+    build_command_center_overview,
+)
 from rsi_atlas_engine.import_staging import ImportStagingArea, ImportStagingError
 from rsi_atlas_engine.ingestion import DocumentIngestionServices
 from rsi_atlas_engine.ipc_auth import IpcAuthMiddleware
@@ -76,11 +115,26 @@ from rsi_atlas_engine.safe_mode import (
     runtime_data_root,
     runtime_safe_mode,
 )
+from rsi_atlas_engine.subject_projection import (
+    SubjectAlertProjection,
+    SubjectChainProjection,
+    SubjectClaimProjection,
+    SubjectContradictionProjection,
+    SubjectMarketProjection,
+    SubjectResearchProjection,
+    build_subject_alert_projection,
+    build_subject_chain_projection,
+    build_subject_claim_projection,
+    build_subject_contradiction_projection,
+    build_subject_market_projection,
+    build_subject_research_projection,
+)
 
 _DATABASE_CONNECT_TIMEOUT_SECONDS = 1
 _DATABASE_STATEMENT_TIMEOUT_MS = 10_000
 _DATABASE_LOCK_TIMEOUT_MS = 5_000
 _DATABASE_TRANSACTION_TIMEOUT_MS = 15_000
+_SUBJECT_ID_PATTERN = re.compile(r"^subject:[0-9a-f]{32}$")
 
 
 def _database_from_environment(safe_mode: SafeModeController | None = None) -> PostgresDatabase:
@@ -183,6 +237,27 @@ class ResearchPort(Protocol):
 
     def retrieve(self, *, query: ResearchQuery) -> EvidencePacket | RetrievalAbstention: ...
 
+    def replay_exact(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        run_id: str,
+    ) -> EvidencePacket | RetrievalAbstention | None: ...
+
+    def replay_recomputed(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        run_id: str,
+    ) -> EvidencePacket | RetrievalAbstention | None: ...
+
+    def replay_comparative(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        run_id: str,
+    ) -> RetrievalReplayComparison | None: ...
+
     def run_document_specialist(
         self,
         *,
@@ -227,7 +302,142 @@ class ResearchPort(Protocol):
         self, *, context: ArtifactCommandContext, workflow_id: UUID
     ) -> ResearchWorkflowDetail | None: ...
 
-    def list_workflows(self, *, context: ArtifactCommandContext, limit: int = 50) -> list[Any]: ...
+    def list_workflows(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        limit: int = 50,
+        subject_id: str | None = None,
+    ) -> list[Any]: ...
+
+    def list_subject_report_authority(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        subject_id: str,
+        limit: int = 200,
+    ) -> list[Any]: ...
+
+    def submit_workflow_repair_candidate(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        workflow_id: UUID,
+        task_id: str,
+        candidate: ReportDraft,
+    ) -> ReportRepairWorkflowResult: ...
+
+    def submit_workflow_repair_edits(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        workflow_id: UUID,
+        task_id: str,
+        edits: tuple[ReportRepairSectionEdit, ...],
+        expanded_run_id: str | None,
+    ) -> ReportRepairWorkflowResult: ...
+
+    def regenerate_workflow_repair_candidate(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        workflow_id: UUID,
+        task_id: str,
+        expanded_run_id: str,
+    ) -> ReportRepairWorkflowResult: ...
+
+    def expand_workflow_repair_retrieval(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        workflow_id: UUID,
+        task_id: str,
+        query: ResearchQuery,
+    ) -> ReportRepairRetrievalExpansion: ...
+
+
+class SubjectPort(Protocol):
+    def save_subject(self, *, subject: SubjectRecord) -> SubjectRecord: ...
+
+    def get_subject(
+        self, *, context: ArtifactCommandContext, subject_id: str
+    ) -> SubjectRecord | None: ...
+
+    def list_subjects(
+        self, *, context: ArtifactCommandContext, limit: int
+    ) -> list[SubjectRecord]: ...
+
+    def save_relationship(self, *, relationship: SubjectRelationship) -> SubjectRelationship: ...
+
+    def list_relationships(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        subject_id: str | None,
+        limit: int,
+    ) -> list[SubjectRelationship]: ...
+
+    def register_active_document(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        subject_id: str,
+        document_version_id: str,
+        chunk_set_id: str,
+        role: SubjectDocumentRole,
+        resolution_confidence: float,
+        evidence_refs: tuple[str, ...],
+        recorded_at: datetime,
+    ) -> SubjectDocumentBinding: ...
+
+    def list_active_documents(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        subject_id: str,
+        limit: int,
+    ) -> list[SubjectDocumentBinding]: ...
+
+    def register_alert(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        subject_id: str,
+        alert_id: str,
+        resolution_confidence: float,
+        evidence_refs: tuple[str, ...],
+        recorded_at: datetime,
+    ) -> SubjectAlertBinding: ...
+
+    def list_bound_alerts(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        subject_id: str,
+        limit: int,
+    ) -> list[tuple[SubjectAlertBinding, Alert]]: ...
+
+    def register_observation(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        subject_id: str,
+        authority: SubjectObservationAuthority,
+        observation_id: str,
+        source_subject_id: str,
+        resolution_confidence: float,
+        evidence_refs: tuple[str, ...],
+        recorded_at: datetime,
+    ) -> SubjectObservationBinding: ...
+
+    def list_bound_observations(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        subject_id: str,
+        authority: SubjectObservationAuthority,
+        limit: int,
+    ) -> list[tuple[SubjectObservationBinding, Observation]]: ...
 
 
 def create_app(
@@ -239,6 +449,7 @@ def create_app(
     research_service: ResearchPort | None = None,
     collector_service: CollectorPort | None = None,
     monitoring_service: MonitoringPort | None = None,
+    subject_service: SubjectPort | None = None,
     phase6_service: Phase6Service | None = None,
     require_ipc_auth: bool | None = None,
     ipc_token_path: Path | None = None,
@@ -250,6 +461,7 @@ def create_app(
     configured_research: ResearchFacade | None = None
     configured_collectors: CollectorServices | None = None
     configured_monitoring: InMemoryMonitoringService | None = None
+    configured_subjects: SubjectRepository | None = None
     shared_database: PostgresDatabase | None = None
     operational_safe_mode = runtime_safe_mode()
     configured_phase6 = phase6_service or Phase6Service(safe_mode=operational_safe_mode)
@@ -313,6 +525,34 @@ def create_app(
             configured_monitoring = InMemoryMonitoringService.from_database(resolve_database())
         return configured_monitoring
 
+    def resolve_subjects() -> SubjectPort:
+        nonlocal configured_subjects
+        if subject_service is not None:
+            return subject_service
+        if configured_subjects is None:
+            configured_subjects = SubjectRepository(resolve_database())
+        return configured_subjects
+
+    async def require_registered_subjects(
+        *,
+        context: ArtifactCommandContext,
+        subject_ids: tuple[str, ...],
+    ) -> None:
+        if not subject_ids:
+            return
+        subjects = await run_in_threadpool(resolve_subjects)
+        for subject_id in subject_ids:
+            subject = await run_in_threadpool(
+                subjects.get_subject,
+                context=context,
+                subject_id=subject_id,
+            )
+            if subject is None:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Canonical subject authority is missing.",
+                )
+
     def resolve_phase6() -> Phase6Service:
         return configured_phase6
 
@@ -365,6 +605,642 @@ def create_app(
     @application.get("/v1/system/status", response_model=SystemStatus)
     def system_status() -> SystemStatus:
         return factory()
+
+    @application.get(
+        "/v1/workspaces/{workspace_id}/command-center",
+        response_model=CommandCenterOverview,
+    )
+    async def command_center_overview(
+        request: Request,
+        workspace_id: UUID,
+    ) -> CommandCenterOverview:
+        context = _workspace_context(request, workspace_id)
+        generated_at = datetime.now(UTC)
+        try:
+            research = await run_in_threadpool(resolve_research)
+            collectors = await run_in_threadpool(resolve_collectors)
+            monitoring = await run_in_threadpool(resolve_monitoring)
+            evidence_limit = COMMAND_CENTER_VISIBLE_LIMIT + 1
+            workflows = await run_in_threadpool(
+                research.list_workflows,
+                context=context,
+                limit=evidence_limit,
+            )
+            observations = await run_in_threadpool(
+                collectors.list_recent_observations,
+                context=context,
+                limit=evidence_limit,
+            )
+            alerts = await run_in_threadpool(
+                monitoring.list_alerts,
+                context=context,
+                limit=evidence_limit,
+            )
+            return build_command_center_overview(
+                context=context,
+                workflows=cast("list[WorkflowEvidence]", workflows),
+                observations=cast("list[ObservationEvidence]", observations),
+                alerts=cast("list[AlertEvidence]", alerts),
+                generated_at=generated_at,
+            )
+        except Exception as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Command Center workspace evidence is temporarily unavailable.",
+            ) from error
+
+    @application.post(
+        "/v1/workspaces/{workspace_id}/subjects",
+        response_model=SubjectRecord,
+        status_code=201,
+    )
+    async def register_subject(
+        request: Request,
+        workspace_id: UUID,
+        registration: SubjectRegistrationRequest,
+    ) -> SubjectRecord:
+        context = _workspace_context(request, workspace_id)
+        try:
+            subject = build_subject_record(
+                context=context,
+                subject_uuid=registration.subject_uuid,
+                subject_type=registration.subject_type,
+                canonical_name=registration.canonical_name,
+                aliases=registration.aliases,
+                external_identifiers=registration.external_identifiers,
+                chain_identifiers=registration.chain_identifiers,
+                valid_from=registration.valid_from,
+                valid_to=registration.valid_to,
+                resolution_decision=registration.resolution_decision,
+                resolution_confidence=registration.resolution_confidence,
+                resolution_evidence_refs=registration.resolution_evidence_refs,
+                recorded_at=registration.recorded_at,
+            )
+            service = await run_in_threadpool(resolve_subjects)
+            return await run_in_threadpool(service.save_subject, subject=subject)
+        except SubjectConflictError as error:
+            raise HTTPException(
+                status_code=409,
+                detail="Subject identity conflicts with stored authority.",
+            ) from error
+        except (ValidationError, ValueError) as error:
+            raise HTTPException(
+                status_code=422,
+                detail="Subject registration is invalid.",
+            ) from error
+        except Exception as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Subject registration is temporarily unavailable.",
+            ) from error
+
+    @application.get(
+        "/v1/workspaces/{workspace_id}/subjects",
+        response_model=list[SubjectRecord],
+    )
+    async def list_subjects(
+        request: Request,
+        workspace_id: UUID,
+        limit: int = Query(default=200, ge=1, le=200),
+    ) -> list[SubjectRecord]:
+        context = _workspace_context(request, workspace_id)
+        try:
+            service = await run_in_threadpool(resolve_subjects)
+            return await run_in_threadpool(service.list_subjects, context=context, limit=limit)
+        except Exception as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Subject listing is temporarily unavailable.",
+            ) from error
+
+    @application.get(
+        "/v1/workspaces/{workspace_id}/subjects/{subject_id}",
+        response_model=SubjectRecord,
+    )
+    async def get_subject(
+        request: Request,
+        workspace_id: UUID,
+        subject_id: str,
+    ) -> SubjectRecord:
+        if _SUBJECT_ID_PATTERN.fullmatch(subject_id) is None:
+            raise HTTPException(status_code=422, detail="Subject identifier is invalid.")
+        context = _workspace_context(request, workspace_id)
+        try:
+            service = await run_in_threadpool(resolve_subjects)
+            subject = await run_in_threadpool(
+                service.get_subject,
+                context=context,
+                subject_id=subject_id,
+            )
+        except Exception as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Subject retrieval is temporarily unavailable.",
+            ) from error
+        if subject is None:
+            raise HTTPException(status_code=404, detail="Subject was not found.")
+        return subject
+
+    @application.post(
+        "/v1/workspaces/{workspace_id}/subjects/{subject_id}/documents",
+        response_model=SubjectDocumentBinding,
+        status_code=201,
+    )
+    async def register_subject_document(
+        request: Request,
+        workspace_id: UUID,
+        subject_id: str,
+        registration: SubjectDocumentRegistrationRequest,
+    ) -> SubjectDocumentBinding:
+        if _SUBJECT_ID_PATTERN.fullmatch(subject_id) is None:
+            raise HTTPException(status_code=422, detail="Subject identifier is invalid.")
+        context = _workspace_context(request, workspace_id)
+        try:
+            service = await run_in_threadpool(resolve_subjects)
+            return await run_in_threadpool(
+                service.register_active_document,
+                context=context,
+                subject_id=subject_id,
+                document_version_id=registration.document_version_id,
+                chunk_set_id=registration.chunk_set_id,
+                role=registration.role,
+                resolution_confidence=registration.resolution_confidence,
+                evidence_refs=registration.evidence_refs,
+                recorded_at=registration.recorded_at,
+            )
+        except SubjectDocumentEndpointError as error:
+            raise HTTPException(
+                status_code=422,
+                detail="Subject or active document endpoint is invalid.",
+            ) from error
+        except SubjectConflictError as error:
+            raise HTTPException(
+                status_code=409,
+                detail="Subject document binding conflicts with stored authority.",
+            ) from error
+        except (ValidationError, ValueError) as error:
+            raise HTTPException(
+                status_code=422,
+                detail="Subject document registration is invalid.",
+            ) from error
+        except Exception as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Subject document registration is temporarily unavailable.",
+            ) from error
+
+    @application.get(
+        "/v1/workspaces/{workspace_id}/subjects/{subject_id}/documents",
+        response_model=list[SubjectDocumentBinding],
+    )
+    async def list_subject_documents(
+        request: Request,
+        workspace_id: UUID,
+        subject_id: str,
+        limit: int = Query(default=200, ge=1, le=200),
+    ) -> list[SubjectDocumentBinding]:
+        if _SUBJECT_ID_PATTERN.fullmatch(subject_id) is None:
+            raise HTTPException(status_code=422, detail="Subject identifier is invalid.")
+        context = _workspace_context(request, workspace_id)
+        try:
+            service = await run_in_threadpool(resolve_subjects)
+            return await run_in_threadpool(
+                service.list_active_documents,
+                context=context,
+                subject_id=subject_id,
+                limit=limit,
+            )
+        except Exception as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Subject documents are temporarily unavailable.",
+            ) from error
+
+    @application.get(
+        "/v1/workspaces/{workspace_id}/subjects/{subject_id}/research",
+        response_model=list[SubjectResearchProjection],
+    )
+    async def list_subject_research(
+        request: Request,
+        workspace_id: UUID,
+        subject_id: str,
+        limit: int = Query(default=200, ge=1, le=200),
+    ) -> tuple[SubjectResearchProjection, ...]:
+        if _SUBJECT_ID_PATTERN.fullmatch(subject_id) is None:
+            raise HTTPException(status_code=422, detail="Subject identifier is invalid.")
+        context = _workspace_context(request, workspace_id)
+        try:
+            subjects = await run_in_threadpool(resolve_subjects)
+            subject = await run_in_threadpool(
+                subjects.get_subject,
+                context=context,
+                subject_id=subject_id,
+            )
+            if subject is None:
+                raise HTTPException(status_code=404, detail="Subject was not found.")
+            research = await run_in_threadpool(resolve_research)
+            workflows = await run_in_threadpool(
+                research.list_workflows,
+                context=context,
+                limit=limit,
+                subject_id=subject_id,
+            )
+            return build_subject_research_projection(
+                context=context,
+                subject_id=subject_id,
+                workflows=workflows,
+            )
+        except HTTPException:
+            raise
+        except Exception as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Subject research authority is temporarily unavailable.",
+            ) from error
+
+    @application.get(
+        "/v1/workspaces/{workspace_id}/subjects/{subject_id}/claims",
+        response_model=list[SubjectClaimProjection],
+    )
+    async def list_subject_claims(
+        request: Request,
+        workspace_id: UUID,
+        subject_id: str,
+        limit: int = Query(default=200, ge=1, le=200),
+    ) -> tuple[SubjectClaimProjection, ...]:
+        if _SUBJECT_ID_PATTERN.fullmatch(subject_id) is None:
+            raise HTTPException(status_code=422, detail="Subject identifier is invalid.")
+        context = _workspace_context(request, workspace_id)
+        try:
+            subjects = await run_in_threadpool(resolve_subjects)
+            subject = await run_in_threadpool(
+                subjects.get_subject,
+                context=context,
+                subject_id=subject_id,
+            )
+            if subject is None:
+                raise HTTPException(status_code=404, detail="Subject was not found.")
+            research = await run_in_threadpool(resolve_research)
+            reports = await run_in_threadpool(
+                research.list_subject_report_authority,
+                context=context,
+                subject_id=subject_id,
+                limit=limit,
+            )
+            return build_subject_claim_projection(
+                context=context,
+                subject_id=subject_id,
+                reports=reports,
+            )
+        except HTTPException:
+            raise
+        except Exception as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Subject claims authority is temporarily unavailable.",
+            ) from error
+
+    @application.get(
+        "/v1/workspaces/{workspace_id}/subjects/{subject_id}/contradictions",
+        response_model=list[SubjectContradictionProjection],
+    )
+    async def list_subject_contradictions(
+        request: Request,
+        workspace_id: UUID,
+        subject_id: str,
+        limit: int = Query(default=200, ge=1, le=200),
+    ) -> tuple[SubjectContradictionProjection, ...]:
+        if _SUBJECT_ID_PATTERN.fullmatch(subject_id) is None:
+            raise HTTPException(status_code=422, detail="Subject identifier is invalid.")
+        context = _workspace_context(request, workspace_id)
+        try:
+            subjects = await run_in_threadpool(resolve_subjects)
+            subject = await run_in_threadpool(
+                subjects.get_subject,
+                context=context,
+                subject_id=subject_id,
+            )
+            if subject is None:
+                raise HTTPException(status_code=404, detail="Subject was not found.")
+            research = await run_in_threadpool(resolve_research)
+            reports = await run_in_threadpool(
+                research.list_subject_report_authority,
+                context=context,
+                subject_id=subject_id,
+                limit=limit,
+            )
+            return build_subject_contradiction_projection(
+                context=context,
+                subject_id=subject_id,
+                reports=reports,
+            )
+        except HTTPException:
+            raise
+        except Exception as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Subject contradiction authority is temporarily unavailable.",
+            ) from error
+
+    @application.post(
+        "/v1/workspaces/{workspace_id}/subjects/{subject_id}/alerts",
+        response_model=SubjectAlertBinding,
+        status_code=201,
+    )
+    async def register_subject_alert(
+        request: Request,
+        workspace_id: UUID,
+        subject_id: str,
+        registration: SubjectAlertRegistrationRequest,
+    ) -> SubjectAlertBinding:
+        if _SUBJECT_ID_PATTERN.fullmatch(subject_id) is None:
+            raise HTTPException(status_code=422, detail="Subject identifier is invalid.")
+        context = _workspace_context(request, workspace_id)
+        try:
+            subjects = await run_in_threadpool(resolve_subjects)
+            return await run_in_threadpool(
+                subjects.register_alert,
+                context=context,
+                subject_id=subject_id,
+                alert_id=registration.alert_id,
+                resolution_confidence=registration.resolution_confidence,
+                evidence_refs=registration.evidence_refs,
+                recorded_at=registration.recorded_at,
+            )
+        except SubjectAlertEndpointError as error:
+            raise HTTPException(
+                status_code=422,
+                detail="Subject or alert endpoint is invalid.",
+            ) from error
+        except SubjectConflictError as error:
+            raise HTTPException(
+                status_code=409,
+                detail="Subject alert binding conflicts with stored authority.",
+            ) from error
+        except (ValidationError, ValueError) as error:
+            raise HTTPException(
+                status_code=422,
+                detail="Subject alert registration is invalid.",
+            ) from error
+        except Exception as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Subject alert registration is temporarily unavailable.",
+            ) from error
+
+    @application.get(
+        "/v1/workspaces/{workspace_id}/subjects/{subject_id}/alerts",
+        response_model=list[SubjectAlertProjection],
+    )
+    async def list_subject_alerts(
+        request: Request,
+        workspace_id: UUID,
+        subject_id: str,
+        limit: int = Query(default=200, ge=1, le=200),
+    ) -> tuple[SubjectAlertProjection, ...]:
+        if _SUBJECT_ID_PATTERN.fullmatch(subject_id) is None:
+            raise HTTPException(status_code=422, detail="Subject identifier is invalid.")
+        context = _workspace_context(request, workspace_id)
+        try:
+            subjects = await run_in_threadpool(resolve_subjects)
+            subject = await run_in_threadpool(
+                subjects.get_subject,
+                context=context,
+                subject_id=subject_id,
+            )
+            if subject is None:
+                raise HTTPException(status_code=404, detail="Subject was not found.")
+            bound_alerts = await run_in_threadpool(
+                subjects.list_bound_alerts,
+                context=context,
+                subject_id=subject_id,
+                limit=limit,
+            )
+            return build_subject_alert_projection(
+                context=context,
+                subject_id=subject_id,
+                bound_alerts=bound_alerts,
+            )
+        except HTTPException:
+            raise
+        except Exception as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Subject alert authority is temporarily unavailable.",
+            ) from error
+
+    @application.post(
+        "/v1/workspaces/{workspace_id}/subjects/{subject_id}/observations",
+        response_model=SubjectObservationBinding,
+        status_code=201,
+    )
+    async def register_subject_observation(
+        request: Request,
+        workspace_id: UUID,
+        subject_id: str,
+        registration: SubjectObservationRegistrationRequest,
+    ) -> SubjectObservationBinding:
+        if _SUBJECT_ID_PATTERN.fullmatch(subject_id) is None:
+            raise HTTPException(status_code=422, detail="Subject identifier is invalid.")
+        context = _workspace_context(request, workspace_id)
+        try:
+            subjects = await run_in_threadpool(resolve_subjects)
+            return await run_in_threadpool(
+                subjects.register_observation,
+                context=context,
+                subject_id=subject_id,
+                authority=registration.authority,
+                observation_id=registration.observation_id,
+                source_subject_id=registration.source_subject_id,
+                resolution_confidence=registration.resolution_confidence,
+                evidence_refs=registration.evidence_refs,
+                recorded_at=registration.recorded_at,
+            )
+        except SubjectObservationEndpointError as error:
+            raise HTTPException(
+                status_code=422,
+                detail="Subject or observation endpoint is invalid.",
+            ) from error
+        except SubjectConflictError as error:
+            raise HTTPException(
+                status_code=409,
+                detail="Subject observation binding conflicts with stored authority.",
+            ) from error
+        except (ValidationError, ValueError) as error:
+            raise HTTPException(
+                status_code=422,
+                detail="Subject observation registration is invalid.",
+            ) from error
+        except Exception as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Subject observation registration is temporarily unavailable.",
+            ) from error
+
+    @application.get(
+        "/v1/workspaces/{workspace_id}/subjects/{subject_id}/market",
+        response_model=list[SubjectMarketProjection],
+    )
+    async def list_subject_market(
+        request: Request,
+        workspace_id: UUID,
+        subject_id: str,
+        limit: int = Query(default=200, ge=1, le=200),
+    ) -> tuple[SubjectMarketProjection, ...]:
+        if _SUBJECT_ID_PATTERN.fullmatch(subject_id) is None:
+            raise HTTPException(status_code=422, detail="Subject identifier is invalid.")
+        context = _workspace_context(request, workspace_id)
+        try:
+            subjects = await run_in_threadpool(resolve_subjects)
+            subject = await run_in_threadpool(
+                subjects.get_subject,
+                context=context,
+                subject_id=subject_id,
+            )
+            if subject is None:
+                raise HTTPException(status_code=404, detail="Subject was not found.")
+            observations = await run_in_threadpool(
+                subjects.list_bound_observations,
+                context=context,
+                subject_id=subject_id,
+                authority=SubjectObservationAuthority.MARKET,
+                limit=limit,
+            )
+            return build_subject_market_projection(
+                context=context,
+                subject_id=subject_id,
+                bound_observations=observations,
+            )
+        except HTTPException:
+            raise
+        except Exception as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Subject market authority is temporarily unavailable.",
+            ) from error
+
+    @application.get(
+        "/v1/workspaces/{workspace_id}/subjects/{subject_id}/chain",
+        response_model=list[SubjectChainProjection],
+    )
+    async def list_subject_chain(
+        request: Request,
+        workspace_id: UUID,
+        subject_id: str,
+        limit: int = Query(default=200, ge=1, le=200),
+    ) -> tuple[SubjectChainProjection, ...]:
+        if _SUBJECT_ID_PATTERN.fullmatch(subject_id) is None:
+            raise HTTPException(status_code=422, detail="Subject identifier is invalid.")
+        context = _workspace_context(request, workspace_id)
+        try:
+            subjects = await run_in_threadpool(resolve_subjects)
+            subject = await run_in_threadpool(
+                subjects.get_subject,
+                context=context,
+                subject_id=subject_id,
+            )
+            if subject is None:
+                raise HTTPException(status_code=404, detail="Subject was not found.")
+            observations = await run_in_threadpool(
+                subjects.list_bound_observations,
+                context=context,
+                subject_id=subject_id,
+                authority=SubjectObservationAuthority.CHAIN,
+                limit=limit,
+            )
+            return build_subject_chain_projection(
+                context=context,
+                subject_id=subject_id,
+                bound_observations=observations,
+            )
+        except HTTPException:
+            raise
+        except Exception as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Subject chain authority is temporarily unavailable.",
+            ) from error
+
+    @application.post(
+        "/v1/workspaces/{workspace_id}/subject-relationships",
+        response_model=SubjectRelationship,
+        status_code=201,
+    )
+    async def register_subject_relationship(
+        request: Request,
+        workspace_id: UUID,
+        registration: SubjectRelationshipRequest,
+    ) -> SubjectRelationship:
+        context = _workspace_context(request, workspace_id)
+        try:
+            relationship = build_subject_relationship(
+                context=context,
+                source_subject_id=registration.source_subject_id,
+                target_subject_id=registration.target_subject_id,
+                relationship_type=registration.relationship_type,
+                valid_from=registration.valid_from,
+                valid_to=registration.valid_to,
+                resolution_confidence=registration.resolution_confidence,
+                evidence_refs=registration.evidence_refs,
+                recorded_at=registration.recorded_at,
+            )
+            service = await run_in_threadpool(resolve_subjects)
+            return await run_in_threadpool(
+                service.save_relationship,
+                relationship=relationship,
+            )
+        except SubjectRelationshipEndpointError as error:
+            raise HTTPException(
+                status_code=422,
+                detail="Subject relationship endpoints are invalid.",
+            ) from error
+        except SubjectConflictError as error:
+            raise HTTPException(
+                status_code=409,
+                detail="Subject relationship conflicts with stored authority.",
+            ) from error
+        except (ValidationError, ValueError) as error:
+            raise HTTPException(
+                status_code=422,
+                detail="Subject relationship is invalid.",
+            ) from error
+        except Exception as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Subject relationship registration is temporarily unavailable.",
+            ) from error
+
+    @application.get(
+        "/v1/workspaces/{workspace_id}/subjects/{subject_id}/relationships",
+        response_model=list[SubjectRelationship],
+    )
+    async def list_subject_relationships(
+        request: Request,
+        workspace_id: UUID,
+        subject_id: str,
+        limit: int = Query(default=200, ge=1, le=200),
+    ) -> list[SubjectRelationship]:
+        if _SUBJECT_ID_PATTERN.fullmatch(subject_id) is None:
+            raise HTTPException(status_code=422, detail="Subject identifier is invalid.")
+        context = _workspace_context(request, workspace_id)
+        try:
+            service = await run_in_threadpool(resolve_subjects)
+            return await run_in_threadpool(
+                service.list_relationships,
+                context=context,
+                subject_id=subject_id,
+                limit=limit,
+            )
+        except SubjectIntegrityError as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Subject relationships are temporarily unavailable.",
+            ) from error
+        except Exception as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Subject relationships are temporarily unavailable.",
+            ) from error
 
     @application.post(
         "/v1/workspaces/{workspace_id}/documents:admit",
@@ -730,11 +1606,9 @@ def create_app(
         workspace_id: UUID,
     ) -> dict[str, object]:
         context = _workspace_context(request, workspace_id)
-        require_capability(SafeModeCapability.MODELS)
         try:
             query = ResearchQuery.model_validate_json(await request.body())
-            if query.context.workspace_id != context.workspace_id:
-                raise HTTPException(status_code=422, detail="Workspace identity is invalid.")
+            _require_matching_workspace_context(query.context, context)
             research = await run_in_threadpool(resolve_research)
             result = await run_in_threadpool(research.retrieve, query=query)
             return result.model_dump(mode="json")
@@ -746,6 +1620,81 @@ def create_app(
             raise HTTPException(
                 status_code=503,
                 detail="Research retrieval is temporarily unavailable.",
+            ) from error
+
+    @application.get("/v1/workspaces/{workspace_id}/research/runs/{run_id}/replay")
+    async def research_replay_exact(
+        request: Request,
+        workspace_id: UUID,
+        run_id: str,
+    ) -> dict[str, object]:
+        context = _workspace_context(request, workspace_id)
+        try:
+            research = await run_in_threadpool(resolve_research)
+            result = await run_in_threadpool(
+                research.replay_exact,
+                context=context,
+                run_id=run_id,
+            )
+            if result is None:
+                raise HTTPException(status_code=404, detail="Research run was not found.")
+            return result.model_dump(mode="json")
+        except HTTPException:
+            raise
+        except Exception as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Research replay is temporarily unavailable.",
+            ) from error
+
+    @application.get("/v1/workspaces/{workspace_id}/research/runs/{run_id}/replay/recomputed")
+    async def research_replay_recomputed(
+        request: Request,
+        workspace_id: UUID,
+        run_id: str,
+    ) -> dict[str, object]:
+        context = _workspace_context(request, workspace_id)
+        try:
+            research = await run_in_threadpool(resolve_research)
+            result = await run_in_threadpool(
+                research.replay_recomputed,
+                context=context,
+                run_id=run_id,
+            )
+            if result is None:
+                raise HTTPException(status_code=404, detail="Research run was not found.")
+            return result.model_dump(mode="json")
+        except HTTPException:
+            raise
+        except Exception as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Research recomputation is temporarily unavailable.",
+            ) from error
+
+    @application.get("/v1/workspaces/{workspace_id}/research/runs/{run_id}/replay/comparative")
+    async def research_replay_comparative(
+        request: Request,
+        workspace_id: UUID,
+        run_id: str,
+    ) -> dict[str, object]:
+        context = _workspace_context(request, workspace_id)
+        try:
+            research = await run_in_threadpool(resolve_research)
+            comparison = await run_in_threadpool(
+                research.replay_comparative,
+                context=context,
+                run_id=run_id,
+            )
+            if comparison is None:
+                raise HTTPException(status_code=404, detail="Research run was not found.")
+            return comparison.model_dump(mode="json")
+        except HTTPException:
+            raise
+        except Exception as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Research comparison is temporarily unavailable.",
             ) from error
 
     @application.post(
@@ -761,8 +1710,7 @@ def create_app(
             body = await request.json()
             query = ResearchQuery.model_validate_json(dumps(body["query"]))
             packet = EvidencePacket.model_validate_json(dumps(body["packet"]))
-            if query.context.workspace_id != context.workspace_id:
-                raise HTTPException(status_code=422, detail="Workspace identity is invalid.")
+            _require_matching_workspace_context(query.context, context)
             subquestion = body.get("subquestion")
             research = await run_in_threadpool(resolve_research)
             finding = await run_in_threadpool(
@@ -797,8 +1745,7 @@ def create_app(
             packet = EvidencePacket.model_validate_json(dumps(body["packet"]))
             finding = SpecialistFinding.model_validate_json(dumps(body["finding"]))
             title = str(body["title"])
-            if query.context.workspace_id != context.workspace_id:
-                raise HTTPException(status_code=422, detail="Workspace identity is invalid.")
+            _require_matching_workspace_context(query.context, context)
             research = await run_in_threadpool(resolve_research)
             draft = await run_in_threadpool(
                 research.draft_report,
@@ -837,8 +1784,7 @@ def create_app(
             rationale = str(body["rationale"])
             if report.report_id != report_id:
                 raise HTTPException(status_code=422, detail="Report identity is invalid.")
-            if query.context.workspace_id != context.workspace_id:
-                raise HTTPException(status_code=422, detail="Workspace identity is invalid.")
+            _require_matching_workspace_context(query.context, context)
             research = await run_in_threadpool(resolve_research)
             decision = await run_in_threadpool(
                 research.review_report,
@@ -888,11 +1834,11 @@ def create_app(
             body = await request.json()
             query = ResearchQuery.model_validate_json(dumps(body["query"]))
             title = str(body.get("title") or "Research draft")
-            if (
-                query.context.tenant_id != context.tenant_id
-                or query.context.workspace_id != context.workspace_id
-            ):
-                raise HTTPException(status_code=422, detail="Workspace identity is invalid.")
+            _require_matching_workspace_context(query.context, context)
+            await require_registered_subjects(
+                context=context,
+                subject_ids=query.subject_ids,
+            )
             research = await run_in_threadpool(resolve_research)
             return await run_in_threadpool(research.start_workflow, query=query, title=title)
         except HTTPException:
@@ -931,7 +1877,11 @@ def create_app(
                 decision_id = None
             else:
                 action = ReviewAction(str(action_raw))
-                if action not in {ReviewAction.APPROVE, ReviewAction.REJECT}:
+                if action not in {
+                    ReviewAction.APPROVE,
+                    ReviewAction.REJECT,
+                    ReviewAction.MARK_UNRESOLVED,
+                }:
                     raise ValueError("review action is unavailable")
                 rationale_raw = body.get("rationale")
                 if not isinstance(rationale_raw, str):
@@ -964,6 +1914,234 @@ def create_app(
             raise HTTPException(
                 status_code=503,
                 detail="Research workflow is temporarily unavailable.",
+            ) from error
+
+    @application.post(
+        "/v1/workspaces/{workspace_id}/research/workflows/{workflow_id}/repairs/{task_id}:submit"
+    )
+    async def research_workflow_repair_submit(
+        request: Request,
+        workspace_id: UUID,
+        workflow_id: UUID,
+        task_id: str,
+    ) -> dict[str, object]:
+        context = _workspace_context(request, workspace_id)
+        require_capability(SafeModeCapability.WORKFLOW_RESUMPTION)
+        try:
+            body = await request.json()
+            if not isinstance(body, dict) or set(body) != {"candidate"}:
+                raise ValueError("repair candidate body is invalid")
+            candidate = ReportDraft.model_validate_json(dumps(body["candidate"]))
+            research = await run_in_threadpool(resolve_research)
+            result = await run_in_threadpool(
+                research.submit_workflow_repair_candidate,
+                context=context,
+                workflow_id=workflow_id,
+                task_id=task_id,
+                candidate=candidate,
+            )
+            return {
+                "task": result.task.model_dump(mode="json"),
+                "assessment": result.assessment.model_dump(mode="json"),
+                "revalidation": result.revalidation.model_dump(mode="json"),
+            }
+        except LookupError as error:
+            raise HTTPException(status_code=404, detail="Repair task was not found.") from error
+        except ReportRepairRetrievalRequired as error:
+            raise HTTPException(
+                status_code=409,
+                detail="Repair requires a new frozen retrieval run.",
+            ) from error
+        except (
+            ReportRepairWorkflowError,
+            ValidationError,
+            KeyError,
+            PermissionError,
+            TypeError,
+            ValueError,
+        ) as error:
+            raise HTTPException(status_code=422, detail="Repair candidate is invalid.") from error
+        except HTTPException:
+            raise
+        except Exception as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Research workflow repair is temporarily unavailable.",
+            ) from error
+
+    @application.post(
+        "/v1/workspaces/{workspace_id}/research/workflows/{workflow_id}/repairs/"
+        "{task_id}:submit-edits"
+    )
+    async def research_workflow_repair_submit_edits(
+        request: Request,
+        workspace_id: UUID,
+        workflow_id: UUID,
+        task_id: str,
+    ) -> dict[str, object]:
+        context = _workspace_context(request, workspace_id)
+        require_capability(SafeModeCapability.WORKFLOW_RESUMPTION)
+        try:
+            body = await request.json()
+            if (
+                not isinstance(body, dict)
+                or not set(body).issubset({"edits", "expanded_run_id"})
+                or "edits" not in body
+            ):
+                raise ValueError("repair edit body is invalid")
+            edits_raw = body["edits"]
+            if not isinstance(edits_raw, list) or not 1 <= len(edits_raw) <= 32:
+                raise ValueError("repair edit bounds are invalid")
+            edits = tuple(
+                ReportRepairSectionEdit.model_validate_json(dumps(item)) for item in edits_raw
+            )
+            expanded_run_raw = body.get("expanded_run_id")
+            if expanded_run_raw is not None and not isinstance(expanded_run_raw, str):
+                raise ValueError("expanded run identifier is invalid")
+            research = await run_in_threadpool(resolve_research)
+            result = await run_in_threadpool(
+                research.submit_workflow_repair_edits,
+                context=context,
+                workflow_id=workflow_id,
+                task_id=task_id,
+                edits=edits,
+                expanded_run_id=expanded_run_raw,
+            )
+            return {
+                "task": result.task.model_dump(mode="json"),
+                "assessment": result.assessment.model_dump(mode="json"),
+                "revalidation": result.revalidation.model_dump(mode="json"),
+            }
+        except LookupError as error:
+            raise HTTPException(status_code=404, detail="Repair task was not found.") from error
+        except ReportRepairRetrievalRequired as error:
+            raise HTTPException(
+                status_code=409,
+                detail="Repair requires an authorized frozen retrieval run.",
+            ) from error
+        except (
+            ReportRepairWorkflowError,
+            ValidationError,
+            KeyError,
+            PermissionError,
+            TypeError,
+            ValueError,
+        ) as error:
+            raise HTTPException(status_code=422, detail="Repair edits are invalid.") from error
+        except HTTPException:
+            raise
+        except Exception as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Research workflow repair is temporarily unavailable.",
+            ) from error
+
+    @application.post(
+        "/v1/workspaces/{workspace_id}/research/workflows/{workflow_id}/repairs/"
+        "{task_id}:regenerate"
+    )
+    async def research_workflow_repair_regenerate(
+        request: Request,
+        workspace_id: UUID,
+        workflow_id: UUID,
+        task_id: str,
+    ) -> dict[str, object]:
+        context = _workspace_context(request, workspace_id)
+        require_capability(SafeModeCapability.WORKFLOW_RESUMPTION)
+        try:
+            body = await request.json()
+            if not isinstance(body, dict) or set(body) != {"expanded_run_id"}:
+                raise ValueError("repair regeneration body is invalid")
+            expanded_run_id = body["expanded_run_id"]
+            if not isinstance(expanded_run_id, str):
+                raise ValueError("expanded run identifier is invalid")
+            research = await run_in_threadpool(resolve_research)
+            result = await run_in_threadpool(
+                research.regenerate_workflow_repair_candidate,
+                context=context,
+                workflow_id=workflow_id,
+                task_id=task_id,
+                expanded_run_id=expanded_run_id,
+            )
+            return {
+                "task": result.task.model_dump(mode="json"),
+                "assessment": result.assessment.model_dump(mode="json"),
+                "revalidation": result.revalidation.model_dump(mode="json"),
+            }
+        except LookupError as error:
+            raise HTTPException(status_code=404, detail="Repair task was not found.") from error
+        except ReportRepairRetrievalRequired as error:
+            raise HTTPException(
+                status_code=409,
+                detail="Repair requires an authorized frozen retrieval packet.",
+            ) from error
+        except (
+            ReportRepairWorkflowError,
+            ValidationError,
+            KeyError,
+            PermissionError,
+            TypeError,
+            ValueError,
+        ) as error:
+            raise HTTPException(
+                status_code=422,
+                detail="Repair regeneration is invalid.",
+            ) from error
+        except HTTPException:
+            raise
+        except Exception as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Research workflow repair is temporarily unavailable.",
+            ) from error
+
+    @application.post(
+        "/v1/workspaces/{workspace_id}/research/workflows/{workflow_id}/repairs/"
+        "{task_id}/retrieval:expand"
+    )
+    async def research_workflow_repair_retrieval_expand(
+        request: Request,
+        workspace_id: UUID,
+        workflow_id: UUID,
+        task_id: str,
+    ) -> dict[str, object]:
+        context = _workspace_context(request, workspace_id)
+        require_capability(SafeModeCapability.WORKFLOW_RESUMPTION)
+        try:
+            body = await request.json()
+            if not isinstance(body, dict) or set(body) != {"query"}:
+                raise ValueError("repair retrieval body is invalid")
+            query = ResearchQuery.model_validate_json(dumps(body["query"]))
+            _require_matching_workspace_context(query.context, context)
+            research = await run_in_threadpool(resolve_research)
+            expansion = await run_in_threadpool(
+                research.expand_workflow_repair_retrieval,
+                context=context,
+                workflow_id=workflow_id,
+                task_id=task_id,
+                query=query,
+            )
+            return {"expansion": expansion.model_dump(mode="json")}
+        except LookupError as error:
+            raise HTTPException(status_code=404, detail="Repair task was not found.") from error
+        except HTTPException:
+            raise
+        except (
+            ReportRepairWorkflowError,
+            ValidationError,
+            KeyError,
+            PermissionError,
+            TypeError,
+            ValueError,
+        ) as error:
+            raise HTTPException(
+                status_code=422,
+                detail="Repair retrieval expansion is invalid.",
+            ) from error
+        except Exception as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Research workflow repair retrieval is temporarily unavailable.",
             ) from error
 
     @application.get("/v1/workspaces/{workspace_id}/research/workflows")
@@ -1503,6 +2681,17 @@ def _workspace_context(request: Request, workspace_id: UUID) -> ArtifactCommandC
         )
     except (ValidationError, ValueError) as error:
         raise HTTPException(status_code=422, detail="Workspace identity is invalid.") from error
+
+
+def _require_matching_workspace_context(
+    query_context: ArtifactCommandContext,
+    request_context: ArtifactCommandContext,
+) -> None:
+    if (
+        query_context.tenant_id != request_context.tenant_id
+        or query_context.workspace_id != request_context.workspace_id
+    ):
+        raise HTTPException(status_code=422, detail="Workspace identity is invalid.")
 
 
 def _content_length(value: str | None) -> int:

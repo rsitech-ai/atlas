@@ -20,7 +20,7 @@ from rsi_atlas_storage.document_processing_repository import (
     DocumentProcessingRepository,
 )
 
-from rsi_atlas_ingestion.parser_benchmark import QUALIFICATION_PATH, qualify_development_candidate
+from rsi_atlas_ingestion.parser_benchmark import qualify_development_candidate
 from rsi_atlas_ingestion.worker_runner import DocumentWorkerRunner, DocumentWorkerRunnerError
 
 _PARSER_CONFIG = hashlib.sha256(b"phase-2b-parse-pypdf-1").hexdigest()
@@ -58,11 +58,7 @@ class ParserService:
         admission = self._admissions.find(context=context, acquisition_id=acquisition_id)
         if admission is None:
             raise LookupError("acquisition admission record is missing")
-        qualification = (
-            json.loads(QUALIFICATION_PATH.read_text(encoding="utf-8"))
-            if QUALIFICATION_PATH.is_file()
-            else qualify_development_candidate()
-        )
+        qualification = qualify_development_candidate()
         qualified = qualification.get("qualified_development_candidate")
         if qualified is None or qualified.get("candidate") != _QUALIFIED_CANDIDATE:
             raise DocumentWorkerRunnerError("parser_unqualified")

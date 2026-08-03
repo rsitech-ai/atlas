@@ -8,12 +8,14 @@ struct EvidencePresentationTests {
     func evidenceWorkspaceIsAStableNativeDestination() {
         #expect(WorkspaceDestination.allCases == [
             .commandCenter,
+            .protocolsAssets,
             .evidence,
             .research,
             .comparison,
             .chunks,
         ])
         #expect(WorkspaceDestination.evidence.title == "Evidence")
+        #expect(WorkspaceDestination.protocolsAssets.title == "Protocols & Assets")
         #expect(WorkspaceDestination.evidence.systemImage == "doc.badge.plus")
         #expect(WorkspaceDestination.research.title == "Research")
         #expect(WorkspaceDestination.comparison.title == "Comparison")

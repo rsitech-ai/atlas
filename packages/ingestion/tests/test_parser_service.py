@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 from collections.abc import Iterator
 from datetime import UTC, datetime
@@ -18,8 +19,10 @@ from rsi_atlas_contracts import (
     PDFSafetyProfile,
     SafetyCheckState,
 )
+from rsi_atlas_ingestion import parser_benchmark, parser_service
 from rsi_atlas_ingestion.parser_benchmark import qualify_development_candidate
 from rsi_atlas_ingestion.parser_service import ParserService
+from rsi_atlas_ingestion.worker_runner import DocumentWorkerRunnerError
 from rsi_atlas_storage import (
     AcquisitionRepository,
     ArtifactRepository,
@@ -120,3 +123,50 @@ def test_parser_service_persists_started_and_terminal_events(
         (context.tenant_id, context.workspace_id, result["attempt_id"]),
     )
     assert count == 2
+
+
+def test_parser_service_never_bypasses_qualification_validation(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    qualification_path = tmp_path / "qualification.json"
+    qualification_path.write_text(
+        json.dumps(
+            {
+                "qualified_development_candidate": {
+                    "candidate": "pypdf",
+                    "version": "forged",
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(parser_benchmark, "QUALIFICATION_PATH", qualification_path)
+
+    def reject_unvalidated_cache() -> dict[str, object]:
+        raise DocumentWorkerRunnerError("parser_unqualified")
+
+    monkeypatch.setattr(
+        parser_service,
+        "qualify_development_candidate",
+        reject_unvalidated_cache,
+    )
+
+    class Admissions:
+        def find(self, **kwargs):
+            del kwargs
+            return object()
+
+    class Processing:
+        def start_attempt(self, **kwargs):
+            del kwargs
+            raise AssertionError("unvalidated qualification reached durable processing")
+
+    service = ParserService(admissions=Admissions(), processing=Processing())
+
+    with pytest.raises(DocumentWorkerRunnerError, match="parser_unqualified"):
+        service.run(
+            context=_context(),
+            acquisition_id=uuid4(),
+            artifact_path=tmp_path / "unused.pdf",
+            run_root=tmp_path / "runs",
+        )

@@ -300,6 +300,27 @@ class ReportDraft(DocumentContractModel):
         return self
 
 
+def report_numerical_content_hash(report: ReportDraft) -> str:
+    """Bind numerical validation to all rendered section content and assertion links."""
+    body = {
+        "context": {
+            "tenant_id": str(report.context.tenant_id),
+            "workspace_id": str(report.context.workspace_id),
+        },
+        "report_id": report.report_id,
+        "sections": [
+            {
+                "assertion_ids": list(section.assertion_ids),
+                "prose": section.prose,
+                "section_id": section.section_id,
+                "title": section.title,
+            }
+            for section in report.sections
+        ],
+    }
+    return sha256(_canonical_json(body).encode("utf-8")).hexdigest()
+
+
 class ReviewDecision(DocumentContractModel):
     schema_version: Literal["1.0.0"] = "1.0.0"
     decision_id: UUID

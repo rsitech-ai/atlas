@@ -9,6 +9,9 @@ public enum ResearchCanvasPhase: Sendable, Equatable {
     case running
     case interrupted
     case awaitingReview
+    case repairReviewRequired
+    case expandingRepairEvidence
+    case submittingRepair
     case deciding
     case completed
     case abstained(reason: String)
@@ -28,11 +31,16 @@ public final class ResearchCanvasStore {
     public private(set) var queryText = ""
     public private(set) var title = "Research draft"
     public private(set) var rationale = ""
+    public private(set) var repairQueryText = ""
+    public private(set) var repairTitles: [String: String] = [:]
+    public private(set) var repairProse: [String: String] = [:]
 
     private let client: any ResearchWorkflowing
     private var pendingDecisionID: UUID?
     private var pendingDecisionAction: ResearchReviewAction?
     private var pendingDecisionRationale: String?
+    private var hydratedRepairTaskID: String?
+    private var repairExpansionOverride: ResearchRepairRetrievalExpansion?
 
     public init(client: any ResearchWorkflowing) {
         self.client = client
@@ -44,7 +52,8 @@ public final class ResearchCanvasStore {
 
     public var isBusy: Bool {
         switch phase {
-        case .loadingContext, .starting, .running, .deciding:
+        case .loadingContext, .starting, .running, .deciding, .expandingRepairEvidence,
+            .submittingRepair:
             true
         default:
             false
@@ -60,16 +69,66 @@ public final class ResearchCanvasStore {
 
     public var canDecide: Bool {
         !isBusy
-            && detail?.checkpoint.step == .awaitingHuman
+            && (detail?.checkpoint.step == .awaitingHuman
+                || detail?.checkpoint.step == .repairReviewRequired)
             && !trimmedRationale.isEmpty
             && trimmedRationale.count <= 1_000
+    }
+
+    public var pendingRepairCycle: ResearchRepairCycle? {
+        detail?.repairCycles.last(where: { $0.assessment == nil && $0.revalidation == nil })
+    }
+
+    public var repairSections: [ResearchReportSection] {
+        guard let task = pendingRepairCycle?.task else { return [] }
+        return originalReport(for: task)?.sections.filter {
+            task.affectedSectionIDs.contains($0.sectionID)
+        } ?? []
+    }
+
+    public var repairRequiresRetrieval: Bool {
+        guard let kind = pendingRepairCycle?.task.failureKind else { return false }
+        return Self.retrievalRepairKinds.contains(kind)
+    }
+
+    public var repairPacketExpansion: ResearchRepairRetrievalExpansion? {
+        if let repairExpansionOverride,
+            repairExpansionOverride.taskID == pendingRepairCycle?.task.taskID,
+            repairExpansionOverride.outcome == .packet
+        {
+            return repairExpansionOverride
+        }
+        return pendingRepairCycle?.retrievalExpansions.last(where: { $0.outcome == .packet })
+    }
+
+    public var canExpandRepairEvidence: Bool {
+        guard !isBusy, repairRequiresRetrieval, pendingRepairCycle != nil,
+            let query = detail?.query
+        else { return false }
+        return !repairQueryText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && (1...4).contains(query.documentVersionIDs.count)
+            && query.documentVersionIDs.count == query.chunkSetIDs.count
+            && pendingRepairCycle?.retrievalExpansions.count ?? 0 < 4
+    }
+
+    public var canSubmitRepair: Bool {
+        guard !isBusy, pendingRepairCycle != nil else { return false }
+        if repairRequiresRetrieval {
+            return repairPacketExpansion != nil
+        }
+        guard !currentRepairEdits.isEmpty else { return false }
+        return currentRepairEdits.allSatisfy {
+            let title = $0.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            let prose = $0.prose.trimmingCharacters(in: .whitespacesAndNewlines)
+            return !title.isEmpty && title.count <= 120 && !prose.isEmpty && prose.count <= 8_000
+        }
     }
 
     public var statusMessage: String {
         switch phase {
         case .loadingContext:
             "Loading published research evidence…"
-        case let .contextUnavailable(message):
+        case .contextUnavailable(let message):
             message
         case .ready:
             context?.documents.isEmpty == false
@@ -83,13 +142,19 @@ public final class ResearchCanvasStore {
             "The durable workflow can be resumed from its persisted checkpoint."
         case .awaitingReview:
             "The cited report is awaiting analyst review."
+        case .repairReviewRequired:
+            "The second repair still failed validation. Record a non-publishing disposition."
+        case .expandingRepairEvidence:
+            "Running one bounded evidence query for this repair…"
+        case .submittingRepair:
+            "Submitting scoped edits for deterministic revalidation…"
         case .deciding:
             "Recording the immutable analyst decision…"
         case .completed:
             "The analyst review is complete."
-        case let .abstained(reason):
+        case .abstained(let reason):
             "Research abstained: \(reason)"
-        case let .failedRecoverably(message):
+        case .failedRecoverably(let message):
             message
         }
     }
@@ -108,6 +173,24 @@ public final class ResearchCanvasStore {
         if pendingDecisionRationale != trimmed {
             resetPendingDecision()
         }
+    }
+
+    public func updateRepairQueryText(_ value: String) {
+        repairQueryText = value
+    }
+
+    public func updateRepairTitle(sectionID: String, value: String) {
+        guard pendingRepairCycle?.task.affectedSectionIDs.contains(sectionID) == true else {
+            return
+        }
+        repairTitles[sectionID] = value
+    }
+
+    public func updateRepairProse(sectionID: String, value: String) {
+        guard pendingRepairCycle?.task.affectedSectionIDs.contains(sectionID) == true else {
+            return
+        }
+        repairProse[sectionID] = value
     }
 
     public func selectDocument(_ document: ResearchEvidenceOption?) {
@@ -151,7 +234,8 @@ public final class ResearchCanvasStore {
             recent = try await client.list()
             phase = detail.map(phase(for:)) ?? .ready
         } catch {
-            phase = hadProjection || context != nil
+            phase =
+                hadProjection || context != nil
                 ? .failedRecoverably(message: error.localizedDescription)
                 : .contextUnavailable(message: error.localizedDescription)
         }
@@ -203,6 +287,14 @@ public final class ResearchCanvasStore {
 
     public func decide(_ action: ResearchReviewAction) async {
         guard canDecide, let workflowID = detail?.checkpoint.workflowID else { return }
+        if detail?.checkpoint.step == .repairReviewRequired,
+           ![.reject, .markUnresolved].contains(action)
+        {
+            phase = .failedRecoverably(
+                message: "A failed repair candidate cannot be approved."
+            )
+            return
+        }
         if action == .approve, detail?.issues.isEmpty == false {
             phase = .failedRecoverably(
                 message: "Resolve the citation issues before approving this report."
@@ -220,6 +312,58 @@ public final class ResearchCanvasStore {
                 decisionID: decisionID
             )
             try await hydrate(workflowID: response.checkpoint.workflowID)
+            recent = (try? await client.list()) ?? recent
+        } catch {
+            phase = .failedRecoverably(message: error.localizedDescription)
+        }
+    }
+
+    public func expandRepairEvidence() async {
+        guard canExpandRepairEvidence,
+            let workflowID = detail?.checkpoint.workflowID,
+            let taskID = pendingRepairCycle?.task.taskID,
+            let query = detail?.query
+        else { return }
+        phase = .expandingRepairEvidence
+        do {
+            repairExpansionOverride = try await client.expandRepairRetrieval(
+                workflowID: workflowID,
+                taskID: taskID,
+                request: ResearchRepairRetrievalRequest(
+                    queryText: repairQueryText.trimmingCharacters(in: .whitespacesAndNewlines),
+                    subjectIDs: query.subjectIDs ?? [],
+                    documentVersionIDs: query.documentVersionIDs,
+                    chunkSetIDs: query.chunkSetIDs
+                )
+            )
+            try await hydrate(workflowID: workflowID)
+        } catch {
+            phase = .failedRecoverably(message: error.localizedDescription)
+        }
+    }
+
+    public func submitRepair() async {
+        guard canSubmitRepair,
+            let workflowID = detail?.checkpoint.workflowID,
+            let taskID = pendingRepairCycle?.task.taskID
+        else { return }
+        phase = .submittingRepair
+        do {
+            if repairRequiresRetrieval, let expandedRunID = repairPacketExpansion?.expandedRunID {
+                _ = try await client.regenerateRepair(
+                    workflowID: workflowID,
+                    taskID: taskID,
+                    expandedRunID: expandedRunID
+                )
+            } else {
+                _ = try await client.submitRepairEdits(
+                    workflowID: workflowID,
+                    taskID: taskID,
+                    edits: currentRepairEdits,
+                    expandedRunID: nil
+                )
+            }
+            try await hydrate(workflowID: workflowID)
             recent = (try? await client.list()) ?? recent
         } catch {
             phase = .failedRecoverably(message: error.localizedDescription)
@@ -251,6 +395,31 @@ public final class ResearchCanvasStore {
         rationale.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    private var currentRepairEdits: [ResearchRepairSectionEdit] {
+        repairSections.compactMap { section in
+            let title = repairTitles[section.sectionID] ?? section.title
+            let prose = repairProse[section.sectionID] ?? section.prose
+            guard title != section.title || prose != section.prose else { return nil }
+            return ResearchRepairSectionEdit(
+                sectionID: section.sectionID,
+                title: title,
+                prose: prose
+            )
+        }
+    }
+
+    private static let retrievalRepairKinds: Set<String> = [
+        "missing_citation",
+        "missing_contradiction",
+        "stale_evidence",
+        "entity_mismatch",
+    ]
+
+    private func originalReport(for task: ResearchRepairTask) -> ResearchReportDraft? {
+        detail?.reportVersions.first(where: { $0.reportID == task.originalReportID })
+            ?? (detail?.report?.reportID == task.originalReportID ? detail?.report : nil)
+    }
+
     private func reconcileSelection(with newContext: ResearchContextProjection) {
         if let selectedDocument,
            let preservedDocument = newContext.documents.first(where: {
@@ -261,7 +430,8 @@ public final class ResearchCanvasStore {
                 preservedDocument.chunkSets.first(where: { $0.chunkSetID == selected.chunkSetID })
             }
             self.selectedDocument = preservedDocument
-            selectedChunkSet = preservedChunk
+            selectedChunkSet =
+                preservedChunk
                 ?? (preservedDocument.chunkSets.count == 1 ? preservedDocument.chunkSets[0] : nil)
             return
         }
@@ -281,12 +451,50 @@ public final class ResearchCanvasStore {
     private func hydrate(workflowID: UUID) async throws {
         let hydrated = try await client.detail(workflowID: workflowID)
         detail = hydrated
+        hydrateRepairState(from: hydrated)
         if let selectedCitation,
            !hydrated.citations.contains(where: { $0.id == selectedCitation.id })
         {
             self.selectedCitation = nil
         }
         phase = phase(for: hydrated)
+    }
+
+    private func hydrateRepairState(from detail: ResearchWorkflowDetail) {
+        guard
+            let cycle = detail.repairCycles.last(where: {
+                $0.assessment == nil && $0.revalidation == nil
+            })
+        else {
+            hydratedRepairTaskID = nil
+            repairExpansionOverride = nil
+            repairTitles = [:]
+            repairProse = [:]
+            repairQueryText = ""
+            return
+        }
+        if let projected = cycle.retrievalExpansions.last(where: { $0.outcome == .packet }) {
+            repairExpansionOverride = projected
+        }
+        guard hydratedRepairTaskID != cycle.task.taskID else { return }
+        hydratedRepairTaskID = cycle.task.taskID
+        repairExpansionOverride = cycle.retrievalExpansions.last(where: { $0.outcome == .packet })
+        guard let original = originalReport(for: cycle.task) else {
+            repairTitles = [:]
+            repairProse = [:]
+            return
+        }
+        let affected = Set(cycle.task.affectedSectionIDs)
+        repairTitles = Dictionary(
+            uniqueKeysWithValues: original.sections.filter {
+                affected.contains($0.sectionID)
+            }.map { ($0.sectionID, $0.title) }
+        )
+        repairProse = Dictionary(
+            uniqueKeysWithValues: original.sections.filter {
+                affected.contains($0.sectionID)
+            }.map { ($0.sectionID, $0.prose) }
+        )
     }
 
     private func phase(for detail: ResearchWorkflowDetail) -> ResearchCanvasPhase {
@@ -296,11 +504,14 @@ public final class ResearchCanvasStore {
         switch detail.checkpoint.step {
         case .awaitingHuman:
             return .awaitingReview
+        case .repairReviewRequired:
+            return .repairReviewRequired
         case .completed:
             return .completed
         case .aborted:
             return .failedRecoverably(message: detail.checkpoint.detail)
-        case .planned, .retrieved, .specialistDone, .drafted:
+        case .planned, .retrieved, .specialistDone, .drafted, .numericallyValidated,
+             .citationsValidated, .lineageValidated:
             return .interrupted
         }
     }

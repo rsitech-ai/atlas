@@ -10,4 +10,8 @@ license = "Apache-2.0"
 requires-python = ">=3.11,<3.15"
 dependencies = [
   "rsi-atlas-contracts==0.1.0",
+  "rsi-atlas-retrieval==0.1.0",
 ]
+
+[project.scripts]
+rsi-atlas-citation-judge-calibration = "rsi_atlas_evaluation.citation_judge_cli:main"

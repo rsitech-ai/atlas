@@ -32,7 +32,11 @@ from rsi_atlas_ingestion.chunk_service import ChunkService
 from rsi_atlas_ingestion.embedding import DeterministicEmbedder
 from rsi_atlas_ingestion.index_service import IndexService
 from rsi_atlas_ingestion.publication_service import PublicationService
-from rsi_atlas_retrieval import HybridRetrievalService
+from rsi_atlas_retrieval import (
+    HybridRetrievalService,
+    compare_retrieval_snapshot_without_rerank,
+    recompute_retrieval_snapshot,
+)
 from rsi_atlas_storage import (
     AcquisitionRepository,
     ArtifactRepository,
@@ -46,6 +50,7 @@ from rsi_atlas_storage.document_processing_repository import (
     AttemptEventKind,
     AttemptOperation,
 )
+from rsi_atlas_storage.retrieval_research_repository import RetrievalResearchRepository
 
 FIXTURE = Path("packages/ingestion/benchmarks/chunking/fixtures/crypto_two_page_canonical.json")
 
@@ -224,13 +229,24 @@ def test_hybrid_retrieve_returns_packet_from_active_publication(
         latency_budget_ms=5_000,
         context_budget_tokens=2_048,
     )
-    result = service.retrieve(query=query)
+    snapshot = service.retrieve_snapshot(query=query)
+    result = snapshot.result
     assert isinstance(result, EvidencePacket)
     assert result.items
     assert result.items[0].component_ranks
     plan = service.build_default_plan(query=query)
     replay = service.build_replay_record(query=query, plan=plan, result=result)
     assert replay.packet_id == result.packet_id
+    repository = RetrievalResearchRepository(postgres_database)
+    repository.save_run(context=context, snapshot=snapshot)
+    loaded = repository.replay_snapshot(context=context, run_id=result.run_id)
+    assert loaded == snapshot
+    assert recompute_retrieval_snapshot(loaded) == result
+    comparison = compare_retrieval_snapshot_without_rerank(loaded)
+    assert comparison.baseline_result == result
+    assert comparison.candidate_rerank_configuration_hash != (
+        snapshot.replay.rerank_configuration_hash
+    )
 
 
 def test_hybrid_retrieve_abstains_without_active_publication(

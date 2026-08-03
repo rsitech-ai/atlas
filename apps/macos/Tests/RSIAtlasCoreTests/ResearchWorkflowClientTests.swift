@@ -6,6 +6,36 @@ import Testing
 @Suite(.serialized)
 struct ResearchWorkflowClientTests {
     @Test
+    func decodesFailedRepairReviewCheckpoint() throws {
+        let payload = Data(
+            """
+            {
+              "workflow_id": "595fbb4f-f2a2-0f28-73ed-22aa2fd3e3fa",
+              "query_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+              "step": "repair_review_required",
+              "run_id": "retrievalrun:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "report_id": "report:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "repair_task_id": "report-repair:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "repair_revalidation_id": "report-repair-revalidation:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "detail": "Second bounded repair failed; analyst disposition required",
+              "updated_at": "2026-08-03T12:00:00Z"
+            }
+            """.utf8
+        )
+
+        let checkpoint = try JSONDecoder().decode(ResearchWorkflowCheckpoint.self, from: payload)
+
+        #expect(checkpoint.step == .repairReviewRequired)
+        #expect(checkpoint.repairTaskID?.hasPrefix("report-repair:") == true)
+        #expect(
+            checkpoint.repairRevalidationID?.hasPrefix("report-repair-revalidation:") == true
+        )
+        #expect(checkpoint.numericalValidationID == nil)
+        #expect(checkpoint.citationValidationID == nil)
+        #expect(checkpoint.lineageValidationID == nil)
+    }
+
+    @Test
     func sendsTypedResearchRequestsWithoutReconstructingPersistedState() async throws {
         let recorder = ResearchRequestRecorder()
         ResearchURLProtocol.install(recorder: recorder)
@@ -48,23 +78,65 @@ struct ResearchWorkflowClientTests {
             rationale: "The cited evidence supports the report.",
             decisionID: researchDecisionID
         )
+        let expansion = try await client.expandRepairRetrieval(
+            workflowID: researchWorkflowID,
+            taskID: researchRepairTaskID,
+            request: ResearchRepairRetrievalRequest(
+                queryText: "Find exact primary support.",
+                queryID: researchRepairQueryID,
+                subjectIDs: ["protocol:test"],
+                documentVersionIDs: ["doc-v1"],
+                chunkSetIDs: ["chunk-set-v1"]
+            )
+        )
+        #expect(expansion.outcome == .packet)
+        let submission = try await client.submitRepairEdits(
+            workflowID: researchWorkflowID,
+            taskID: researchRepairTaskID,
+            edits: [
+                ResearchRepairSectionEdit(
+                    sectionID: "findings",
+                    title: "Qualified findings",
+                    prose: "The evidence supports a narrower conclusion."
+                )
+            ],
+            expandedRunID: nil
+        )
+        #expect(submission.revalidation.nextAction == .reviewRepairedReport)
+        let regenerated = try await client.regenerateRepair(
+            workflowID: researchWorkflowID,
+            taskID: researchRepairTaskID,
+            expandedRunID: expansion.expandedRunID
+        )
+        #expect(regenerated.revalidation.nextAction == .reviewRepairedReport)
         let attempts = try await client.list()
         #expect(attempts.count == 1)
 
         let requests = recorder.requests
-        #expect(requests.map(\.httpMethod) == ["GET", "GET", "POST", "POST", "POST", "GET"])
-        #expect(requests.map(\.urlPath) == [
+        #expect(
+            requests.map(\.httpMethod)
+                == ["GET", "GET", "POST", "POST", "POST", "POST", "POST", "POST", "GET"]
+        )
+        #expect(
+            requests.map(\.urlPath) == [
             "/v1/workspaces/\(researchIdentity.workspaceID.uuidString.lowercased())/research-context",
             "/v1/workspaces/\(researchIdentity.workspaceID.uuidString.lowercased())/research/workflows/\(researchWorkflowID.uuidString.lowercased())",
             "/v1/workspaces/\(researchIdentity.workspaceID.uuidString.lowercased())/research/workflows:start",
             "/v1/workspaces/\(researchIdentity.workspaceID.uuidString.lowercased())/research/workflows/\(researchWorkflowID.uuidString.lowercased()):resume",
             "/v1/workspaces/\(researchIdentity.workspaceID.uuidString.lowercased())/research/workflows/\(researchWorkflowID.uuidString.lowercased()):resume",
+                "/v1/workspaces/\(researchIdentity.workspaceID.uuidString.lowercased())/research/workflows/\(researchWorkflowID.uuidString.lowercased())/repairs/\(researchRepairTaskID)/retrieval:expand",
+                "/v1/workspaces/\(researchIdentity.workspaceID.uuidString.lowercased())/research/workflows/\(researchWorkflowID.uuidString.lowercased())/repairs/\(researchRepairTaskID):submit-edits",
+                "/v1/workspaces/\(researchIdentity.workspaceID.uuidString.lowercased())/research/workflows/\(researchWorkflowID.uuidString.lowercased())/repairs/\(researchRepairTaskID):regenerate",
             "/v1/workspaces/\(researchIdentity.workspaceID.uuidString.lowercased())/research/workflows",
         ])
 
         for request in requests {
-            #expect(request.headers["x-rsi-tenant-id"] == researchIdentity.tenantID.uuidString.lowercased())
-            #expect(request.headers["x-rsi-actor-id"] == researchIdentity.actorID.uuidString.lowercased())
+            #expect(
+                request.headers["x-rsi-tenant-id"]
+                    == researchIdentity.tenantID.uuidString.lowercased())
+            #expect(
+                request.headers["x-rsi-actor-id"]
+                    == researchIdentity.actorID.uuidString.lowercased())
             #expect(request.headers["accept"] == "application/json")
         }
 
@@ -73,7 +145,8 @@ struct ResearchWorkflowClientTests {
         #expect(Set(decisionBody.keys) == ["action", "rationale", "decision_id"])
         #expect(decisionBody["action"] as? String == "approve")
         #expect(decisionBody["rationale"] as? String == "The cited evidence supports the report.")
-        #expect(decisionBody["decision_id"] as? String == researchDecisionID.uuidString.lowercased())
+        #expect(
+            decisionBody["decision_id"] as? String == researchDecisionID.uuidString.lowercased())
 
         let startBody = try decodedObject(requests[2].body)
         #expect(Set(startBody.keys) == ["query", "title"])
@@ -81,6 +154,22 @@ struct ResearchWorkflowClientTests {
         #expect(query["query_id"] as? String == researchQueryID.uuidString.lowercased())
         #expect(query["document_version_ids"] as? [String] == ["doc-v1"])
         #expect(query["chunk_set_ids"] as? [String] == ["chunk-set-v1"])
+
+        let expansionBody = try decodedObject(requests[5].body)
+        let expandedQuery = try #require(expansionBody["query"] as? [String: Any])
+        #expect(
+            expandedQuery["query_id"] as? String == researchRepairQueryID.uuidString.lowercased())
+        #expect(expandedQuery["text"] as? String == "Find exact primary support.")
+        #expect(expandedQuery["subject_ids"] as? [String] == ["protocol:test"])
+
+        let editBody = try decodedObject(requests[6].body)
+        #expect(Set(editBody.keys) == ["edits"])
+        let edits = try #require(editBody["edits"] as? [[String: Any]])
+        #expect(edits[0]["section_id"] as? String == "findings")
+        #expect(edits[0]["title"] as? String == "Qualified findings")
+        let regenerationBody = try decodedObject(requests[7].body)
+        #expect(Set(regenerationBody.keys) == ["expanded_run_id"])
+        #expect(regenerationBody["expanded_run_id"] as? String == expansion.expandedRunID)
     }
 
     @Test
@@ -203,9 +292,29 @@ private final class ResearchRequestRecorder: @unchecked Sendable {
                         [
                             "checkpoint": checkpointObject(),
                             "title": "Protocol review",
-                        ],
-                    ],
+                        ]
+                    ]
                 ])
+            )
+        }
+        if path.hasSuffix("/retrieval:expand") {
+            return Response(
+                statusCode: 200,
+                body: try JSONSerialization.data(withJSONObject: [
+                    "expansion": repairExpansionObject()
+                ])
+            )
+        }
+        if path.hasSuffix(":submit-edits") {
+            return Response(
+                statusCode: 200,
+                body: try JSONSerialization.data(withJSONObject: repairSubmissionObject())
+            )
+        }
+        if path.hasSuffix(":regenerate") {
+            return Response(
+                statusCode: 200,
+                body: try JSONSerialization.data(withJSONObject: repairSubmissionObject())
             )
         }
         return Response(
@@ -268,6 +377,55 @@ private let researchIdentity = LocalWorkspaceIdentity(
 private let researchWorkflowID = UUID(uuidString: "595fbb4f-f2a2-0f28-73ed-22aa2fd3e3fa")!
 private let researchQueryID = UUID(uuidString: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb")!
 private let researchDecisionID = UUID(uuidString: "cccccccc-cccc-4ccc-8ccc-cccccccccccc")!
+private let researchRepairQueryID = UUID(uuidString: "dddddddd-dddd-4ddd-8ddd-dddddddddddd")!
+private let researchRepairTaskID =
+    "report-repair:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+private func repairExpansionObject() -> [String: Any] {
+    [
+        "expansion_id":
+            "report-repair-retrieval:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "task_id": researchRepairTaskID,
+        "expanded_run_id":
+            "retrievalrun:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "strategy": "exact_citation_search",
+        "outcome": "packet",
+        "packet_id":
+            "evidencepacket:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "created_at": "2026-08-03T12:00:00Z",
+    ]
+}
+
+private func repairSubmissionObject() -> [String: Any] {
+    [
+        "task": [
+            "task_id": researchRepairTaskID,
+            "original_report_id":
+                "report:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "round_number": 1,
+            "failure_kind": "missing_citation",
+            "affected_section_ids": ["findings"],
+            "deterministic_failure_codes": ["missing_citation"],
+            "prior_revalidation_id": NSNull(),
+        ],
+        "assessment": [
+            "assessment_id":
+                "report-repair-assessment:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+            "candidate_report_id":
+                "report:1111111111111111111111111111111111111111111111111111111111111111",
+            "next_round_allowed": true,
+            "evaluated_at": "2026-08-03T12:01:00Z",
+        ],
+        "revalidation": [
+            "revalidation_id":
+                "report-repair-revalidation:2222222222222222222222222222222222222222222222222222222222222222",
+            "outcome": "passed",
+            "next_action": "review_repaired_report",
+            "deterministic_failure_codes": [],
+            "evaluated_at": "2026-08-03T12:01:00Z",
+        ],
+    ]
+}
 
 private func fixture(named name: String) throws -> Data {
     let url = try #require(Bundle.module.url(forResource: name, withExtension: "json"))

@@ -4,7 +4,7 @@ Status: **approved** (Tier-0 only)
 
 This record separates the product design decision from authority to change the accepted Python
 dependency set. The governance capture is bound to manifest
-`568cfbc62f60580d9263d327306a19e456366eaf21dbea8889394488218cf789` and to the current
+`4adfdc0008cd7e861ae7d103bfd7b164975a6c6836b10dfed72da621912ff946` and to the current
 workspace `pyproject.toml` and `uv.lock` hashes recorded there.
 
 ## Decision
@@ -31,6 +31,11 @@ not authorize Docling, OCR/VLM models, runtime downloads, candidate promotion, n
 push, or a production release. Rollback is removal of the two direct requirements and
 deterministic regeneration of the accepted lock.
 
+On 2026-08-03 the accepted workspace-lock hash was refreshed after the existing evaluation
+workspace declared an internal dependency on the existing retrieval workspace. The lock diff adds
+only that editable workspace edge; it changes no external parser package, candidate artifact,
+license decision, exception, or authority granted by this record.
+
 The JSON below is authoritative; prose is explanatory.
 
 <!-- RSI_ATLAS_PDF_PARSER_APPROVAL_BEGIN -->
@@ -38,7 +43,7 @@ The JSON below is authoritative; prose is explanatory.
 {
   "accepted_exceptions": [],
   "actor_id": "andrzej:continue-development-instruction",
-  "approval_sha256": "fcf150985573b2869eb55ab0c5d2bd13a8cbd9bbd2eb289132fdd9c51f5d7238",
+  "approval_sha256": "b91c5543bf5d0d5246ac181aae142e31c2e10ad518a62558464534561614b5bd",
   "authority": {
     "allows_commit_or_push": false,
     "allows_dependency_lock_change": true,
@@ -56,7 +61,7 @@ The JSON below is authoritative; prose is explanatory.
   ],
   "decided_at": "2026-07-19T08:18:00Z",
   "decision": "approved",
-  "manifest_sha256": "568cfbc62f60580d9263d327306a19e456366eaf21dbea8889394488218cf789",
+  "manifest_sha256": "4adfdc0008cd7e861ae7d103bfd7b164975a6c6836b10dfed72da621912ff946",
   "model_artifacts": [],
   "proposed_candidates": [
     {
