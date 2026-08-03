@@ -251,12 +251,21 @@
 - 2026-08-03: Exact M2B commit `7fac72d` passed the complete local gate with 1,450 Python tests,
   one optional ONNX skip, all 95 Swift tests, the Swift product build, lock validation, Ruff/format,
   strict mypy, and parser dependency governance.
-- 2026-08-03: Current: audit criterion 4's protocol/asset workspace taxonomy and authoritative data
-  already present so the next vertical slice adds real Workstation capability rather than labels or
-  placeholder modules.
-- 2026-08-03: Next: implement the smallest complete criterion 4 workspace slice with strict
-  contracts, persistence/read authority, native navigation, and realistic runtime evidence; retain
-  literal keyboard/VoiceOver and signed-artifact evidence as distinct later gates.
+- 2026-08-03: Completed the M2C canonical-subject foundation. Strict Python contracts and
+  migrations define immutable typed subjects, revisions, collision authority, and evidenced
+  relationships; a workspace-scoped API and strict Swift client/store drive a native Protocols &
+  Assets identity dossier. All twelve criterion-4 categories are present but intentionally report
+  `Unavailable` until governed subject-linked authority exists. A real authenticated-UDS run loaded
+  Ethereum, Uniswap, and their relationship. Runtime inspection found a reversed perspective label;
+  commit `c26546f` fixed it and the repeated observation showed `Operated on by — Uniswap`.
+- 2026-08-03: Exact M2C code commit `c26546f` passed the complete local gate with 1,470 Python
+  tests, one optional ONNX skip, all 105 Swift tests, the Swift product build, lock validation,
+  Ruff/format, strict mypy, and parser dependency governance. Criterion 4 remains `not_proven`
+  within `docs/verification/2026-08-03-protocols-assets-subject-authority.md`.
+- 2026-08-03: Next: connect the Documents dossier category to canonical subjects and active
+  evidence using existing immutable authorities, then add subject-scoped alerts/research without
+  weakening unavailable states. Literal keyboard/VoiceOver, restart/appearance, production data,
+  and signed-artifact gates remain separate.
 
 ## Rollback / Recovery
 

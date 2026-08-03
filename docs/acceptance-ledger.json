@@ -62,17 +62,23 @@
       "next_action": "Add a durable governed production regression-run authority, exercise populated/stale/error states through literal keyboard and VoiceOver interaction across the appearance and size matrix, then repeat against the exact signed distribution artifact.",
       "owner_gate": null
     },
-    {
-      "id": "4",
+  {
+    "id": "4",
       "requirement": "Protocol/asset workspaces contain documents, tokenomics, security, governance, treasury, development, chain, market, claims, contradictions, alerts, and research.",
       "status": "not_proven",
-      "evidence_refs": [
-        "docs/acceptance-matrix.md"
-      ],
-      "automated_evidence": [],
-      "runtime_evidence": [],
-      "artifact_evidence": [],
-      "next_action": "Implement or audit criterion 4, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+    "evidence_refs": [
+      "docs/acceptance-matrix.md",
+      "docs/verification/2026-08-03-protocols-assets-subject-authority.md"
+    ],
+    "automated_evidence": [
+      "Strict contracts, append-only PostgreSQL migrations, workspace API, and Swift tests cover immutable canonical subject identity, collision rejection, typed evidenced relationships, exact context binding, response bounds, cancellation, stale-state preservation, and directional presentation.",
+      "Presentation tests enumerate all twelve normative dossier categories and require every unconnected authority to remain explicitly unavailable."
+    ],
+    "runtime_evidence": [
+      "A 2026-08-03 debug app run used authenticated owner-private UDS IPC to load Ethereum and Uniswap plus an evidenced operates_on relationship; the repeated compact dark-mode observation verified the inverse Ethereum label as Operated on by Uniswap."
+    ],
+    "artifact_evidence": [],
+    "next_action": "Connect all twelve dossier categories to governed subject-scoped authorities, exercise production-qualified data plus the full native restart/accessibility matrix, then repeat against the exact signed distribution artifact.",
       "owner_gate": null
     },
     {
