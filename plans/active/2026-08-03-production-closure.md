@@ -220,7 +220,7 @@
   201st sentinel record, and reports `visible_count` plus `has_more` instead of misrepresenting a
   bounded window as a total. Unknown fields, inconsistent counts/states, non-UTC timestamps, and
   cross-workspace reads fail closed. Regression history remains explicitly `unavailable` because
-  Atlas has no durable production regression authority. The focused cluster passes 50 tests,
+  Atlas has no durable production regression authority. The focused cluster passes 51 tests,
   including real PostgreSQL storage; Ruff, format, strict mypy, and diff checks pass.
 - 2026-08-03: Completed the M2B native/runtime half. Swift mirrors the strict bounded contract,
   binds each response to exact tenant/workspace/actor/trace identity, preserves last-good evidence
@@ -230,9 +230,15 @@
   A real debug app used authenticated `0600` UDS IPC, received overview HTTP 200, and rendered four
   unclipped compact dark-mode cards; clean shutdown removed the socket. Criterion 3 remains
   `not_proven` within the boundary in `docs/verification/2026-08-03-command-center-overview.md`.
-- 2026-08-03: Current: review and exact-head full regression for the completed M2B slice.
-- 2026-08-03: Next: continue the highest-value unblocked native product criterion after exact-head
-  closure; retain literal keyboard/VoiceOver and signed-artifact evidence as distinct later gates.
+- 2026-08-03: Exact M2B commit `7fac72d` passed the complete local gate with 1,450 Python tests,
+  one optional ONNX skip, all 95 Swift tests, the Swift product build, lock validation, Ruff/format,
+  strict mypy, and parser dependency governance.
+- 2026-08-03: Current: audit criterion 4's protocol/asset workspace taxonomy and authoritative data
+  already present so the next vertical slice adds real Workstation capability rather than labels or
+  placeholder modules.
+- 2026-08-03: Next: implement the smallest complete criterion 4 workspace slice with strict
+  contracts, persistence/read authority, native navigation, and realistic runtime evidence; retain
+  literal keyboard/VoiceOver and signed-artifact evidence as distinct later gates.
 
 ## Rollback / Recovery
 
