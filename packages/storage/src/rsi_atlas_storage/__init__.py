@@ -18,6 +18,8 @@ from rsi_atlas_storage.migrations import MigrationIntegrityError, MigrationRunne
 from rsi_atlas_storage.monitoring_repository import MonitoringRepository
 from rsi_atlas_storage.observation_repository import ObservationRepository
 from rsi_atlas_storage.retrieval_research_repository import (
+    CitationValidationConflictError,
+    CitationValidationIntegrityError,
     LineageValidationConflictError,
     LineageValidationIntegrityError,
     NumericalValidationConflictError,
@@ -35,6 +37,8 @@ __all__ = [
     "ArtifactRepository",
     "AttemptEventKind",
     "AttemptOperation",
+    "CitationValidationConflictError",
+    "CitationValidationIntegrityError",
     "ContentAddressedArtifactStore",
     "DatabaseSettings",
     "DocumentParserAttempt",

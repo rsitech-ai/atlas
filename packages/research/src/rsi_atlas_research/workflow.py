@@ -11,6 +11,7 @@ from uuid import UUID, uuid4
 
 from pydantic import Field
 from rsi_atlas_contracts import (
+    CitationDependencyValidation,
     EvidencePacket,
     ReportDraft,
     ReportLineageValidation,
@@ -31,6 +32,7 @@ class WorkflowStep(StrEnum):
     SPECIALIST_DONE = "specialist_done"
     DRAFTED = "drafted"
     NUMERICALLY_VALIDATED = "numerically_validated"
+    CITATIONS_VALIDATED = "citations_validated"
     LINEAGE_VALIDATED = "lineage_validated"
     AWAITING_HUMAN = "awaiting_human"
     COMPLETED = "completed"
@@ -43,6 +45,7 @@ _LINEAR: tuple[WorkflowStep, ...] = (
     WorkflowStep.SPECIALIST_DONE,
     WorkflowStep.DRAFTED,
     WorkflowStep.NUMERICALLY_VALIDATED,
+    WorkflowStep.CITATIONS_VALIDATED,
     WorkflowStep.LINEAGE_VALIDATED,
     WorkflowStep.AWAITING_HUMAN,
     WorkflowStep.COMPLETED,
@@ -66,6 +69,10 @@ class WorkflowCheckpoint(DocumentContractModel):
         default=None,
         pattern=r"^report-lineage-validation:[0-9a-f]{64}$",
     )
+    citation_validation_id: str | None = Field(
+        default=None,
+        pattern=r"^citation-dependency-validation:[0-9a-f]{64}$",
+    )
     detail: str = Field(default="", max_length=512)
     updated_at: datetime
 
@@ -83,6 +90,7 @@ class WorkflowAttempt(DocumentContractModel):
     finding: SpecialistFinding | None = None
     report: ReportDraft | None = None
     numerical_validation: ReportNumericalValidation | None = None
+    citation_validation: CitationDependencyValidation | None = None
     lineage_validation: ReportLineageValidation | None = None
 
 
@@ -120,6 +128,9 @@ class InMemoryWorkflowStore:
                     ),
                     "lineage_validation": (
                         attempt.lineage_validation or existing.lineage_validation
+                    ),
+                    "citation_validation": (
+                        attempt.citation_validation or existing.citation_validation
                     ),
                     "title": attempt.title or existing.title,
                 }
@@ -178,6 +189,12 @@ class PostgresWorkflowStore:
                 if attempt.lineage_validation
                 else None
             ),
+            citation_validation_id=checkpoint.citation_validation_id,
+            citation_validation_payload=(
+                attempt.citation_validation.model_dump(mode="json")
+                if attempt.citation_validation
+                else None
+            ),
         )
 
     def get(self, workflow_id: UUID) -> WorkflowAttempt | None:
@@ -208,6 +225,8 @@ def _attempt_from_row(row: dict[str, object]) -> WorkflowAttempt:
         raise ValueError("workflow numerical validation metadata mismatch")
     if checkpoint.lineage_validation_id != row.get("lineage_validation_id"):
         raise ValueError("workflow lineage validation metadata mismatch")
+    if checkpoint.citation_validation_id != row.get("citation_validation_id"):
+        raise ValueError("workflow citation validation metadata mismatch")
     query = (
         ResearchQuery.model_validate_json(dumps(row["query_payload"]))
         if row.get("query_payload") is not None
@@ -253,6 +272,18 @@ def _attempt_from_row(row: dict[str, object]) -> WorkflowAttempt:
         or lineage_validation.numerical_validation_id != checkpoint.numerical_validation_id
     ):
         raise ValueError("workflow lineage validation payload mismatch")
+    citation_validation = (
+        CitationDependencyValidation.model_validate_json(dumps(row["citation_validation_payload"]))
+        if row.get("citation_validation_payload") is not None
+        else None
+    )
+    if (checkpoint.citation_validation_id is None) != (citation_validation is None):
+        raise ValueError("workflow citation validation payload is incomplete")
+    if citation_validation is not None and (
+        citation_validation.validation_id != checkpoint.citation_validation_id
+        or citation_validation.report_id != checkpoint.report_id
+    ):
+        raise ValueError("workflow citation validation payload mismatch")
     return WorkflowAttempt(
         checkpoint=checkpoint,
         title=str(row.get("title") or ""),
@@ -261,6 +292,7 @@ def _attempt_from_row(row: dict[str, object]) -> WorkflowAttempt:
         finding=finding,
         report=report,
         numerical_validation=numerical_validation,
+        citation_validation=citation_validation,
         lineage_validation=lineage_validation,
     )
 
@@ -332,6 +364,7 @@ class ResearchWorkflow:
 
         if checkpoint.step is WorkflowStep.COMPLETED:
             self._require_numerical_validation(wf_id, checkpoint)
+            self._require_citation_validation(wf_id, checkpoint)
             self._require_lineage_validation(wf_id, checkpoint)
             return checkpoint
         if checkpoint.step is WorkflowStep.ABORTED:
@@ -423,6 +456,29 @@ class ResearchWorkflow:
         if checkpoint.step is WorkflowStep.NUMERICALLY_VALIDATED:
             report = self._require_report(wf_id, checkpoint)
             numerical = self._require_numerical_validation(wf_id, checkpoint)
+            citation_validation = self._orchestrator.validate_report_citations(
+                report=report,
+                now=recorded,
+            )
+            checkpoint = checkpoint.model_copy(
+                update={
+                    "step": WorkflowStep.CITATIONS_VALIDATED,
+                    "citation_validation_id": citation_validation.validation_id,
+                    "updated_at": recorded,
+                }
+            )
+            self._persist(
+                checkpoint,
+                query=query,
+                title=title,
+                report=report,
+                numerical_validation=numerical,
+                citation_validation=citation_validation,
+            )
+        if checkpoint.step is WorkflowStep.CITATIONS_VALIDATED:
+            report = self._require_report(wf_id, checkpoint)
+            numerical = self._require_numerical_validation(wf_id, checkpoint)
+            citation_validation = self._require_citation_validation(wf_id, checkpoint)
             lineage = self._orchestrator.validate_report_lineage(
                 report=report,
                 numerical=numerical,
@@ -441,6 +497,7 @@ class ResearchWorkflow:
                 title=title,
                 report=report,
                 numerical_validation=numerical,
+                citation_validation=citation_validation,
                 lineage_validation=lineage,
             )
             if self._should_interrupt(WorkflowStep.LINEAGE_VALIDATED):
@@ -453,6 +510,7 @@ class ResearchWorkflow:
                     title=title,
                     report=report,
                     numerical_validation=numerical,
+                    citation_validation=citation_validation,
                     lineage_validation=lineage,
                 )
                 raise WorkflowInterrupted(checkpoint)
@@ -464,6 +522,7 @@ class ResearchWorkflow:
                 raise RuntimeError("review decision report_id mismatch")
             report = self._require_report(wf_id, checkpoint)
             validation = self._require_numerical_validation(wf_id, checkpoint)
+            citation_validation = self._require_citation_validation(wf_id, checkpoint)
             lineage = self._require_lineage_validation(wf_id, checkpoint)
             self._orchestrator.review_report(
                 query=query,
@@ -482,12 +541,14 @@ class ResearchWorkflow:
                 title=title,
                 report=report,
                 numerical_validation=validation,
+                citation_validation=citation_validation,
                 lineage_validation=lineage,
             )
             return checkpoint
 
         if checkpoint.step is WorkflowStep.LINEAGE_VALIDATED:
             validation = self._require_numerical_validation(wf_id, checkpoint)
+            citation_validation = self._require_citation_validation(wf_id, checkpoint)
             lineage = self._require_lineage_validation(wf_id, checkpoint)
             checkpoint = checkpoint.model_copy(
                 update={"step": WorkflowStep.AWAITING_HUMAN, "updated_at": recorded}
@@ -497,6 +558,7 @@ class ResearchWorkflow:
                 query=query,
                 title=title,
                 numerical_validation=validation,
+                citation_validation=citation_validation,
                 lineage_validation=lineage,
             )
             raise WorkflowInterrupted(checkpoint)
@@ -519,6 +581,7 @@ class ResearchWorkflow:
         finding: SpecialistFinding | None = None,
         report: ReportDraft | None = None,
         numerical_validation: ReportNumericalValidation | None = None,
+        citation_validation: CitationDependencyValidation | None = None,
         lineage_validation: ReportLineageValidation | None = None,
     ) -> None:
         self._store.save(
@@ -530,6 +593,7 @@ class ResearchWorkflow:
                 finding=finding,
                 report=report,
                 numerical_validation=numerical_validation,
+                citation_validation=citation_validation,
                 lineage_validation=lineage_validation,
             )
         )
@@ -606,6 +670,20 @@ class ResearchWorkflow:
         ):
             raise RuntimeError("missing report lineage validation for resume")
         return attempt.lineage_validation
+
+    def _require_citation_validation(
+        self, workflow_id: UUID, checkpoint: WorkflowCheckpoint
+    ) -> CitationDependencyValidation:
+        attempt = self._store.get(workflow_id)
+        if (
+            checkpoint.citation_validation_id is None
+            or attempt is None
+            or attempt.citation_validation is None
+            or attempt.citation_validation.validation_id != checkpoint.citation_validation_id
+            or attempt.citation_validation.report_id != checkpoint.report_id
+        ):
+            raise RuntimeError("missing citation dependency validation for resume")
+        return attempt.citation_validation
 
 
 def checkpoint_fingerprint(checkpoint: WorkflowCheckpoint) -> str:

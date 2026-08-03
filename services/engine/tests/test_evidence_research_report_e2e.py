@@ -137,7 +137,7 @@ def test_evidence_to_cited_report_survives_facade_restart_and_one_review(
         query_family=QueryFamily.NARRATIVE_EXPLANATION,
         document_version_ids=(selected["document_version_id"],),
         chunk_set_ids=(selected["chunk_sets"][0]["chunk_set_id"],),
-        as_of=RECORDED_AT,
+        as_of=datetime.now(UTC),
         latency_budget_ms=5_000,
         context_budget_tokens=2_048,
     )

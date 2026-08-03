@@ -1493,6 +1493,13 @@ def test_research_facade_resumes_from_persisted_inputs_and_exact_decision_intent
     )
     assert repeated["checkpoint"]["step"] == "completed"
 
+    resumed_with_stored_decision = facade.resume_workflow(
+        context=_context(),
+        workflow_id=workflow_id,
+        now=NOW,
+    )
+    assert resumed_with_stored_decision["checkpoint"]["step"] == "completed"
+
     with pytest.raises(ReviewDecisionConflictError):
         facade.resume_workflow(
             context=_context(),

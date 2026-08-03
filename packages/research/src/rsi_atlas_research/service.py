@@ -8,6 +8,8 @@ from uuid import UUID
 
 from rsi_atlas_contracts import (
     CalculationManifest,
+    CitationDependencyValidation,
+    CitationSourceMaterial,
     EvidencePacket,
     ReportDraft,
     ReportLineageValidation,
@@ -26,6 +28,10 @@ from rsi_atlas_contracts import (
 from rsi_atlas_retrieval import HybridRetrievalService
 
 from rsi_atlas_research.assertions import AssertionBuilder
+from rsi_atlas_research.citation_dependencies import (
+    CitationDependencyValidator,
+    CitationSourceResolver,
+)
 from rsi_atlas_research.citations import CitationBinder
 from rsi_atlas_research.document_specialist import DocumentEvidenceSpecialist
 from rsi_atlas_research.numerical_reports import (
@@ -45,6 +51,13 @@ class ResearchStore(Protocol):
     def save_run(self, *, context: object, snapshot: RetrievalExecutionSnapshot) -> None: ...
 
     def get_run(self, *, context: object, run_id: str) -> dict[str, object] | None: ...
+
+    def replay_snapshot(
+        self,
+        *,
+        context: object,
+        run_id: str,
+    ) -> RetrievalExecutionSnapshot | None: ...
 
     def save_report(self, *, context: object, report: ReportDraft) -> None: ...
 
@@ -81,6 +94,20 @@ class ResearchStore(Protocol):
         report_id: str,
     ) -> ReportLineageValidation | None: ...
 
+    def save_citation_validation(
+        self,
+        *,
+        context: object,
+        validation: CitationDependencyValidation,
+    ) -> None: ...
+
+    def get_citation_validation(
+        self,
+        *,
+        context: object,
+        report_id: str,
+    ) -> CitationDependencyValidation | None: ...
+
 
 class ResearchOrchestrator:
     """Development research pipeline over hybrid retrieval."""
@@ -91,11 +118,15 @@ class ResearchOrchestrator:
         retrieval: HybridRetrievalService,
         store: ResearchStore | None = None,
         numerical_validator: ReportNumericalValidator | None = None,
+        citation_validator: CitationDependencyValidator | None = None,
+        citation_source_resolver: CitationSourceResolver | None = None,
         lineage_validator: ReportLineageValidator | None = None,
     ) -> None:
         self._retrieval = retrieval
         self._store = store
         self._numerical_validator = numerical_validator
+        self._citation_validator = citation_validator
+        self._citation_source_resolver = citation_source_resolver
         self._lineage_validator = lineage_validator
         self._specialist = DocumentEvidenceSpecialist()
         self._specialists: dict[SpecialistType, ExtractiveSpecialist] = {
@@ -247,6 +278,8 @@ class ResearchOrchestrator:
         if (
             self._store is None
             or self._numerical_validator is None
+            or self._citation_validator is None
+            or self._citation_source_resolver is None
             or self._lineage_validator is None
         ):
             raise ReportGateError("report review requires durable validation")
@@ -261,6 +294,25 @@ class ResearchOrchestrator:
             report=report,
             validation=validation,
             calculations=calculations,
+        )
+        citation_validation = self._store.get_citation_validation(
+            context=query.context,
+            report_id=report.report_id,
+        )
+        if citation_validation is None:
+            raise ReportGateError("report review requires durable citation validation")
+        snapshot = self._store.replay_snapshot(
+            context=query.context,
+            run_id=report.run_id,
+        )
+        if snapshot is None:
+            raise ReportGateError("report review requires frozen retrieval snapshot")
+        sources = self._resolve_citation_sources(report=report, snapshot=snapshot)
+        self._citation_validator.revalidate(
+            report=report,
+            snapshot=snapshot,
+            validation=citation_validation,
+            sources=sources,
         )
         lineage = self._store.get_lineage_validation(
             context=query.context,
@@ -308,6 +360,37 @@ class ResearchOrchestrator:
             )
         return validation
 
+    def validate_report_citations(
+        self,
+        *,
+        report: ReportDraft,
+        now: datetime | None = None,
+    ) -> CitationDependencyValidation:
+        if (
+            self._store is None
+            or self._citation_validator is None
+            or self._citation_source_resolver is None
+        ):
+            raise RuntimeError("report citation validator is unavailable")
+        snapshot = self._store.replay_snapshot(
+            context=report.context,
+            run_id=report.run_id,
+        )
+        if snapshot is None:
+            raise RuntimeError("report retrieval snapshot is unavailable")
+        sources = self._resolve_citation_sources(report=report, snapshot=snapshot)
+        validation = self._citation_validator.validate(
+            report=report,
+            snapshot=snapshot,
+            sources=sources,
+            validated_at=now or datetime.now(UTC),
+        )
+        self._store.save_citation_validation(
+            context=report.context,
+            validation=validation,
+        )
+        return validation
+
     def validate_report_lineage(
         self,
         *,
@@ -329,3 +412,28 @@ class ResearchOrchestrator:
                 validation=validation,
             )
         return validation
+
+    def _resolve_citation_sources(
+        self,
+        *,
+        report: ReportDraft,
+        snapshot: RetrievalExecutionSnapshot,
+    ) -> tuple[CitationSourceMaterial, ...]:
+        if self._citation_source_resolver is None:
+            raise RuntimeError("citation source resolver is unavailable")
+        if not isinstance(snapshot.result, EvidencePacket):
+            raise RuntimeError("citation validation requires an evidence packet")
+        cited_chunks = {item.chunk_id for item in report.citations}
+        item_by_chunk = {item.chunk_id: item for item in snapshot.result.items}
+        sources: list[CitationSourceMaterial] = []
+        for chunk_id in sorted(cited_chunks):
+            item = item_by_chunk.get(chunk_id)
+            if item is None:
+                raise RuntimeError("citation chunk is absent from frozen snapshot")
+            sources.append(
+                self._citation_source_resolver.resolve(
+                    context=report.context,
+                    item=item,
+                )
+            )
+        return tuple(sources)

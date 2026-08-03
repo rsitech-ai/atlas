@@ -13,6 +13,7 @@ from rsi_atlas_contracts import (
     CalculationOperation,
     CitationBinding,
     CitationRole,
+    EvidencePacket,
     ReportDraft,
     ReportNumberBinding,
     ReportNumberSource,
@@ -268,9 +269,15 @@ def test_revalidation_rejects_a_different_calculator_qualification() -> None:
 
 
 class _ReviewStore:
-    def __init__(self, numerical: object | None, lineage: object | None = None) -> None:
+    def __init__(
+        self,
+        numerical: object | None,
+        lineage: object | None = None,
+        citation: object | None = None,
+    ) -> None:
         self.numerical = numerical
         self.lineage = lineage
+        self.citation = citation
         self.saved_decisions: list[object] = []
 
     def get_numerical_validation(self, *, context: object, report_id: str) -> object | None:
@@ -281,10 +288,30 @@ class _ReviewStore:
         del context, report_id
         return self.lineage
 
+    def get_citation_validation(self, *, context: object, report_id: str) -> object | None:
+        del context, report_id
+        return self.citation
+
+    def replay_snapshot(self, *, context: object, run_id: str) -> object:
+        del context, run_id
+        packet = EvidencePacket.model_construct(items=(SimpleNamespace(chunk_id=CHUNK_ID),))
+        return SimpleNamespace(result=packet)
+
     def save_review(self, *, context: object, decision: object) -> object:
         del context
         self.saved_decisions.append(decision)
         return decision
+
+
+class _CitationValidator:
+    def revalidate(self, **kwargs: object) -> None:
+        del kwargs
+
+
+class _CitationSourceResolver:
+    def resolve(self, **kwargs: object) -> object:
+        del kwargs
+        return object()
 
 
 def test_direct_review_requires_and_revalidates_durable_numerical_gate() -> None:
@@ -304,11 +331,14 @@ def test_direct_review_requires_and_revalidates_durable_numerical_gate() -> None
         bindings=bind_exact_assertion_sentences(report=report, numerical=validation),
         validated_at=NOW,
     )
-    store = _ReviewStore((validation, ()), lineage)
+    citation = object()
+    store = _ReviewStore((validation, ()), lineage, citation)
     orchestrator = ResearchOrchestrator(  # type: ignore[arg-type]
         retrieval=object(),
         store=store,
         numerical_validator=validator,
+        citation_validator=_CitationValidator(),  # type: ignore[arg-type]
+        citation_source_resolver=_CitationSourceResolver(),  # type: ignore[arg-type]
         lineage_validator=lineage_validator,
     )
 
@@ -343,6 +373,8 @@ def test_direct_review_requires_and_revalidates_durable_numerical_gate() -> None
         retrieval=object(),
         store=_ReviewStore(None),
         numerical_validator=validator,
+        citation_validator=_CitationValidator(),  # type: ignore[arg-type]
+        citation_source_resolver=_CitationSourceResolver(),  # type: ignore[arg-type]
         lineage_validator=lineage_validator,
     )
     with pytest.raises(ReportGateError, match="requires durable numerical validation"):
@@ -356,12 +388,31 @@ def test_direct_review_requires_and_revalidates_durable_numerical_gate() -> None
 
     missing_lineage = ResearchOrchestrator(  # type: ignore[arg-type]
         retrieval=object(),
-        store=_ReviewStore((validation, ())),
+        store=_ReviewStore((validation, ()), citation=citation),
         numerical_validator=validator,
+        citation_validator=_CitationValidator(),  # type: ignore[arg-type]
+        citation_source_resolver=_CitationSourceResolver(),  # type: ignore[arg-type]
         lineage_validator=lineage_validator,
     )
     with pytest.raises(ReportGateError, match="requires durable report lineage validation"):
         missing_lineage.review_report(
+            query=SimpleNamespace(context=CONTEXT),  # type: ignore[arg-type]
+            report=report,
+            action=ReviewAction.APPROVE,
+            rationale="Should remain blocked.",
+            now=NOW,
+        )
+
+    missing_citation = ResearchOrchestrator(  # type: ignore[arg-type]
+        retrieval=object(),
+        store=_ReviewStore((validation, ()), lineage),
+        numerical_validator=validator,
+        citation_validator=_CitationValidator(),  # type: ignore[arg-type]
+        citation_source_resolver=_CitationSourceResolver(),  # type: ignore[arg-type]
+        lineage_validator=lineage_validator,
+    )
+    with pytest.raises(ReportGateError, match="requires durable citation validation"):
+        missing_citation.review_report(
             query=SimpleNamespace(context=CONTEXT),  # type: ignore[arg-type]
             report=report,
             action=ReviewAction.APPROVE,

@@ -10,6 +10,7 @@ import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -24,9 +25,13 @@ from rsi_atlas_contracts import (
     CalculationOperation,
     CitationBinding,
     CitationRole,
+    CitationSourceMaterial,
+    ComponentRank,
     CoverageCell,
     CoverageStatus,
     DataCutoffManifest,
+    EvidencePacket,
+    FusedEvidenceItem,
     QueryFamily,
     ReportNumberBinding,
     ReportNumberSource,
@@ -43,7 +48,9 @@ from rsi_atlas_contracts import (
     ReviewDecision,
     calculation_input_id,
     citation_binding_id,
+    citation_source_material_id,
     data_cutoff_manifest_hash,
+    evidence_packet_id,
     report_number_binding_id,
     research_assertion_id,
     research_query_hash,
@@ -52,6 +59,7 @@ from rsi_atlas_contracts import (
     retrieval_snapshot_hash,
 )
 from rsi_atlas_research import (
+    CitationDependencyValidator,
     DeterministicCalculator,
     PostgresWorkflowStore,
     ReportGate,
@@ -72,6 +80,8 @@ from rsi_atlas_storage import (
     WorkflowRepository,
 )
 from rsi_atlas_storage.retrieval_research_repository import (
+    CitationValidationConflictError,
+    CitationValidationIntegrityError,
     LineageValidationConflictError,
     LineageValidationIntegrityError,
     NumericalValidationConflictError,
@@ -1184,6 +1194,176 @@ def _retrieval_snapshot(*, context: ArtifactCommandContext) -> RetrievalExecutio
     )
 
 
+def _citation_snapshot(
+    *, context: ArtifactCommandContext
+) -> tuple[RetrievalExecutionSnapshot, CitationSourceMaterial]:
+    recorded_at = datetime(2026, 8, 3, 12, 0, tzinfo=UTC)
+    document_version_id = "canonical:" + ("a" * 64)
+    chunk_set_id = "chunkset:" + ("b" * 64)
+    chunk_id = "chunk:" + ("c" * 64)
+    publication_id = "publication:" + ("d" * 64)
+    index_version_id = uuid4()
+    statement = "Token unlocks begin in 2027."
+    excerpt_hash = sha256(statement.encode()).hexdigest()
+    query = ResearchQuery(
+        context=context,
+        query_id=uuid4(),
+        text="When do token unlocks begin?",
+        subject_ids=("evm:protocol:atlas",),
+        document_version_ids=(document_version_id,),
+        chunk_set_ids=(chunk_set_id,),
+        as_of=recorded_at,
+        query_family=QueryFamily.NARRATIVE_EXPLANATION,
+        latency_budget_ms=5_000,
+        context_budget_tokens=2_048,
+    )
+    step = RetrievalStep(
+        step_id="lexical_primary",
+        data_plane=RetrievalDataPlane.LEXICAL,
+        retriever="pg_fts_v1",
+        query_text=query.text,
+        top_k=40,
+        expected_evidence="source passage",
+    )
+    plan = RetrievalPlan(
+        plan_id=uuid4(),
+        query_id=query.query_id,
+        query_family=query.query_family,
+        steps=(step,),
+        plan_hash=retrieval_plan_hash(
+            query_id=query.query_id,
+            query_family=query.query_family,
+            steps=(step,),
+        ),
+    )
+    cutoff_hash = data_cutoff_manifest_hash(
+        effective_as_of=recorded_at,
+        document_cutoff=recorded_at,
+        publication_ids=(publication_id,),
+        index_version_ids=(index_version_id,),
+        staleness_findings=(),
+    )
+    cutoff = DataCutoffManifest(
+        effective_as_of=recorded_at,
+        document_cutoff=recorded_at,
+        publication_ids=(publication_id,),
+        index_version_ids=(index_version_id,),
+        staleness_findings=(),
+        manifest_hash=cutoff_hash,
+    )
+    run_id = retrieval_run_id(
+        query_id=query.query_id,
+        plan_hash=plan.plan_hash,
+        cutoff_hash=cutoff_hash,
+    )
+    item = FusedEvidenceItem(
+        chunk_id=chunk_id,
+        document_version_id=document_version_id,
+        chunk_set_id=chunk_set_id,
+        publication_id=publication_id,
+        index_version_id=index_version_id,
+        fusion_score=0.5,
+        fusion_rank=1,
+        reliability_score=0.9,
+        component_ranks=(
+            ComponentRank(
+                data_plane=RetrievalDataPlane.LEXICAL,
+                rank=1,
+                raw_score=1.0,
+            ),
+        ),
+        excerpt_hash=excerpt_hash,
+        text_preview=statement,
+    )
+    packet = EvidencePacket(
+        packet_id=evidence_packet_id(
+            run_id=run_id,
+            plan_hash=plan.plan_hash,
+            cutoff_hash=cutoff_hash,
+            items=(item,),
+        ),
+        run_id=run_id,
+        query_id=query.query_id,
+        plan_hash=plan.plan_hash,
+        cutoff=cutoff,
+        items=(item,),
+        coverage=(
+            CoverageCell(
+                requirement_id="primary_document_evidence",
+                status=CoverageStatus.SATISFIED,
+                detail="resolved",
+            ),
+        ),
+        recorded_at=recorded_at,
+    )
+    replay = RetrievalReplayRecord(
+        run_id=run_id,
+        query_hash=research_query_hash(query),
+        plan_hash=plan.plan_hash,
+        cutoff_hash=cutoff_hash,
+        fusion_configuration_hash="7" * 64,
+        rerank_configuration_hash="8" * 64,
+        context_policy_hash="9" * 64,
+        component_versions=("fusion:test_v1",),
+        packet_id=packet.packet_id,
+        outcome=RetrievalOutcome.PACKET,
+        code_version="test-v1",
+    )
+    snapshot_hash = retrieval_snapshot_hash(
+        query=query,
+        plan=plan,
+        replay=replay,
+        candidate_batches=(),
+        unavailable_planes=(),
+        result=packet,
+    )
+    snapshot = RetrievalExecutionSnapshot(
+        query=query,
+        plan=plan,
+        replay=replay,
+        candidate_batches=(),
+        unavailable_planes=(),
+        result=packet,
+        snapshot_hash=snapshot_hash,
+    )
+    content_hash = "e" * 64
+    artifact_id = f"sha256:{content_hash}"
+    source_element_ids = ("element:" + ("f" * 64),)
+    chunk_set_recorded_at = recorded_at - timedelta(minutes=2)
+    publication_recorded_at = recorded_at - timedelta(minutes=1)
+    material_id = citation_source_material_id(
+        chunk_id=chunk_id,
+        chunk_text_hash=excerpt_hash,
+        source_element_ids=source_element_ids,
+        page_numbers=(1,),
+        document_version_id=document_version_id,
+        chunk_set_id=chunk_set_id,
+        chunk_set_content_hash=content_hash,
+        chunk_set_artifact_id=artifact_id,
+        chunk_set_artifact_digest=content_hash,
+        chunk_set_recorded_at=chunk_set_recorded_at,
+        publication_id=publication_id,
+        index_version_id=index_version_id,
+        publication_recorded_at=publication_recorded_at,
+    )
+    return snapshot, CitationSourceMaterial(
+        material_id=material_id,
+        chunk_id=chunk_id,
+        chunk_text_hash=excerpt_hash,
+        source_element_ids=source_element_ids,
+        page_numbers=(1,),
+        document_version_id=document_version_id,
+        chunk_set_id=chunk_set_id,
+        chunk_set_content_hash=content_hash,
+        chunk_set_artifact_id=artifact_id,
+        chunk_set_artifact_digest=content_hash,
+        chunk_set_recorded_at=chunk_set_recorded_at,
+        publication_id=publication_id,
+        index_version_id=index_version_id,
+        publication_recorded_at=publication_recorded_at,
+    )
+
+
 def test_frozen_retrieval_snapshot_round_trips_with_workspace_isolation(
     postgres_database: PostgresDatabase,
 ) -> None:
@@ -1298,6 +1478,8 @@ def test_research_artifact_tables_install_append_only_triggers(
                   'calculation_manifests',
                   'report_numerical_validations',
                   'report_numerical_calculations',
+                  'report_citation_validations',
+                  'report_citation_dependencies',
                   'report_lineage_validations',
                   'report_lineage_sentences'
               )
@@ -1329,6 +1511,22 @@ def test_research_artifact_tables_install_append_only_triggers(
         (
             "report_numerical_calculations",
             "report_numerical_calculations_reject_truncate",
+        ),
+        (
+            "report_citation_validations",
+            "report_citation_validations_are_append_only",
+        ),
+        (
+            "report_citation_validations",
+            "report_citation_validations_reject_truncate",
+        ),
+        (
+            "report_citation_dependencies",
+            "report_citation_dependencies_are_append_only",
+        ),
+        (
+            "report_citation_dependencies",
+            "report_citation_dependencies_reject_truncate",
         ),
         (
             "report_lineage_validations",
@@ -1363,6 +1561,90 @@ def test_exact_replay_returns_typed_stored_result_with_workspace_isolation(
 
     other_workspace = context.model_copy(update={"workspace_id": uuid4()})
     assert repository.replay_exact(context=other_workspace, run_id=result.run_id) is None
+
+
+def test_citation_validation_is_replayable_append_only_and_workspace_isolated(
+    postgres_database: PostgresDatabase,
+) -> None:
+    context = _context()
+    snapshot, source = _citation_snapshot(context=context)
+    packet = snapshot.result
+    assert isinstance(packet, EvidencePacket)
+    item = packet.items[0]
+    repository = RetrievalResearchRepository(postgres_database)
+    repository.save_run(context=context, snapshot=snapshot)
+    statement = item.text_preview
+    finding_id = "finding:" + ("1" * 64)
+    assertion_id = research_assertion_id(
+        run_id=packet.run_id,
+        finding_id=finding_id,
+        statement=statement,
+        supporting_chunk_ids=(item.chunk_id,),
+    )
+    assertion = ResearchAssertion(
+        assertion_id=assertion_id,
+        run_id=packet.run_id,
+        finding_id=finding_id,
+        statement=statement,
+        subject_ids=snapshot.query.subject_ids,
+        supporting_chunk_ids=(item.chunk_id,),
+        confidence=0.9,
+    )
+    citation = CitationBinding(
+        citation_id=citation_binding_id(
+            assertion_id=assertion_id,
+            chunk_id=item.chunk_id,
+            role=CitationRole.DIRECT_SUPPORT,
+            excerpt_hash=item.excerpt_hash,
+        ),
+        assertion_id=assertion_id,
+        chunk_id=item.chunk_id,
+        role=CitationRole.DIRECT_SUPPORT,
+        excerpt_hash=item.excerpt_hash,
+        locator=f"chunk:{item.chunk_id}:fusion_rank:{item.fusion_rank}",
+    )
+    report = ReportGate().draft(
+        context=context,
+        run_id=packet.run_id,
+        title="Citation report",
+        assertions=(assertion,),
+        citations=(citation,),
+        prose=statement,
+        now=packet.recorded_at,
+    )
+    repository.save_report(context=context, report=report)
+    validation = CitationDependencyValidator().validate(
+        report=report,
+        snapshot=snapshot,
+        sources=(source,),
+        validated_at=packet.recorded_at,
+    )
+
+    repository.save_citation_validation(context=context, validation=validation)
+    repository.save_citation_validation(context=context, validation=validation)
+
+    assert (
+        repository.get_citation_validation(context=context, report_id=report.report_id)
+        == validation
+    )
+    other_workspace = context.model_copy(update={"workspace_id": uuid4()})
+    assert (
+        repository.get_citation_validation(
+            context=other_workspace,
+            report_id=report.report_id,
+        )
+        is None
+    )
+    with pytest.raises(CitationValidationIntegrityError, match="not stored"):
+        repository.save_citation_validation(
+            context=other_workspace,
+            validation=validation,
+        )
+    conflicting = validation.model_copy(
+        update={"validated_at": validation.validated_at + timedelta(seconds=1)}
+    )
+    with pytest.raises(CitationValidationConflictError, match="different immutable"):
+        repository.save_citation_validation(context=context, validation=conflicting)
 
 
 def test_numerical_validation_is_atomic_replayable_and_workspace_isolated(
@@ -1488,11 +1770,10 @@ def test_numerical_validation_is_atomic_replayable_and_workspace_isolated(
     workflow_checkpoint = WorkflowCheckpoint(
         workflow_id=workflow_id,
         query_id=snapshot.result.query_id,
-        step=WorkflowStep.LINEAGE_VALIDATED,
+        step=WorkflowStep.NUMERICALLY_VALIDATED,
         run_id=snapshot.result.run_id,
         report_id=report.report_id,
         numerical_validation_id=validation.validation_id,
-        lineage_validation_id=lineage.validation_id,
         updated_at=snapshot.result.recorded_at,
     )
     workflow_store = PostgresWorkflowStore(
@@ -1505,14 +1786,13 @@ def test_numerical_validation_is_atomic_replayable_and_workspace_isolated(
             title=report.title,
             report=report,
             numerical_validation=validation,
-            lineage_validation=lineage,
         )
     )
     loaded_workflow = workflow_store.get(workflow_id)
     assert loaded_workflow is not None
     assert loaded_workflow.checkpoint == workflow_checkpoint
     assert loaded_workflow.numerical_validation == validation
-    assert loaded_workflow.lineage_validation == lineage
+    assert loaded_workflow.lineage_validation is None
     repository.save_numerical_validation(
         context=context,
         validation=validation,
