@@ -10,6 +10,7 @@ enum RuntimePresentationCopy {
 
 struct CommandCenterView: View {
     @Bindable var store: CommandCenterStore
+    @Bindable var overviewStore: WorkspaceOverviewStore
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -18,20 +19,20 @@ struct CommandCenterView: View {
             statusContent
         }
         .task {
-            if store.state == .idle {
-                await store.reload()
+            if store.state == .idle || overviewStore.state == .idle {
+                await reloadAll()
             }
         }
         .toolbar {
             ToolbarItem {
                 Button {
-                    Task { await store.reload() }
+                    Task { await reloadAll() }
                 } label: {
-                    Label("Refresh Runtime Status", systemImage: "arrow.clockwise")
+                    Label("Refresh Command Center", systemImage: "arrow.clockwise")
                 }
                 .keyboardShortcut("r", modifiers: .command)
                 .disabled(isRefreshing)
-                .help("Refresh local runtime status (⌘R)")
+                .help("Refresh workspace evidence and local runtime status (⌘R)")
                 .accessibilityIdentifier(RuntimeAccessibility.refresh)
             }
         }
@@ -74,6 +75,8 @@ struct CommandCenterView: View {
 
         case let .loaded(status, isRefreshing, refreshFailure):
             List {
+                workspaceActivitySections
+
                 if let refreshFailure {
                     Section {
                         Label {
@@ -91,7 +94,7 @@ struct CommandCenterView: View {
                         .accessibilityIdentifier(RuntimeAccessibility.staleStatus)
 
                         Button("Retry Status Check") {
-                            Task { await store.reload() }
+                            Task { await reloadAll() }
                         }
                         .accessibilityIdentifier(RuntimeAccessibility.retry)
                     }
@@ -144,7 +147,7 @@ struct CommandCenterView: View {
                 Text("Retry after restoring the local engine. No remote fallback will be used.")
             } actions: {
                 Button("Retry") {
-                    Task { await store.reload() }
+                    Task { await reloadAll() }
                 }
                 .keyboardShortcut(.defaultAction)
                 .accessibilityIdentifier(RuntimeAccessibility.retry)
@@ -159,6 +162,10 @@ struct CommandCenterView: View {
     }
 
     private var isRefreshing: Bool {
+        statusIsRefreshing || overviewIsRefreshing
+    }
+
+    private var statusIsRefreshing: Bool {
         switch store.state {
         case .loading:
             true
@@ -167,5 +174,121 @@ struct CommandCenterView: View {
         case .idle, .failed:
             false
         }
+    }
+
+    private var overviewIsRefreshing: Bool {
+        switch overviewStore.state {
+        case .loading:
+            true
+        case let .loaded(_, isRefreshing, _):
+            isRefreshing
+        case .idle, .failed:
+            false
+        }
+    }
+
+    @ViewBuilder
+    private var workspaceActivitySections: some View {
+        switch overviewStore.state {
+        case .idle, .loading:
+            Section {
+                ProgressView("Loading workspace evidence…")
+                    .accessibilityIdentifier(WorkspaceActivityAccessibility.loading)
+            } header: {
+                workspaceActivityHeader
+            }
+
+        case let .failed(failure):
+            Section {
+                Label {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(failure.title)
+                            .font(.body.weight(.medium))
+                        Text(failure.message)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle")
+                        .foregroundStyle(.orange)
+                }
+                .accessibilityIdentifier(WorkspaceActivityAccessibility.failure)
+
+                Button("Retry Workspace Evidence") {
+                    Task { await overviewStore.reload() }
+                }
+                .accessibilityIdentifier(WorkspaceActivityAccessibility.retry)
+            } header: {
+                workspaceActivityHeader
+            }
+
+        case let .loaded(overview, isRefreshing, refreshFailure):
+            Section {
+                if let refreshFailure {
+                    Label {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Showing the last successful workspace evidence")
+                                .font(.body.weight(.medium))
+                            Text(refreshFailure.message)
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                        }
+                    } icon: {
+                        Image(systemName: "clock.badge.exclamationmark")
+                            .foregroundStyle(.orange)
+                    }
+                    .accessibilityIdentifier(WorkspaceActivityAccessibility.stale)
+                }
+
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: 190), spacing: 12)],
+                    alignment: .leading,
+                    spacing: 12
+                ) {
+                    ForEach(
+                        WorkspaceOverviewCardPresentation.cards(for: overview),
+                        id: \.accessibilityIdentifier
+                    ) { card in
+                        WorkspaceOverviewCard(presentation: card)
+                    }
+                }
+                .padding(.vertical, 4)
+
+                HStack {
+                    Text(
+                        "Generated \(overview.generatedAt.formatted(date: .abbreviated, time: .standard))"
+                    )
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier(WorkspaceActivityAccessibility.generatedAt)
+                    Spacer()
+                    if isRefreshing {
+                        ProgressView()
+                            .controlSize(.small)
+                            .accessibilityLabel("Refreshing workspace evidence")
+                    }
+                }
+            } header: {
+                workspaceActivityHeader
+            }
+        }
+    }
+
+    private var workspaceActivityHeader: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(WorkspaceActivityPresentation.title)
+                .font(.headline)
+            Text(WorkspaceActivityPresentation.boundary)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .textCase(nil)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier(WorkspaceActivityAccessibility.section)
+    }
+
+    private func reloadAll() async {
+        async let statusReload: Void = store.reload()
+        async let overviewReload: Void = overviewStore.reload()
+        _ = await (statusReload, overviewReload)
     }
 }

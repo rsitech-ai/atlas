@@ -48,12 +48,18 @@
       "requirement": "Command Center reports workflows, source health, freshness, models, resources, alerts, and regressions.",
       "status": "not_proven",
       "evidence_refs": [
-        "docs/acceptance-matrix.md"
+        "docs/acceptance-matrix.md",
+        "docs/verification/2026-08-03-command-center-overview.md"
       ],
-      "automated_evidence": [],
-      "runtime_evidence": [],
+      "automated_evidence": [
+        "Strict Python and Swift contracts reject unknown fields, inconsistent disjoint counts, false truncation, non-UTC timestamps, and invented regression evidence; focused API and PostgreSQL tests cover workspace isolation and bounded newest-first reads.",
+        "Swift client and store tests cover exact request identity, response identity binding, cancellation, bounded responses, stale-state preservation, and latest-request-wins refresh; presentation tests cover bounded-count copy and stable accessibility semantics."
+      ],
+      "runtime_evidence": [
+        "A 2026-08-03 debug app run used authenticated owner-private UDS IPC, received workspace overview HTTP 200, and rendered workflows, source health and freshness, alerts, explicit regression unavailability, models, and resources in the compact dark-mode Command Center."
+      ],
       "artifact_evidence": [],
-      "next_action": "Implement or audit criterion 3, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "next_action": "Add a durable governed production regression-run authority, exercise populated/stale/error states through literal keyboard and VoiceOver interaction across the appearance and size matrix, then repeat against the exact signed distribution artifact.",
       "owner_gate": null
     },
     {
