@@ -779,12 +779,19 @@
       "requirement": "Report writing cannot silently introduce material unsupported claims.",
       "status": "not_proven",
       "evidence_refs": [
-        "docs/acceptance-matrix.md"
+        "docs/acceptance-matrix.md",
+        "packages/research/tests/test_report_lineage.py",
+        "packages/research/tests/test_workflow.py",
+        "services/engine/tests/test_evidence_research_report_e2e.py",
+        "docs/verification/2026-08-03-report-lineage-audit.md"
       ],
-      "automated_evidence": [],
+      "automated_evidence": [
+        "The deterministic realization gate accepts exact approved assertion spans and rejects prose-only material additions, gaps, stale text hashes, missing direct-support citations, and incomplete numerical-span dependencies.",
+        "A durable lineage_validated workflow checkpoint and database constraints prevent awaiting_human/completed states without the exact stored sentence-lineage and numerical-validation identities."
+      ],
       "runtime_evidence": [],
       "artifact_evidence": [],
-      "next_action": "Implement or audit criterion 51, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "next_action": "Add deterministic citation locator/artifact/subject/time replay, then qualify semantic claim extraction and entailment against owner-sealed human labels without allowing model output to override deterministic failures; prove native edit/revalidation and signed-artifact behavior.",
       "owner_gate": null
     },
     {
@@ -906,15 +913,18 @@
       "evidence_refs": [
         "docs/acceptance-matrix.md",
         "packages/research/tests/test_numerical_reports.py",
-        "docs/verification/2026-08-03-numerical-integrity-audit.md"
+        "packages/research/tests/test_report_lineage.py",
+        "docs/verification/2026-08-03-numerical-integrity-audit.md",
+        "docs/verification/2026-08-03-report-lineage-audit.md"
       ],
       "automated_evidence": [
         "Numerical validation binds the complete report section content hash; changing a displayed number invalidates the prior span/value binding and fails closed.",
-        "Only a stored exact numerical-validation ID can enter awaiting_human/completed workflow states; legacy pre-gate attempts are reopened at drafted for revalidation rather than grandfathered."
+        "Sentence lineage binds exact text hashes and report content; edited prose invalidates frozen spans and fails before review.",
+        "Only stored exact numerical- and lineage-validation IDs can enter awaiting_human/completed workflow states; legacy pre-gate attempts reopen at the latest proven checkpoint rather than being grandfathered."
       ],
       "runtime_evidence": [],
       "artifact_evidence": [],
-      "next_action": "Wire report-editor mutations to invalidate dependent citation, contradiction, and semantic validations as well as the implemented numerical gate, then prove targeted revalidation in the native editor.",
+      "next_action": "Wire native report-editor mutations to visible invalidation and targeted revalidation of numerical, citation, contradiction, temporal, and semantic dependencies, then prove restart-safe edit/review behavior.",
       "owner_gate": null
     },
     {
@@ -922,12 +932,19 @@
       "requirement": "Every published sentence has complete lineage.",
       "status": "not_proven",
       "evidence_refs": [
-        "docs/acceptance-matrix.md"
+        "docs/acceptance-matrix.md",
+        "packages/contracts/src/rsi_atlas_contracts/report_lineage.py",
+        "packages/research/tests/test_report_lineage.py",
+        "packages/storage/tests/test_postgres_integration.py",
+        "docs/verification/2026-08-03-report-lineage-audit.md"
       ],
-      "automated_evidence": [],
+      "automated_evidence": [
+        "Each exact rendered span is content-addressed to its character range, text hash, approved assertions, direct-support citations, and contained numerical bindings; the report and numerical dependency hashes are replayed exactly.",
+        "Append-only PostgreSQL integration proves ordered relationship replay, conflict rejection, workspace isolation, and mandatory lineage evidence before human review."
+      ],
       "runtime_evidence": [],
       "artifact_evidence": [],
-      "next_action": "Implement or audit criterion 60, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "next_action": "Extend lineage beyond the exact extractive baseline to validated paraphrase/transitions, contradiction and temporal dependencies, native inspection/edit invalidation, strict-offline runtime proof, and the signed release artifact.",
       "owner_gate": null
     },
     {

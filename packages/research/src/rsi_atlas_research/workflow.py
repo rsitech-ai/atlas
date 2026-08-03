@@ -13,6 +13,7 @@ from pydantic import Field
 from rsi_atlas_contracts import (
     EvidencePacket,
     ReportDraft,
+    ReportLineageValidation,
     ReportNumericalValidation,
     ResearchQuery,
     RetrievalAbstention,
@@ -30,6 +31,7 @@ class WorkflowStep(StrEnum):
     SPECIALIST_DONE = "specialist_done"
     DRAFTED = "drafted"
     NUMERICALLY_VALIDATED = "numerically_validated"
+    LINEAGE_VALIDATED = "lineage_validated"
     AWAITING_HUMAN = "awaiting_human"
     COMPLETED = "completed"
     ABORTED = "aborted"
@@ -41,6 +43,7 @@ _LINEAR: tuple[WorkflowStep, ...] = (
     WorkflowStep.SPECIALIST_DONE,
     WorkflowStep.DRAFTED,
     WorkflowStep.NUMERICALLY_VALIDATED,
+    WorkflowStep.LINEAGE_VALIDATED,
     WorkflowStep.AWAITING_HUMAN,
     WorkflowStep.COMPLETED,
 )
@@ -59,6 +62,10 @@ class WorkflowCheckpoint(DocumentContractModel):
         default=None,
         pattern=r"^report-numerical-validation:[0-9a-f]{64}$",
     )
+    lineage_validation_id: str | None = Field(
+        default=None,
+        pattern=r"^report-lineage-validation:[0-9a-f]{64}$",
+    )
     detail: str = Field(default="", max_length=512)
     updated_at: datetime
 
@@ -76,6 +83,7 @@ class WorkflowAttempt(DocumentContractModel):
     finding: SpecialistFinding | None = None
     report: ReportDraft | None = None
     numerical_validation: ReportNumericalValidation | None = None
+    lineage_validation: ReportLineageValidation | None = None
 
 
 def workflow_id_for_query(*, query_id: UUID, seed: str = "research_linear_v1") -> UUID:
@@ -109,6 +117,9 @@ class InMemoryWorkflowStore:
                     "report": attempt.report or existing.report,
                     "numerical_validation": (
                         attempt.numerical_validation or existing.numerical_validation
+                    ),
+                    "lineage_validation": (
+                        attempt.lineage_validation or existing.lineage_validation
                     ),
                     "title": attempt.title or existing.title,
                 }
@@ -161,6 +172,12 @@ class PostgresWorkflowStore:
                 if attempt.numerical_validation
                 else None
             ),
+            lineage_validation_id=checkpoint.lineage_validation_id,
+            lineage_validation_payload=(
+                attempt.lineage_validation.model_dump(mode="json")
+                if attempt.lineage_validation
+                else None
+            ),
         )
 
     def get(self, workflow_id: UUID) -> WorkflowAttempt | None:
@@ -189,6 +206,8 @@ def _attempt_from_row(row: dict[str, object]) -> WorkflowAttempt:
     checkpoint = WorkflowCheckpoint.model_validate_json(dumps(row["checkpoint"]))
     if checkpoint.numerical_validation_id != row.get("numerical_validation_id"):
         raise ValueError("workflow numerical validation metadata mismatch")
+    if checkpoint.lineage_validation_id != row.get("lineage_validation_id"):
+        raise ValueError("workflow lineage validation metadata mismatch")
     query = (
         ResearchQuery.model_validate_json(dumps(row["query_payload"]))
         if row.get("query_payload") is not None
@@ -221,6 +240,19 @@ def _attempt_from_row(row: dict[str, object]) -> WorkflowAttempt:
         or numerical_validation.report_id != checkpoint.report_id
     ):
         raise ValueError("workflow numerical validation payload mismatch")
+    lineage_validation = (
+        ReportLineageValidation.model_validate_json(dumps(row["lineage_validation_payload"]))
+        if row.get("lineage_validation_payload") is not None
+        else None
+    )
+    if (checkpoint.lineage_validation_id is None) != (lineage_validation is None):
+        raise ValueError("workflow lineage validation payload is incomplete")
+    if lineage_validation is not None and (
+        lineage_validation.validation_id != checkpoint.lineage_validation_id
+        or lineage_validation.report_id != checkpoint.report_id
+        or lineage_validation.numerical_validation_id != checkpoint.numerical_validation_id
+    ):
+        raise ValueError("workflow lineage validation payload mismatch")
     return WorkflowAttempt(
         checkpoint=checkpoint,
         title=str(row.get("title") or ""),
@@ -229,6 +261,7 @@ def _attempt_from_row(row: dict[str, object]) -> WorkflowAttempt:
         finding=finding,
         report=report,
         numerical_validation=numerical_validation,
+        lineage_validation=lineage_validation,
     )
 
 
@@ -299,6 +332,7 @@ class ResearchWorkflow:
 
         if checkpoint.step is WorkflowStep.COMPLETED:
             self._require_numerical_validation(wf_id, checkpoint)
+            self._require_lineage_validation(wf_id, checkpoint)
             return checkpoint
         if checkpoint.step is WorkflowStep.ABORTED:
             raise RuntimeError("workflow aborted")
@@ -386,7 +420,30 @@ class ResearchWorkflow:
                 report=report,
                 numerical_validation=validation,
             )
-            if self._should_interrupt(WorkflowStep.NUMERICALLY_VALIDATED):
+        if checkpoint.step is WorkflowStep.NUMERICALLY_VALIDATED:
+            report = self._require_report(wf_id, checkpoint)
+            numerical = self._require_numerical_validation(wf_id, checkpoint)
+            lineage = self._orchestrator.validate_report_lineage(
+                report=report,
+                numerical=numerical,
+                now=recorded,
+            )
+            checkpoint = checkpoint.model_copy(
+                update={
+                    "step": WorkflowStep.LINEAGE_VALIDATED,
+                    "lineage_validation_id": lineage.validation_id,
+                    "updated_at": recorded,
+                }
+            )
+            self._persist(
+                checkpoint,
+                query=query,
+                title=title,
+                report=report,
+                numerical_validation=numerical,
+                lineage_validation=lineage,
+            )
+            if self._should_interrupt(WorkflowStep.LINEAGE_VALIDATED):
                 checkpoint = checkpoint.model_copy(
                     update={"step": WorkflowStep.AWAITING_HUMAN, "updated_at": recorded}
                 )
@@ -395,7 +452,8 @@ class ResearchWorkflow:
                     query=query,
                     title=title,
                     report=report,
-                    numerical_validation=validation,
+                    numerical_validation=numerical,
+                    lineage_validation=lineage,
                 )
                 raise WorkflowInterrupted(checkpoint)
 
@@ -406,6 +464,7 @@ class ResearchWorkflow:
                 raise RuntimeError("review decision report_id mismatch")
             report = self._require_report(wf_id, checkpoint)
             validation = self._require_numerical_validation(wf_id, checkpoint)
+            lineage = self._require_lineage_validation(wf_id, checkpoint)
             self._orchestrator.review_report(
                 query=query,
                 report=report,
@@ -423,11 +482,13 @@ class ResearchWorkflow:
                 title=title,
                 report=report,
                 numerical_validation=validation,
+                lineage_validation=lineage,
             )
             return checkpoint
 
-        if checkpoint.step is WorkflowStep.NUMERICALLY_VALIDATED:
+        if checkpoint.step is WorkflowStep.LINEAGE_VALIDATED:
             validation = self._require_numerical_validation(wf_id, checkpoint)
+            lineage = self._require_lineage_validation(wf_id, checkpoint)
             checkpoint = checkpoint.model_copy(
                 update={"step": WorkflowStep.AWAITING_HUMAN, "updated_at": recorded}
             )
@@ -436,6 +497,7 @@ class ResearchWorkflow:
                 query=query,
                 title=title,
                 numerical_validation=validation,
+                lineage_validation=lineage,
             )
             raise WorkflowInterrupted(checkpoint)
 
@@ -457,6 +519,7 @@ class ResearchWorkflow:
         finding: SpecialistFinding | None = None,
         report: ReportDraft | None = None,
         numerical_validation: ReportNumericalValidation | None = None,
+        lineage_validation: ReportLineageValidation | None = None,
     ) -> None:
         self._store.save(
             WorkflowAttempt(
@@ -467,6 +530,7 @@ class ResearchWorkflow:
                 finding=finding,
                 report=report,
                 numerical_validation=numerical_validation,
+                lineage_validation=lineage_validation,
             )
         )
 
@@ -526,6 +590,22 @@ class ResearchWorkflow:
         ):
             raise RuntimeError("missing numerical validation for resume")
         return attempt.numerical_validation
+
+    def _require_lineage_validation(
+        self, workflow_id: UUID, checkpoint: WorkflowCheckpoint
+    ) -> ReportLineageValidation:
+        attempt = self._store.get(workflow_id)
+        if (
+            checkpoint.lineage_validation_id is None
+            or attempt is None
+            or attempt.lineage_validation is None
+            or attempt.lineage_validation.validation_id != checkpoint.lineage_validation_id
+            or attempt.lineage_validation.report_id != checkpoint.report_id
+            or attempt.lineage_validation.numerical_validation_id
+            != checkpoint.numerical_validation_id
+        ):
+            raise RuntimeError("missing report lineage validation for resume")
+        return attempt.lineage_validation
 
 
 def checkpoint_fingerprint(checkpoint: WorkflowCheckpoint) -> str:

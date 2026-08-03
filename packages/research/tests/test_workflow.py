@@ -18,6 +18,7 @@ from rsi_atlas_contracts import (
     FusedEvidenceItem,
     QueryFamily,
     ReportDraft,
+    ReportLineageValidation,
     ReportNumericalValidation,
     ReportPublicationOutcome,
     ReportSection,
@@ -38,7 +39,12 @@ from rsi_atlas_contracts import (
     specialist_finding_id,
     specialist_task_id,
 )
-from rsi_atlas_research import DeterministicCalculator, ReportNumericalValidator
+from rsi_atlas_research import (
+    DeterministicCalculator,
+    ReportLineageValidator,
+    ReportNumericalValidator,
+    bind_exact_assertion_sentences,
+)
 from rsi_atlas_research.workflow import (
     InMemoryWorkflowStore,
     ResearchWorkflow,
@@ -99,6 +105,7 @@ class _AbstainOrchestrator:
 class _HappyOrchestrator:
     def __init__(self) -> None:
         self.validated_report_ids: list[str] = []
+        self.lineage_validated_report_ids: list[str] = []
 
     def retrieve(self, *, query: ResearchQuery, now: datetime | None = None) -> EvidencePacket:
         stamped = now or NOW
@@ -286,6 +293,21 @@ class _HappyOrchestrator:
             validated_at=now or NOW,
         )
 
+    def validate_report_lineage(
+        self,
+        *,
+        report: ReportDraft,
+        numerical: ReportNumericalValidation,
+        now: datetime | None = None,
+    ) -> ReportLineageValidation:
+        self.lineage_validated_report_ids.append(report.report_id)
+        return ReportLineageValidator().validate(
+            report=report,
+            numerical=numerical,
+            bindings=bind_exact_assertion_sentences(report=report, numerical=numerical),
+            validated_at=now or NOW,
+        )
+
 
 class _FailingNumericalOrchestrator(_HappyOrchestrator):
     def validate_report_numbers(
@@ -296,6 +318,18 @@ class _FailingNumericalOrchestrator(_HappyOrchestrator):
     ) -> ReportNumericalValidation:
         del report, now
         raise RuntimeError("injected numerical validation failure")
+
+
+class _FailingLineageOrchestrator(_HappyOrchestrator):
+    def validate_report_lineage(
+        self,
+        *,
+        report: ReportDraft,
+        numerical: ReportNumericalValidation,
+        now: datetime | None = None,
+    ) -> ReportLineageValidation:
+        del report, numerical, now
+        raise RuntimeError("injected report lineage failure")
 
 
 def _query() -> ResearchQuery:
@@ -361,12 +395,16 @@ def test_workflow_interrupt_resume_complete() -> None:
         assert error.checkpoint.step is WorkflowStep.AWAITING_HUMAN
         assert error.checkpoint.report_id is not None
         assert error.checkpoint.numerical_validation_id is not None
+        assert error.checkpoint.lineage_validation_id is not None
         report_id = error.checkpoint.report_id
         attempt = store.get(error.checkpoint.workflow_id)
         assert attempt is not None
         assert attempt.numerical_validation is not None
         assert attempt.numerical_validation.report_id == report_id
+        assert attempt.lineage_validation is not None
+        assert attempt.lineage_validation.report_id == report_id
         assert orchestrator.validated_report_ids == [report_id]
+        assert orchestrator.lineage_validated_report_ids == [report_id]
 
     # Simulate process restart: new workflow instance, same durable store.
     resumed = ResearchWorkflow(
@@ -406,3 +444,27 @@ def test_numerical_failure_cannot_reach_human_review() -> None:
     assert attempt.checkpoint.step is WorkflowStep.DRAFTED
     assert attempt.checkpoint.numerical_validation_id is None
     assert attempt.numerical_validation is None
+
+
+def test_lineage_failure_cannot_reach_human_review() -> None:
+    store = InMemoryWorkflowStore()
+    workflow = ResearchWorkflow(
+        orchestrator=_FailingLineageOrchestrator(),  # type: ignore[arg-type]
+        store=store,
+        interrupt_after=WorkflowStep.DRAFTED,
+    )
+    query = _query()
+
+    try:
+        workflow.start(query=query, title="Fees", now=NOW)
+        raise AssertionError("expected report lineage validation failure")
+    except RuntimeError as error:
+        assert str(error) == "injected report lineage failure"
+
+    attempt = store.get(workflow_id_for_query(query_id=query.query_id))
+    assert attempt is not None
+    assert attempt.checkpoint.step is WorkflowStep.NUMERICALLY_VALIDATED
+    assert attempt.checkpoint.numerical_validation_id is not None
+    assert attempt.numerical_validation is not None
+    assert attempt.checkpoint.lineage_validation_id is None
+    assert attempt.lineage_validation is None

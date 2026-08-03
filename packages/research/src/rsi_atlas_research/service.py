@@ -10,6 +10,7 @@ from rsi_atlas_contracts import (
     CalculationManifest,
     EvidencePacket,
     ReportDraft,
+    ReportLineageValidation,
     ReportNumberBinding,
     ReportNumericalValidation,
     ResearchQuery,
@@ -32,6 +33,10 @@ from rsi_atlas_research.numerical_reports import (
     bind_cited_source_numbers,
 )
 from rsi_atlas_research.planner import validate_retrieval_plan
+from rsi_atlas_research.report_lineage import (
+    ReportLineageValidator,
+    bind_exact_assertion_sentences,
+)
 from rsi_atlas_research.reports import ReportGate, ReportGateError
 from rsi_atlas_research.specialists import ExtractiveSpecialist
 
@@ -62,6 +67,20 @@ class ResearchStore(Protocol):
         report_id: str,
     ) -> tuple[ReportNumericalValidation, tuple[CalculationManifest, ...]] | None: ...
 
+    def save_lineage_validation(
+        self,
+        *,
+        context: object,
+        validation: ReportLineageValidation,
+    ) -> None: ...
+
+    def get_lineage_validation(
+        self,
+        *,
+        context: object,
+        report_id: str,
+    ) -> ReportLineageValidation | None: ...
+
 
 class ResearchOrchestrator:
     """Development research pipeline over hybrid retrieval."""
@@ -72,10 +91,12 @@ class ResearchOrchestrator:
         retrieval: HybridRetrievalService,
         store: ResearchStore | None = None,
         numerical_validator: ReportNumericalValidator | None = None,
+        lineage_validator: ReportLineageValidator | None = None,
     ) -> None:
         self._retrieval = retrieval
         self._store = store
         self._numerical_validator = numerical_validator
+        self._lineage_validator = lineage_validator
         self._specialist = DocumentEvidenceSpecialist()
         self._specialists: dict[SpecialistType, ExtractiveSpecialist] = {
             kind: ExtractiveSpecialist(kind)
@@ -223,8 +244,12 @@ class ResearchOrchestrator:
             or report.context.workspace_id != query.context.workspace_id
         ):
             raise ReportGateError("report context does not match review context")
-        if self._store is None or self._numerical_validator is None:
-            raise ReportGateError("report review requires durable numerical validation")
+        if (
+            self._store is None
+            or self._numerical_validator is None
+            or self._lineage_validator is None
+        ):
+            raise ReportGateError("report review requires durable validation")
         stored = self._store.get_numerical_validation(
             context=query.context,
             report_id=report.report_id,
@@ -236,6 +261,17 @@ class ResearchOrchestrator:
             report=report,
             validation=validation,
             calculations=calculations,
+        )
+        lineage = self._store.get_lineage_validation(
+            context=query.context,
+            report_id=report.report_id,
+        )
+        if lineage is None:
+            raise ReportGateError("report review requires durable report lineage validation")
+        self._lineage_validator.revalidate(
+            report=report,
+            numerical=validation,
+            validation=lineage,
         )
         decision = self._reports.review(
             context=query.context,
@@ -269,5 +305,27 @@ class ResearchOrchestrator:
                 context=report.context,
                 validation=validation,
                 calculations=calculations,
+            )
+        return validation
+
+    def validate_report_lineage(
+        self,
+        *,
+        report: ReportDraft,
+        numerical: ReportNumericalValidation,
+        now: datetime | None = None,
+    ) -> ReportLineageValidation:
+        if self._lineage_validator is None:
+            raise RuntimeError("report lineage validator is unavailable")
+        validation = self._lineage_validator.validate(
+            report=report,
+            numerical=numerical,
+            bindings=bind_exact_assertion_sentences(report=report, numerical=numerical),
+            validated_at=now or datetime.now(UTC),
+        )
+        if self._store is not None:
+            self._store.save_lineage_validation(
+                context=report.context,
+                validation=validation,
             )
         return validation

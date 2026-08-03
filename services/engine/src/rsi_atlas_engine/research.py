@@ -29,6 +29,7 @@ from rsi_atlas_research import (
     AUTOMATED_DEVELOPMENT_QUALIFICATION_HASH,
     DeterministicCalculator,
     PostgresWorkflowStore,
+    ReportLineageValidator,
     ReportNumericalValidator,
     ResearchOrchestrator,
     ResearchWorkflow,
@@ -151,6 +152,7 @@ class ResearchServices:
                     qualification_hash=AUTOMATED_DEVELOPMENT_QUALIFICATION_HASH
                 )
             ),
+            lineage_validator=ReportLineageValidator(),
         )
         return cls(
             orchestrator=orchestrator,

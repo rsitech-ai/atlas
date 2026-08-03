@@ -300,7 +300,8 @@ public final class ResearchCanvasStore {
             return .completed
         case .aborted:
             return .failedRecoverably(message: detail.checkpoint.detail)
-        case .planned, .retrieved, .specialistDone, .drafted, .numericallyValidated:
+        case .planned, .retrieved, .specialistDone, .drafted, .numericallyValidated,
+             .lineageValidated:
             return .interrupted
         }
     }

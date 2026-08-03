@@ -30,10 +30,12 @@ from rsi_atlas_research import (
     CalculationError,
     DeterministicCalculator,
     ReportGateError,
+    ReportLineageValidator,
     ReportNumericalValidator,
     ReportNumericalValidatorError,
     ResearchOrchestrator,
     bind_cited_source_numbers,
+    bind_exact_assertion_sentences,
 )
 
 NOW = datetime(2026, 8, 3, 12, 0, tzinfo=UTC)
@@ -266,13 +268,18 @@ def test_revalidation_rejects_a_different_calculator_qualification() -> None:
 
 
 class _ReviewStore:
-    def __init__(self, stored: object | None) -> None:
-        self.stored = stored
+    def __init__(self, numerical: object | None, lineage: object | None = None) -> None:
+        self.numerical = numerical
+        self.lineage = lineage
         self.saved_decisions: list[object] = []
 
     def get_numerical_validation(self, *, context: object, report_id: str) -> object | None:
         del context, report_id
-        return self.stored
+        return self.numerical
+
+    def get_lineage_validation(self, *, context: object, report_id: str) -> object | None:
+        del context, report_id
+        return self.lineage
 
     def save_review(self, *, context: object, decision: object) -> object:
         del context
@@ -290,11 +297,19 @@ def test_direct_review_requires_and_revalidates_durable_numerical_gate() -> None
         calculations=(),
         validated_at=NOW,
     )
-    store = _ReviewStore((validation, ()))
+    lineage_validator = ReportLineageValidator()
+    lineage = lineage_validator.validate(
+        report=report,
+        numerical=validation,
+        bindings=bind_exact_assertion_sentences(report=report, numerical=validation),
+        validated_at=NOW,
+    )
+    store = _ReviewStore((validation, ()), lineage)
     orchestrator = ResearchOrchestrator(  # type: ignore[arg-type]
         retrieval=object(),
         store=store,
         numerical_validator=validator,
+        lineage_validator=lineage_validator,
     )
 
     decision = orchestrator.review_report(
@@ -328,9 +343,25 @@ def test_direct_review_requires_and_revalidates_durable_numerical_gate() -> None
         retrieval=object(),
         store=_ReviewStore(None),
         numerical_validator=validator,
+        lineage_validator=lineage_validator,
     )
     with pytest.raises(ReportGateError, match="requires durable numerical validation"):
         missing.review_report(
+            query=SimpleNamespace(context=CONTEXT),  # type: ignore[arg-type]
+            report=report,
+            action=ReviewAction.APPROVE,
+            rationale="Should remain blocked.",
+            now=NOW,
+        )
+
+    missing_lineage = ResearchOrchestrator(  # type: ignore[arg-type]
+        retrieval=object(),
+        store=_ReviewStore((validation, ())),
+        numerical_validator=validator,
+        lineage_validator=lineage_validator,
+    )
+    with pytest.raises(ReportGateError, match="requires durable report lineage validation"):
+        missing_lineage.review_report(
             query=SimpleNamespace(context=CONTEXT),  # type: ignore[arg-type]
             report=report,
             action=ReviewAction.APPROVE,
