@@ -2,20 +2,18 @@
 
 from __future__ import annotations
 
-import re
 from hashlib import sha256
 from uuid import UUID
 
 from rsi_atlas_contracts import (
+    ArtifactCommandContext,
     EvidenceCandidate,
     EvidenceItemKind,
     RetrievalDataPlane,
     evidence_candidate_id,
+    extract_exact_identifiers,
 )
-from rsi_atlas_contracts.artifact import ArtifactCommandContext
 from rsi_atlas_storage.document_processing_repository import DocumentProcessingRepository
-
-_EVM_ADDRESS = re.compile(r"\b0x[a-fA-F0-9]{40}\b")
 
 
 class HybridCandidateGenerator:
@@ -79,7 +77,7 @@ class HybridCandidateGenerator:
         query_text: str,
         top_k: int = 200,
     ) -> tuple[EvidenceCandidate, ...]:
-        identifiers = _extract_identifiers(query_text)
+        identifiers = tuple(value for _, value in extract_exact_identifiers(query_text))
         if not identifiers:
             return ()
         merged: list[dict[str, object]] = []
@@ -143,17 +141,6 @@ class HybridCandidateGenerator:
             )
             candidates.append(candidate)
         return tuple(candidates)
-
-
-def _extract_identifiers(text: str) -> tuple[str, ...]:
-    values: list[str] = []
-    seen: set[str] = set()
-    for match in _EVM_ADDRESS.finditer(text):
-        value = match.group(0).lower()
-        if value not in seen:
-            seen.add(value)
-            values.append(value)
-    return tuple(values)
 
 
 def vector_literal(vector: tuple[float, ...]) -> str:

@@ -115,6 +115,7 @@ from rsi_atlas_contracts.evaluation import (
     experiment_id,
     promotion_decision_id,
 )
+from rsi_atlas_contracts.identifiers import extract_exact_identifiers
 from rsi_atlas_contracts.indexing import (
     DEVELOPMENT_EMBEDDING_DIMENSIONS,
     ChunkEmbedding,
@@ -547,6 +548,7 @@ __all__ = [
     "evidence_candidate_id",
     "evidence_packet_id",
     "experiment_id",
+    "extract_exact_identifiers",
     "feature_eligible",
     "measure_chunk_set_quality",
     "observation_id",

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import re
 from datetime import UTC, datetime
 from json import dumps
 from uuid import UUID, uuid4
@@ -20,6 +19,7 @@ from rsi_atlas_contracts import (
     RetrievalIndexBundle,
     RetrievalPublicationManifestDraft,
     embedding_set_identifier,
+    extract_exact_identifiers,
     publication_identifier,
 )
 from rsi_atlas_storage import ContentAddressedArtifactStore
@@ -29,7 +29,6 @@ from rsi_atlas_storage.document_processing_repository import DocumentProcessingR
 from rsi_atlas_ingestion.embedding import DEVELOPMENT_EMBEDDING_MODEL, DeterministicEmbedder
 from rsi_atlas_ingestion.embedding.resolve import Embedder
 
-_EVM_ADDRESS = re.compile(r"\b0x[a-fA-F0-9]{40}\b")
 _DENSE_MEDIA = "application/vnd.rsi-atlas.dense-index+json"
 _LEXICAL_MEDIA = "application/vnd.rsi-atlas.lexical-index+json"
 _ALLOWED_PROMOTION = frozenset(
@@ -44,19 +43,6 @@ _ALLOWED_PROMOTION = frozenset(
 
 class IndexStagingError(ValueError):
     """Raised when staging indexes fail closed."""
-
-
-def extract_exact_identifiers(text: str) -> tuple[tuple[str, str], ...]:
-    """Return ordered unique (kind, value) identifier hits from chunk text."""
-    hits: list[tuple[str, str]] = []
-    seen: set[tuple[str, str]] = set()
-    for match in _EVM_ADDRESS.finditer(text):
-        value = match.group(0).lower()
-        key = ("evm_address", value)
-        if key not in seen:
-            seen.add(key)
-            hits.append(key)
-    return tuple(hits)
 
 
 def _canonical_json(payload: object) -> bytes:

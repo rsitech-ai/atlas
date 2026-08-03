@@ -23,9 +23,10 @@ from rsi_atlas_contracts import (
     NetworkProfile,
     PDFSafetyProfile,
     SafetyCheckState,
+    extract_exact_identifiers,
 )
 from rsi_atlas_ingestion.chunk_service import ChunkService
-from rsi_atlas_ingestion.index_service import IndexService, extract_exact_identifiers
+from rsi_atlas_ingestion.index_service import IndexService
 from rsi_atlas_ingestion.publication_service import PublicationService
 from rsi_atlas_storage import (
     AcquisitionRepository,
@@ -190,6 +191,70 @@ def _seed_chunk_set(
 def test_extract_exact_identifiers_finds_evm_address() -> None:
     hits = extract_exact_identifiers("Treasury 0xAbcDef0123456789AbcDef0123456789AbcDef01 ok")
     assert hits == (("evm_address", "0xabcdef0123456789abcdef0123456789abcdef01"),)
+
+
+def test_extract_exact_identifiers_finds_solana_address() -> None:
+    address = "So11111111111111111111111111111111111111112"
+
+    hits = extract_exact_identifiers(f"Wrapped SOL mint {address} remains active")
+
+    assert hits == (("solana_address", address),)
+
+
+def test_extract_exact_identifiers_finds_bitcoin_transaction_id() -> None:
+    txid = "A1" * 32
+
+    hits = extract_exact_identifiers(f"Bitcoin txid {txid} was confirmed")
+
+    assert hits == (("bitcoin_txid", txid.lower()),)
+
+
+def test_extract_exact_identifiers_finds_base58check_bitcoin_address() -> None:
+    address = "1BoatSLRHtKNngkdXEeobR76b53LETtpyT"
+
+    hits = extract_exact_identifiers(f"Bitcoin recipient {address} is allowlisted")
+
+    assert hits == (("bitcoin_address", address),)
+
+
+def test_extract_exact_identifiers_finds_short_base58check_bitcoin_address() -> None:
+    address = "1111111111111111111114oLvT2"
+
+    hits = extract_exact_identifiers(f"Zero-hash P2PKH recipient {address}")
+
+    assert hits == (("bitcoin_address", address),)
+
+
+def test_extract_exact_identifiers_rejects_invalid_bitcoin_checksum() -> None:
+    invalid_checksum = "1BoatSLRHtKNngkdXEeobR76b53LETtpyU"
+
+    hits = extract_exact_identifiers(f"Untrusted recipient {invalid_checksum}")
+
+    assert hits == ()
+
+
+def test_extract_exact_identifiers_finds_bech32_bitcoin_address() -> None:
+    address = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4"
+
+    hits = extract_exact_identifiers(f"Native SegWit recipient {address}")
+
+    assert hits == (("bitcoin_address", address),)
+
+
+def test_extract_exact_identifiers_finds_bech32m_bitcoin_address() -> None:
+    address = "bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0"
+
+    hits = extract_exact_identifiers(f"Taproot recipient {address}")
+
+    assert hits == (("bitcoin_address", address),)
+
+
+def test_extract_exact_identifiers_rejects_wrong_segwit_checksum_encoding() -> None:
+    v1_encoded_as_bech32 = "bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqh2y7hd"
+
+    hits = extract_exact_identifiers(f"Invalid Taproot recipient {v1_encoded_as_bech32}")
+
+    assert hits == ()
 
 
 def test_staging_is_non_searchable_until_activate(
