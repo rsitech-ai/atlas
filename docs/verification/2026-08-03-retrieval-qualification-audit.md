@@ -22,7 +22,7 @@ production retrieval system described by Section 16 or acceptance criteria 25–
 | 36 — abstention | Empty active evidence and exact lookup without an exact component deterministically abstain. | Qualify abstention precision/recall on labelled sealed cases and inspect it in the release artifact. |
 | 37 — injection | A deterministic injection-probe suite exists. | Prove source instructions cannot influence tool/system authority end to end. |
 | 38 — degradation | Expected dense embedding/model unavailability now skips only the dense plane, records partial coverage and missing evidence, and continues lexical/exact retrieval. Unexpected errors still fail visibly. | Prove missing vector index, reranker, large model, stale structured data, and missing chain snapshot scenarios in runtime and the signed artifact. |
-| 39 — replay | Replay records pin query, plan, cutoff, fusion configuration, outcome, packet, and code version hashes. | Implement stored-candidate exact replay plus recomputed and comparative replay against frozen data. |
+| 39 — replay | Stored packet/abstention payloads are now database-immutable, strict-schema validated on load, workspace-scoped, and available through a read-only exact-replay API. Replay records separately pin query, plan, cutoff, fusion configuration, outcome, packet, and code version hashes. | Persist replay metadata and raw candidates with each run; then implement recomputed and comparative replay against frozen data plus native inspection. |
 | 40 — promotion | Development tests freeze core contracts. | Add labelled retrieval datasets, statistical baselines, resource/latency gates, harmful-regression thresholds, and signed promotion evidence. |
 
 ## Defect closed in this slice
@@ -59,11 +59,25 @@ Protocol constraints were checked against [BIP 173](https://bips.dev/173/),
 [Bitcoin Base58Check reference](https://en.bitcoin.it/wiki/Base58Check), and Solana's
 [account structure documentation](https://solana.com/docs/core/accounts/account-structure).
 
+## Exact replay foundation
+
+Migration `0014_immutable_research_artifacts.sql` makes research runs, report drafts, and review
+decisions append-only at the database boundary. `RetrievalResearchRepository.replay_exact` loads a
+stored packet or abstention through its strict contract, rejects invalid or identity-mismatched
+payloads, binds the payload back to the relational run metadata, and preserves tenant/workspace
+isolation. The engine exposes that stored result through a read-only replay route and returns the
+original typed identity unchanged.
+
+This is exact **result** replay, not full criterion 39. The current run row does not yet persist the
+raw pre-fusion candidates, full query/plan payloads, or the existing replay metadata record.
+Recomputed and comparative execution against frozen data are also absent.
+
 ## Readiness boundary
 
 - Three-plane active-publication retrieval, including EVM/Solana/Bitcoin exact identifiers:
   **development-qualified**.
 - Dense-unavailable lexical/exact degradation: **automated behavior proven**.
+- Immutable stored-result exact replay: **automated behavior proven**.
 - Production multi-plane retrieval and expansion: **not implemented**.
-- Cross-encoder, full sufficiency/repair, labelled evaluation, and replay: **not proven**.
+- Cross-encoder, full sufficiency/repair, labelled evaluation, and full replay: **not proven**.
 - Signed release artifact: **not yet evaluated**.

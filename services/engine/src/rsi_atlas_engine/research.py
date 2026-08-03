@@ -183,6 +183,17 @@ class ResearchFacade:
         persist = not self._services.safe_mode.is_disabled(SafeModeCapability.MODELS)
         return self._services.orchestrator.retrieve(query=query, persist=persist)
 
+    def replay_exact(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        run_id: str,
+    ) -> EvidencePacket | RetrievalAbstention | None:
+        return self._services.research_repository.replay_exact(
+            context=context,
+            run_id=run_id,
+        )
+
     def run_document_specialist(
         self,
         *,

@@ -596,15 +596,19 @@
       "status": "not_proven",
       "evidence_refs": [
         "docs/acceptance-matrix.md",
+        "migrations/0014_immutable_research_artifacts.sql",
+        "packages/storage/tests/test_postgres_integration.py",
         "packages/retrieval/tests/test_hybrid_search.py",
+        "services/engine/tests/test_research_api.py",
         "docs/verification/2026-08-03-retrieval-qualification-audit.md"
       ],
       "automated_evidence": [
-        "Replay metadata pins query, plan, cutoff, fusion configuration, packet/outcome, and code-version identities, but replay execution is absent."
+        "Stored packet and abstention payloads are append-only in PostgreSQL, strict-schema validated on replay, tenant/workspace scoped, and returned unchanged through a read-only exact-result replay API.",
+        "Replay metadata pins query, plan, cutoff, fusion configuration, packet/outcome, and code-version identities, but that metadata and the raw pre-fusion candidates are not yet persisted with each run."
       ],
       "runtime_evidence": [],
       "artifact_evidence": [],
-      "next_action": "Implement stored-candidate exact replay plus recomputed and comparative replay against frozen data, then capture native and signed-artifact evidence.",
+      "next_action": "Persist query, plan, replay metadata, and raw candidates with each immutable run; implement recomputed and comparative replay against frozen data, then capture native and signed-artifact evidence.",
       "owner_gate": null
     },
     {
