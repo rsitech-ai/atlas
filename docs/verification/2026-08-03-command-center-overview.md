@@ -34,7 +34,7 @@ release artifact satisfies the criterion.
 
 ## Verification
 
-The Python focused cluster passed 50 tests, covering strict contracts, bounded aggregation, sanitized API
+The Python focused cluster passed 51 tests, covering strict contracts, bounded aggregation, sanitized API
 failure, authenticated workspace identity, real PostgreSQL observation and alert reads, workspace
 isolation, monitoring APIs, collector APIs, and research APIs.
 
@@ -49,6 +49,11 @@ Static checks passed for the changed Python source:
 - Ruff format
 - strict mypy across contracts, research, storage, and engine
 - `git diff --check`
+
+Exact commit `7fac72d` passed the complete local gate: **1,450 Python tests passed**, one
+optional ONNX runtime test skipped, all **95 Swift tests passed**, the Swift product built, and
+locked dependency resolution, Ruff, formatting, strict mypy, and parser dependency governance all
+passed.
 
 ## Runtime observation
 
