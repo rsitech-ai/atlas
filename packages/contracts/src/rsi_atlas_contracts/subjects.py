@@ -23,12 +23,15 @@ from pydantic import (
 
 from rsi_atlas_contracts.artifact import ArtifactCommandContext
 from rsi_atlas_contracts.document_parsing import DocumentContractModel
+from rsi_atlas_contracts.observations import ObservationPayloadKind
 
 _SUBJECT_ID_PATTERN = r"^subject:[0-9a-f]{32}$"
 _RELATIONSHIP_ID_PATTERN = r"^subjectrel:[0-9a-f]{64}$"
 _DOCUMENT_BINDING_ID_PATTERN = r"^subjectdoc:[0-9a-f]{64}$"
 _ALERT_BINDING_ID_PATTERN = r"^subjectalert:[0-9a-f]{64}$"
+_OBSERVATION_BINDING_ID_PATTERN = r"^subjectobservation:[0-9a-f]{64}$"
 _ALERT_ID_PATTERN = r"^alert:[0-9a-f]{64}$"
+_OBSERVATION_ID_PATTERN = r"^observation:[0-9a-f]{64}$"
 _SOURCE_SUBJECT_ID_PATTERN = r"^[a-z0-9][a-z0-9:_./-]{0,127}$"
 _HASH_PATTERN = r"^sha256:[0-9a-f]{64}$"
 _CANONICAL_ID_PATTERN = r"^canonical:[0-9a-f]{64}$"
@@ -82,6 +85,11 @@ class SubjectDocumentRole(StrEnum):
     PRIMARY = "primary"
     SUPPORTING = "supporting"
     MENTION = "mention"
+
+
+class SubjectObservationAuthority(StrEnum):
+    MARKET = "market"
+    CHAIN = "chain"
 
 
 def _canonical_json(payload: object) -> str:
@@ -353,6 +361,57 @@ class SubjectAlertBinding(_SubjectAlertBindingBody):
         return self
 
 
+class _SubjectObservationBindingBody(DocumentContractModel):
+    schema_version: Literal["1.0.0"] = "1.0.0"
+    context: ArtifactCommandContext
+    subject_id: str = Field(pattern=_SUBJECT_ID_PATTERN)
+    authority: SubjectObservationAuthority
+    observation_id: str = Field(pattern=_OBSERVATION_ID_PATTERN)
+    observation_type: ObservationPayloadKind
+    source_subject_id: str = Field(pattern=_SOURCE_SUBJECT_ID_PATTERN)
+    resolution_confidence: StrictFloat = Field(ge=0.0, le=1.0)
+    evidence_refs: tuple[str, ...] = Field(min_length=1, max_length=64)
+    recorded_at: AwareDatetime
+
+    @field_validator("evidence_refs")
+    @classmethod
+    def evidence_is_canonical(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        return _validate_evidence_refs(value)
+
+    @field_validator("recorded_at")
+    @classmethod
+    def recorded_at_is_utc(cls, value: datetime) -> datetime:
+        validated = _require_utc(value, field_name="recorded_at")
+        assert validated is not None
+        return validated
+
+    @model_validator(mode="after")
+    def observation_type_matches_authority(self) -> Self:
+        allowed = {
+            SubjectObservationAuthority.MARKET: {ObservationPayloadKind.MARKET_TICK},
+            SubjectObservationAuthority.CHAIN: {
+                ObservationPayloadKind.BITCOIN_BLOCK,
+                ObservationPayloadKind.EVM_BLOCK,
+                ObservationPayloadKind.SOLANA_SLOT,
+            },
+        }
+        if self.observation_type not in allowed[self.authority]:
+            raise ValueError("observation type does not match subject authority")
+        return self
+
+
+class SubjectObservationBinding(_SubjectObservationBindingBody):
+    binding_id: str = Field(pattern=_OBSERVATION_BINDING_ID_PATTERN)
+
+    @model_validator(mode="after")
+    def identifier_matches(self) -> Self:
+        if self.binding_id != _subject_observation_binding_id(self):
+            raise ValueError(
+                "subject observation binding identifier does not match canonical content"
+            )
+        return self
+
+
 class SubjectRegistrationRequest(DocumentContractModel):
     model_config = ConfigDict(strict=False)
 
@@ -512,6 +571,48 @@ class SubjectAlertRegistrationRequest(DocumentContractModel):
         return value
 
 
+class SubjectObservationRegistrationRequest(DocumentContractModel):
+    model_config = ConfigDict(strict=False)
+
+    authority: SubjectObservationAuthority
+    observation_id: str = Field(pattern=_OBSERVATION_ID_PATTERN)
+    source_subject_id: str = Field(pattern=_SOURCE_SUBJECT_ID_PATTERN)
+    resolution_confidence: StrictFloat = Field(ge=0.0, le=1.0)
+    evidence_refs: tuple[str, ...] = Field(min_length=1, max_length=64)
+    recorded_at: AwareDatetime
+
+    @field_validator("evidence_refs")
+    @classmethod
+    def evidence_is_canonical(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        return _validate_evidence_refs(value)
+
+    @field_validator("recorded_at")
+    @classmethod
+    def recorded_at_is_utc(cls, value: datetime) -> datetime:
+        validated = _require_utc(value, field_name="recorded_at")
+        assert validated is not None
+        return validated
+
+    @model_validator(mode="before")
+    @classmethod
+    def require_exact_json_types(cls, value: object) -> object:
+        if not isinstance(value, dict):
+            return value
+        string_fields = (
+            "authority",
+            "observation_id",
+            "source_subject_id",
+            "recorded_at",
+        )
+        if any(not isinstance(value.get(field), str) for field in string_fields):
+            raise ValueError("subject observation JSON string field is invalid")
+        if type(value.get("resolution_confidence")) is not float:
+            raise ValueError("observation confidence must be a JSON number with decimal precision")
+        if not isinstance(value.get("evidence_refs"), list):
+            raise ValueError("observation evidence must be a JSON array")
+        return value
+
+
 def _subject_record_body(record: _SubjectRecordBody) -> dict[str, object]:
     return record.model_dump(mode="json", exclude={"record_hash"})
 
@@ -545,6 +646,19 @@ def _subject_alert_binding_body(binding: _SubjectAlertBindingBody) -> dict[str, 
 def _subject_alert_binding_id(binding: _SubjectAlertBindingBody) -> str:
     digest = sha256(_canonical_json(_subject_alert_binding_body(binding)).encode()).hexdigest()
     return f"subjectalert:{digest}"
+
+
+def _subject_observation_binding_body(
+    binding: _SubjectObservationBindingBody,
+) -> dict[str, object]:
+    return binding.model_dump(mode="json", exclude={"binding_id"})
+
+
+def _subject_observation_binding_id(binding: _SubjectObservationBindingBody) -> str:
+    digest = sha256(
+        _canonical_json(_subject_observation_binding_body(binding)).encode()
+    ).hexdigest()
+    return f"subjectobservation:{digest}"
 
 
 def build_subject_record(
@@ -673,6 +787,34 @@ def build_subject_alert_binding(
     )
 
 
+def build_subject_observation_binding(
+    *,
+    context: ArtifactCommandContext,
+    subject_id: str,
+    authority: SubjectObservationAuthority,
+    observation_id: str,
+    observation_type: ObservationPayloadKind,
+    source_subject_id: str,
+    resolution_confidence: float,
+    evidence_refs: tuple[str, ...],
+    recorded_at: datetime,
+) -> SubjectObservationBinding:
+    body = _SubjectObservationBindingBody(
+        context=context,
+        subject_id=subject_id,
+        authority=authority,
+        observation_id=observation_id,
+        observation_type=observation_type,
+        source_subject_id=source_subject_id,
+        resolution_confidence=resolution_confidence,
+        evidence_refs=evidence_refs,
+        recorded_at=recorded_at,
+    )
+    return SubjectObservationBinding.model_validate(
+        {**body.model_dump(), "binding_id": _subject_observation_binding_id(body)}
+    )
+
+
 __all__ = [
     "ChainIdentifier",
     "ExternalIdentifier",
@@ -682,6 +824,9 @@ __all__ = [
     "SubjectDocumentBinding",
     "SubjectDocumentRegistrationRequest",
     "SubjectDocumentRole",
+    "SubjectObservationAuthority",
+    "SubjectObservationBinding",
+    "SubjectObservationRegistrationRequest",
     "SubjectRecord",
     "SubjectRegistrationRequest",
     "SubjectRelationship",
@@ -690,6 +835,7 @@ __all__ = [
     "SubjectType",
     "build_subject_alert_binding",
     "build_subject_document_binding",
+    "build_subject_observation_binding",
     "build_subject_record",
     "build_subject_relationship",
 ]

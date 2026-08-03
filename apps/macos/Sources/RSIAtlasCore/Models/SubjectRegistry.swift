@@ -538,6 +538,261 @@ public struct SubjectAlertRecord: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
+public enum SubjectObservationType: String, Codable, Sendable, Equatable {
+    case bitcoinBlock = "bitcoin_block"
+    case evmBlock = "evm_block"
+    case solanaSlot = "solana_slot"
+    case marketTick = "market_tick"
+}
+
+public enum SubjectObservationSourceFamily: String, Codable, Sendable, Equatable {
+    case bitcoin
+    case evm
+    case solana
+    case market
+}
+
+public enum SubjectObservationQuality: String, Codable, Sendable, Equatable {
+    case valid
+    case quarantined
+    case conflicted
+    case orphaned
+    case stale
+
+    public var displayName: String { rawValue.capitalized }
+}
+
+public enum SubjectProviderQuality: String, Codable, Sendable, Equatable {
+    case singleSource = "single_source"
+    case crossVerified = "cross_verified"
+    case degraded
+    case conflicted
+    case unavailable
+    case invalid
+
+    public var displayName: String {
+        rawValue.replacingOccurrences(of: "_", with: " ").capitalized
+    }
+}
+
+public enum SubjectChainFinality: String, Codable, Sendable, Equatable {
+    case observed
+    case provisional
+    case safe
+    case finalized
+    case orphaned
+    case processed
+    case confirmed
+    case invalidated
+
+    public var displayName: String { rawValue.capitalized }
+}
+
+public enum SubjectChainMeasurementName: String, Codable, Sendable, Equatable {
+    case feeRateSatVB = "fee_rate_sat_vb"
+    case gasUsed = "gas_used"
+    case feeLamports = "fee_lamports"
+
+    public var displayName: String {
+        switch self {
+        case .feeRateSatVB: "Fee rate"
+        case .gasUsed: "Gas used"
+        case .feeLamports: "Fee"
+        }
+    }
+}
+
+public struct SubjectMarketRecord: Codable, Sendable, Equatable, Identifiable {
+    public let schemaVersion: String
+    public let context: WorkspaceCommandContext
+    public let subjectID: String
+    public let sourceSubjectID: String
+    public let observationID: String
+    public let observationType: SubjectObservationType
+    public let sourceFamily: SubjectObservationSourceFamily
+    public let quality: SubjectObservationQuality
+    public let providerQuality: SubjectProviderQuality
+    public let eventTime: Date
+    public let availableTime: Date
+    public let venue: String
+    public let venueSymbol: String
+    public let base: String
+    public let quote: String
+    public let instrumentType: String
+    public let sequence: Int
+    public let bid: String
+    public let ask: String
+    public let last: String
+
+    public var id: String { observationID }
+
+    private enum CodingKeys: String, CodingKey, CaseIterable {
+        case schemaVersion = "schema_version"
+        case context
+        case subjectID = "subject_id"
+        case sourceSubjectID = "source_subject_id"
+        case observationID = "observation_id"
+        case observationType = "observation_type"
+        case sourceFamily = "source_family"
+        case quality
+        case providerQuality = "provider_quality"
+        case eventTime = "event_time"
+        case availableTime = "available_time"
+        case venue
+        case venueSymbol = "venue_symbol"
+        case base, quote
+        case instrumentType = "instrument_type"
+        case sequence, bid, ask, last
+    }
+
+    public init(from decoder: Decoder) throws {
+        try decoder.rejectUnknownKeys(allowed: CodingKeys.self)
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try container.decode(String.self, forKey: .schemaVersion)
+        context = try container.decode(WorkspaceCommandContext.self, forKey: .context)
+        subjectID = try container.decode(String.self, forKey: .subjectID)
+        sourceSubjectID = try container.decode(String.self, forKey: .sourceSubjectID)
+        observationID = try container.decode(String.self, forKey: .observationID)
+        observationType = try container.decode(SubjectObservationType.self, forKey: .observationType)
+        sourceFamily = try container.decode(SubjectObservationSourceFamily.self, forKey: .sourceFamily)
+        quality = try container.decode(SubjectObservationQuality.self, forKey: .quality)
+        providerQuality = try container.decode(SubjectProviderQuality.self, forKey: .providerQuality)
+        eventTime = try decodeSubjectUTCDate(container, forKey: .eventTime)
+        availableTime = try decodeSubjectUTCDate(container, forKey: .availableTime)
+        venue = try container.decode(String.self, forKey: .venue)
+        venueSymbol = try container.decode(String.self, forKey: .venueSymbol)
+        base = try container.decode(String.self, forKey: .base)
+        quote = try container.decode(String.self, forKey: .quote)
+        instrumentType = try container.decode(String.self, forKey: .instrumentType)
+        sequence = try container.decode(Int.self, forKey: .sequence)
+        bid = try container.decode(String.self, forKey: .bid)
+        ask = try container.decode(String.self, forKey: .ask)
+        last = try container.decode(String.self, forKey: .last)
+        guard let bidValue = Decimal(string: bid, locale: Locale(identifier: "en_US_POSIX")),
+              let askValue = Decimal(string: ask, locale: Locale(identifier: "en_US_POSIX")),
+              schemaVersion == "1.0.0",
+              subjectMatches(subjectID, #"^subject:[0-9a-f]{32}$"#),
+              subjectMatches(sourceSubjectID, #"^[a-z0-9][a-z0-9:_./-]{0,127}$"#),
+              subjectMatches(observationID, #"^observation:[0-9a-f]{64}$"#),
+              observationType == .marketTick,
+              sourceFamily == .market,
+              subjectSafeText(venue, maximumLength: 64),
+              subjectSafeText(venueSymbol, maximumLength: 64),
+              subjectMatches(base, #"^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$"#),
+              subjectMatches(quote, #"^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$"#),
+              subjectMatches(instrumentType, #"^(spot|perpetual|future|option|dex_pool|wrapped|synthetic)$"#),
+              sequence >= 0,
+              subjectPositiveDecimal(bid),
+              subjectPositiveDecimal(ask),
+              subjectPositiveDecimal(last),
+              bidValue < askValue,
+              availableTime >= eventTime
+        else {
+            throw subjectContractError(decoder, "Subject market record violates its contract")
+        }
+    }
+}
+
+public struct SubjectChainRecord: Codable, Sendable, Equatable, Identifiable {
+    public let schemaVersion: String
+    public let context: WorkspaceCommandContext
+    public let subjectID: String
+    public let sourceSubjectID: String
+    public let observationID: String
+    public let observationType: SubjectObservationType
+    public let sourceFamily: SubjectObservationSourceFamily
+    public let quality: SubjectObservationQuality
+    public let providerQuality: SubjectProviderQuality
+    public let eventTime: Date
+    public let availableTime: Date
+    public let finality: SubjectChainFinality?
+    public let network: String
+    public let height: Int
+    public let blockReference: String
+    public let transactionCount: Int
+    public let measurementName: SubjectChainMeasurementName
+    public let measurementValue: String
+
+    public var id: String { observationID }
+
+    private enum CodingKeys: String, CodingKey, CaseIterable {
+        case schemaVersion = "schema_version"
+        case context
+        case subjectID = "subject_id"
+        case sourceSubjectID = "source_subject_id"
+        case observationID = "observation_id"
+        case observationType = "observation_type"
+        case sourceFamily = "source_family"
+        case quality
+        case providerQuality = "provider_quality"
+        case eventTime = "event_time"
+        case availableTime = "available_time"
+        case finality, network, height
+        case blockReference = "block_reference"
+        case transactionCount = "transaction_count"
+        case measurementName = "measurement_name"
+        case measurementValue = "measurement_value"
+    }
+
+    public init(from decoder: Decoder) throws {
+        try decoder.rejectUnknownKeys(allowed: CodingKeys.self)
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try container.decode(String.self, forKey: .schemaVersion)
+        context = try container.decode(WorkspaceCommandContext.self, forKey: .context)
+        subjectID = try container.decode(String.self, forKey: .subjectID)
+        sourceSubjectID = try container.decode(String.self, forKey: .sourceSubjectID)
+        observationID = try container.decode(String.self, forKey: .observationID)
+        observationType = try container.decode(SubjectObservationType.self, forKey: .observationType)
+        sourceFamily = try container.decode(SubjectObservationSourceFamily.self, forKey: .sourceFamily)
+        quality = try container.decode(SubjectObservationQuality.self, forKey: .quality)
+        providerQuality = try container.decode(SubjectProviderQuality.self, forKey: .providerQuality)
+        eventTime = try decodeSubjectUTCDate(container, forKey: .eventTime)
+        availableTime = try decodeSubjectUTCDate(container, forKey: .availableTime)
+        finality = try container.decodeIfPresent(SubjectChainFinality.self, forKey: .finality)
+        network = try container.decode(String.self, forKey: .network)
+        height = try container.decode(Int.self, forKey: .height)
+        blockReference = try container.decode(String.self, forKey: .blockReference)
+        transactionCount = try container.decode(Int.self, forKey: .transactionCount)
+        measurementName = try container.decode(SubjectChainMeasurementName.self, forKey: .measurementName)
+        measurementValue = try container.decode(String.self, forKey: .measurementValue)
+        let typeMatchesFamily = switch (observationType, sourceFamily) {
+        case (.bitcoinBlock, .bitcoin), (.evmBlock, .evm), (.solanaSlot, .solana): true
+        default: false
+        }
+        let measurementMatchesType = switch (observationType, measurementName) {
+        case (.bitcoinBlock, .feeRateSatVB), (.evmBlock, .gasUsed), (.solanaSlot, .feeLamports): true
+        default: false
+        }
+        let referenceMatchesType = switch observationType {
+        case .bitcoinBlock:
+            subjectMatches(blockReference, #"^[0-9a-f]{64}$"#)
+                && subjectMatches(network, #"^(mainnet|testnet|regtest|signet)$"#)
+        case .evmBlock:
+            subjectMatches(blockReference, #"^0x[0-9a-f]{64}$"#)
+                && subjectMatches(network, #"^evm:[1-9][0-9]*$"#)
+        case .solanaSlot:
+            subjectMatches(blockReference, #"^[1-9A-HJ-NP-Za-km-z]{32,88}$"#)
+                && subjectMatches(network, #"^[a-z][a-z0-9_-]{0,31}$"#)
+        case .marketTick:
+            false
+        }
+        guard schemaVersion == "1.0.0",
+              subjectMatches(subjectID, #"^subject:[0-9a-f]{32}$"#),
+              subjectMatches(sourceSubjectID, #"^[a-z0-9][a-z0-9:_./-]{0,127}$"#),
+              subjectMatches(observationID, #"^observation:[0-9a-f]{64}$"#),
+              typeMatchesFamily,
+              measurementMatchesType,
+              referenceMatchesType,
+              height >= 0,
+              transactionCount >= 0,
+              subjectNonnegativeDecimal(measurementValue),
+              availableTime >= eventTime
+        else {
+            throw subjectContractError(decoder, "Subject chain record violates its contract")
+        }
+    }
+}
+
 private func subjectMatches(_ value: String, _ pattern: String) -> Bool {
     value.range(of: pattern, options: .regularExpression) != nil
 }
@@ -553,6 +808,20 @@ private func subjectSafeText(_ value: String, maximumLength: Int) -> Bool {
             default: false
             }
         }
+}
+
+private func subjectNonnegativeDecimal(_ value: String) -> Bool {
+    guard subjectMatches(value, #"^[0-9]+(?:\.[0-9]+)?$"#),
+          let decimal = Decimal(string: value, locale: Locale(identifier: "en_US_POSIX"))
+    else { return false }
+    return decimal >= 0
+}
+
+private func subjectPositiveDecimal(_ value: String) -> Bool {
+    guard subjectNonnegativeDecimal(value),
+          let decimal = Decimal(string: value, locale: Locale(identifier: "en_US_POSIX"))
+    else { return false }
+    return decimal > 0
 }
 
 private func subjectContractError(_ decoder: Decoder, _ description: String) -> DecodingError {

@@ -41,6 +41,9 @@ from rsi_atlas_contracts import (
     SubjectDocumentBinding,
     SubjectDocumentRegistrationRequest,
     SubjectDocumentRole,
+    SubjectObservationAuthority,
+    SubjectObservationBinding,
+    SubjectObservationRegistrationRequest,
     SubjectRecord,
     SubjectRegistrationRequest,
     SubjectRelationship,
@@ -73,6 +76,7 @@ from rsi_atlas_storage import (
     SubjectConflictError,
     SubjectDocumentEndpointError,
     SubjectIntegrityError,
+    SubjectObservationEndpointError,
     SubjectRelationshipEndpointError,
     SubjectRepository,
 )
@@ -113,8 +117,12 @@ from rsi_atlas_engine.safe_mode import (
 )
 from rsi_atlas_engine.subject_projection import (
     SubjectAlertProjection,
+    SubjectChainProjection,
+    SubjectMarketProjection,
     SubjectResearchProjection,
     build_subject_alert_projection,
+    build_subject_chain_projection,
+    build_subject_market_projection,
     build_subject_research_projection,
 )
 
@@ -396,6 +404,28 @@ class SubjectPort(Protocol):
         subject_id: str,
         limit: int,
     ) -> list[tuple[SubjectAlertBinding, Alert]]: ...
+
+    def register_observation(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        subject_id: str,
+        authority: SubjectObservationAuthority,
+        observation_id: str,
+        source_subject_id: str,
+        resolution_confidence: float,
+        evidence_refs: tuple[str, ...],
+        recorded_at: datetime,
+    ) -> SubjectObservationBinding: ...
+
+    def list_bound_observations(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        subject_id: str,
+        authority: SubjectObservationAuthority,
+        limit: int,
+    ) -> list[tuple[SubjectObservationBinding, Observation]]: ...
 
 
 def create_app(
@@ -901,6 +931,138 @@ def create_app(
             raise HTTPException(
                 status_code=503,
                 detail="Subject alert authority is temporarily unavailable.",
+            ) from error
+
+    @application.post(
+        "/v1/workspaces/{workspace_id}/subjects/{subject_id}/observations",
+        response_model=SubjectObservationBinding,
+        status_code=201,
+    )
+    async def register_subject_observation(
+        request: Request,
+        workspace_id: UUID,
+        subject_id: str,
+        registration: SubjectObservationRegistrationRequest,
+    ) -> SubjectObservationBinding:
+        if _SUBJECT_ID_PATTERN.fullmatch(subject_id) is None:
+            raise HTTPException(status_code=422, detail="Subject identifier is invalid.")
+        context = _workspace_context(request, workspace_id)
+        try:
+            subjects = await run_in_threadpool(resolve_subjects)
+            return await run_in_threadpool(
+                subjects.register_observation,
+                context=context,
+                subject_id=subject_id,
+                authority=registration.authority,
+                observation_id=registration.observation_id,
+                source_subject_id=registration.source_subject_id,
+                resolution_confidence=registration.resolution_confidence,
+                evidence_refs=registration.evidence_refs,
+                recorded_at=registration.recorded_at,
+            )
+        except SubjectObservationEndpointError as error:
+            raise HTTPException(
+                status_code=422,
+                detail="Subject or observation endpoint is invalid.",
+            ) from error
+        except SubjectConflictError as error:
+            raise HTTPException(
+                status_code=409,
+                detail="Subject observation binding conflicts with stored authority.",
+            ) from error
+        except (ValidationError, ValueError) as error:
+            raise HTTPException(
+                status_code=422,
+                detail="Subject observation registration is invalid.",
+            ) from error
+        except Exception as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Subject observation registration is temporarily unavailable.",
+            ) from error
+
+    @application.get(
+        "/v1/workspaces/{workspace_id}/subjects/{subject_id}/market",
+        response_model=list[SubjectMarketProjection],
+    )
+    async def list_subject_market(
+        request: Request,
+        workspace_id: UUID,
+        subject_id: str,
+        limit: int = Query(default=200, ge=1, le=200),
+    ) -> tuple[SubjectMarketProjection, ...]:
+        if _SUBJECT_ID_PATTERN.fullmatch(subject_id) is None:
+            raise HTTPException(status_code=422, detail="Subject identifier is invalid.")
+        context = _workspace_context(request, workspace_id)
+        try:
+            subjects = await run_in_threadpool(resolve_subjects)
+            subject = await run_in_threadpool(
+                subjects.get_subject,
+                context=context,
+                subject_id=subject_id,
+            )
+            if subject is None:
+                raise HTTPException(status_code=404, detail="Subject was not found.")
+            observations = await run_in_threadpool(
+                subjects.list_bound_observations,
+                context=context,
+                subject_id=subject_id,
+                authority=SubjectObservationAuthority.MARKET,
+                limit=limit,
+            )
+            return build_subject_market_projection(
+                context=context,
+                subject_id=subject_id,
+                bound_observations=observations,
+            )
+        except HTTPException:
+            raise
+        except Exception as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Subject market authority is temporarily unavailable.",
+            ) from error
+
+    @application.get(
+        "/v1/workspaces/{workspace_id}/subjects/{subject_id}/chain",
+        response_model=list[SubjectChainProjection],
+    )
+    async def list_subject_chain(
+        request: Request,
+        workspace_id: UUID,
+        subject_id: str,
+        limit: int = Query(default=200, ge=1, le=200),
+    ) -> tuple[SubjectChainProjection, ...]:
+        if _SUBJECT_ID_PATTERN.fullmatch(subject_id) is None:
+            raise HTTPException(status_code=422, detail="Subject identifier is invalid.")
+        context = _workspace_context(request, workspace_id)
+        try:
+            subjects = await run_in_threadpool(resolve_subjects)
+            subject = await run_in_threadpool(
+                subjects.get_subject,
+                context=context,
+                subject_id=subject_id,
+            )
+            if subject is None:
+                raise HTTPException(status_code=404, detail="Subject was not found.")
+            observations = await run_in_threadpool(
+                subjects.list_bound_observations,
+                context=context,
+                subject_id=subject_id,
+                authority=SubjectObservationAuthority.CHAIN,
+                limit=limit,
+            )
+            return build_subject_chain_projection(
+                context=context,
+                subject_id=subject_id,
+                bound_observations=observations,
+            )
+        except HTTPException:
+            raise
+        except Exception as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Subject chain authority is temporarily unavailable.",
             ) from error
 
     @application.post(

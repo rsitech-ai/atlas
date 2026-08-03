@@ -13,13 +13,17 @@ from psycopg.types.json import Jsonb
 from rsi_atlas_contracts import (
     Alert,
     ArtifactCommandContext,
+    Observation,
     SubjectAlertBinding,
     SubjectDocumentBinding,
     SubjectDocumentRole,
+    SubjectObservationAuthority,
+    SubjectObservationBinding,
     SubjectRecord,
     SubjectRelationship,
     build_subject_alert_binding,
     build_subject_document_binding,
+    build_subject_observation_binding,
 )
 
 from rsi_atlas_storage.database import PostgresDatabase, Row
@@ -43,6 +47,10 @@ class SubjectDocumentEndpointError(SubjectIntegrityError):
 
 class SubjectAlertEndpointError(SubjectIntegrityError):
     """Raised when a subject or durable alert endpoint is unavailable."""
+
+
+class SubjectObservationEndpointError(SubjectIntegrityError):
+    """Raised when a subject or durable observation endpoint is unavailable."""
 
 
 class SubjectRepository:
@@ -576,6 +584,163 @@ class SubjectRepository:
             records.append((binding, alert))
         return records
 
+    def register_observation(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        subject_id: str,
+        authority: SubjectObservationAuthority,
+        observation_id: str,
+        source_subject_id: str,
+        resolution_confidence: float,
+        evidence_refs: tuple[str, ...],
+        recorded_at: datetime,
+    ) -> SubjectObservationBinding:
+        command = ArtifactCommandContext.model_validate(context)
+        category = SubjectObservationAuthority(authority)
+        with self._database.connect() as connection, connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT 1 FROM atlas_domain.subject_entities
+                WHERE tenant_id = %s AND workspace_id = %s AND subject_id = %s
+                """,
+                (command.tenant_id, command.workspace_id, subject_id),
+            )
+            if cursor.fetchone() is None:
+                raise SubjectObservationEndpointError("subject observation endpoint is missing")
+            cursor.execute(
+                """
+                SELECT payload FROM atlas_observations.observations
+                WHERE tenant_id = %s AND workspace_id = %s AND observation_id = %s
+                """,
+                (command.tenant_id, command.workspace_id, observation_id),
+            )
+            observation_row = cursor.fetchone()
+            if observation_row is None:
+                raise SubjectObservationEndpointError("subject observation endpoint is missing")
+            observation = self._decode_observation(observation_row[0])
+            if source_subject_id not in observation.header.subject_ids:
+                raise SubjectObservationEndpointError(
+                    "source subject is absent from observation authority"
+                )
+            allowed_types = {
+                SubjectObservationAuthority.MARKET: {"market_tick"},
+                SubjectObservationAuthority.CHAIN: {
+                    "bitcoin_block",
+                    "evm_block",
+                    "solana_slot",
+                },
+            }
+            if observation.header.observation_type.value not in allowed_types[category]:
+                raise SubjectObservationEndpointError(
+                    "observation type does not match requested authority"
+                )
+            binding = build_subject_observation_binding(
+                context=command,
+                subject_id=subject_id,
+                authority=category,
+                observation_id=observation.header.observation_id,
+                observation_type=observation.header.observation_type,
+                source_subject_id=source_subject_id,
+                resolution_confidence=resolution_confidence,
+                evidence_refs=evidence_refs,
+                recorded_at=recorded_at,
+            )
+            cursor.execute(
+                """
+                INSERT INTO atlas_domain.subject_observation_bindings (
+                    tenant_id, workspace_id, binding_id, subject_id, authority,
+                    observation_id, observation_type, source_subject_id,
+                    recorded_by_actor_id, registration_trace_id, recorded_at, payload
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT DO NOTHING
+                """,
+                (
+                    command.tenant_id,
+                    command.workspace_id,
+                    binding.binding_id,
+                    binding.subject_id,
+                    binding.authority.value,
+                    binding.observation_id,
+                    binding.observation_type.value,
+                    binding.source_subject_id,
+                    command.actor_id,
+                    command.trace_id,
+                    binding.recorded_at,
+                    Jsonb(binding.model_dump(mode="json")),
+                ),
+            )
+            cursor.execute(
+                """
+                SELECT payload FROM atlas_domain.subject_observation_bindings
+                WHERE tenant_id = %s AND workspace_id = %s
+                  AND subject_id = %s AND authority = %s AND observation_id = %s
+                """,
+                (
+                    command.tenant_id,
+                    command.workspace_id,
+                    subject_id,
+                    category.value,
+                    observation_id,
+                ),
+            )
+            stored_row = cursor.fetchone()
+            if stored_row is None:
+                raise SubjectIntegrityError("subject observation binding was not persisted")
+            stored = self._decode_observation_binding(stored_row[0])
+            if stored != binding:
+                raise SubjectConflictError("stored subject observation binding conflicts")
+        return binding
+
+    def list_bound_observations(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        subject_id: str,
+        authority: SubjectObservationAuthority,
+        limit: int = 200,
+    ) -> list[tuple[SubjectObservationBinding, Observation]]:
+        command = ArtifactCommandContext.model_validate(context)
+        category = SubjectObservationAuthority(authority)
+        bound = max(1, min(limit, 200))
+        with self._database.connect(autocommit=True) as connection:
+            rows = connection.execute(
+                """
+                SELECT binding.payload, observation.payload
+                FROM atlas_domain.subject_observation_bindings AS binding
+                JOIN atlas_observations.observations AS observation
+                  ON observation.tenant_id = binding.tenant_id
+                 AND observation.workspace_id = binding.workspace_id
+                 AND observation.observation_id = binding.observation_id
+                WHERE binding.tenant_id = %s AND binding.workspace_id = %s
+                  AND binding.subject_id = %s AND binding.authority = %s
+                ORDER BY observation.available_time DESC, binding.binding_id ASC
+                LIMIT %s
+                """,
+                (
+                    command.tenant_id,
+                    command.workspace_id,
+                    subject_id,
+                    category.value,
+                    bound,
+                ),
+            ).fetchall()
+        records: list[tuple[SubjectObservationBinding, Observation]] = []
+        for row in rows:
+            binding = self._decode_observation_binding(row[0])
+            observation = self._decode_observation(row[1])
+            if (
+                binding.observation_id != observation.header.observation_id
+                or binding.observation_type is not observation.header.observation_type
+                or binding.source_subject_id not in observation.header.subject_ids
+                or binding.authority is not category
+                or observation.context.tenant_id != command.tenant_id
+                or observation.context.workspace_id != command.workspace_id
+            ):
+                raise SubjectIntegrityError("subject observation authority is inconsistent")
+            records.append((binding, observation))
+        return records
+
     @staticmethod
     def _decode_subject(payload: object) -> SubjectRecord:
         return SubjectRecord.model_validate_json(dumps(payload, separators=(",", ":")))
@@ -595,6 +760,14 @@ class SubjectRepository:
     @staticmethod
     def _decode_alert(payload: object) -> Alert:
         return Alert.model_validate_json(dumps(payload, separators=(",", ":")))
+
+    @staticmethod
+    def _decode_observation_binding(payload: object) -> SubjectObservationBinding:
+        return SubjectObservationBinding.model_validate_json(dumps(payload, separators=(",", ":")))
+
+    @staticmethod
+    def _decode_observation(payload: object) -> Observation:
+        return Observation.model_validate_json(dumps(payload, separators=(",", ":")))
 
     @staticmethod
     def _identity_keys(record: SubjectRecord) -> Iterable[tuple[str, str, str]]:
@@ -653,9 +826,11 @@ def _document_title(*, source_filename: str | None, document_version_id: str) ->
 
 
 __all__ = [
+    "SubjectAlertEndpointError",
     "SubjectConflictError",
     "SubjectDocumentEndpointError",
     "SubjectIntegrityError",
+    "SubjectObservationEndpointError",
     "SubjectRelationshipEndpointError",
     "SubjectRepository",
 ]

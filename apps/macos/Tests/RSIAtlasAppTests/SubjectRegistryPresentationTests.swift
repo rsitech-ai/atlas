@@ -15,14 +15,12 @@ struct SubjectRegistryPresentationTests {
             "Governance",
             "Treasury",
             "Development",
-            "Chain",
-            "Market",
             "Claims",
             "Contradictions",
         ])
         #expect(cards.allSatisfy { $0.value == "Unavailable" })
         #expect(cards.allSatisfy { $0.detail.contains("not connected") })
-        #expect(Set(cards.map(\.accessibilityIdentifier)).count == 9)
+        #expect(Set(cards.map(\.accessibilityIdentifier)).count == 7)
     }
 
     @Test
@@ -97,6 +95,18 @@ struct SubjectRegistryPresentationTests {
         )
         #expect(SubjectResearchPresentation.value(for: .available(research)) == "1 workflow")
         #expect(SubjectAlertPresentation.value(for: .available(alerts)) == "1 alert")
+    }
+
+    @Test
+    func marketAndChainCopyDistinguishEmptyFromUnavailableAuthority() {
+        #expect(
+            SubjectMarketPresentation.value(for: .empty) == "No linked market observations"
+        )
+        #expect(SubjectMarketPresentation.value(for: .unavailable) == "Unavailable")
+        #expect(
+            SubjectChainPresentation.value(for: .empty) == "No linked chain observations"
+        )
+        #expect(SubjectChainPresentation.value(for: .unavailable) == "Unavailable")
     }
 }
 

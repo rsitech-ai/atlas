@@ -24,8 +24,6 @@ struct SubjectDossierCategoryPresentation: Equatable {
         card("Governance", "person.3.sequence", "governance"),
         card("Treasury", "building.columns", "treasury"),
         card("Development", "hammer", "development"),
-        card("Chain", "link", "chain"),
-        card("Market", "chart.xyaxis.line", "market"),
         card("Claims", "quote.bubble", "claims"),
         card("Contradictions", "arrow.left.arrow.right", "contradictions"),
     ]
@@ -155,6 +153,54 @@ enum SubjectAlertPresentation {
             "Durable monitoring alerts with an exact canonical subject scope."
         case .unavailable:
             "Subject-linked alert authority could not be loaded."
+        }
+    }
+}
+
+enum SubjectMarketPresentation {
+    static func value(for evidence: SubjectMarketEvidence) -> String {
+        switch evidence {
+        case .empty:
+            "No linked market observations"
+        case let .available(records):
+            records.count == 1 ? "1 market observation" : "\(records.count) market observations"
+        case .unavailable:
+            "Unavailable"
+        }
+    }
+
+    static func detail(for evidence: SubjectMarketEvidence) -> String {
+        switch evidence {
+        case .empty:
+            "No durable market observation is bound to this canonical subject."
+        case .available:
+            "Exact decimal market observations with preserved source identity."
+        case .unavailable:
+            "Subject-linked market authority could not be loaded."
+        }
+    }
+}
+
+enum SubjectChainPresentation {
+    static func value(for evidence: SubjectChainEvidence) -> String {
+        switch evidence {
+        case .empty:
+            "No linked chain observations"
+        case let .available(records):
+            records.count == 1 ? "1 chain observation" : "\(records.count) chain observations"
+        case .unavailable:
+            "Unavailable"
+        }
+    }
+
+    static func detail(for evidence: SubjectChainEvidence) -> String {
+        switch evidence {
+        case .empty:
+            "No durable chain observation is bound to this canonical subject."
+        case .available:
+            "Exact chain pins with current quality and finality."
+        case .unavailable:
+            "Subject-linked chain authority could not be loaded."
         }
     }
 }

@@ -160,6 +160,8 @@ struct SubjectRegistryView: View {
                     ) {
                         alertsCard(snapshot.alerts)
                         researchCard(snapshot.research)
+                        marketCard(snapshot.market)
+                        chainCard(snapshot.chain)
                     }
 
                     documentsCard(snapshot.documents)
@@ -430,6 +432,89 @@ struct SubjectRegistryView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("subjects.category.research")
+    }
+
+    private func marketCard(_ evidence: SubjectMarketEvidence) -> some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 7) {
+                Label("Market", systemImage: "chart.xyaxis.line")
+                    .font(.headline)
+                Text(SubjectMarketPresentation.value(for: evidence))
+                    .font(.title3.weight(.semibold))
+                Text(SubjectMarketPresentation.detail(for: evidence))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                if case let .available(records) = evidence {
+                    ForEach(records) { record in
+                        Divider()
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("\(record.venueSymbol) · \(record.venue)")
+                                .font(.body.weight(.medium))
+                            Text("Last \(record.last) \(record.quote)")
+                                .font(.callout.monospacedDigit())
+                            Text(
+                                "Bid \(record.bid) · Ask \(record.ask) · \(record.quality.displayName) · \(record.providerQuality.displayName)"
+                            )
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            Text(record.sourceSubjectID)
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("subjects.category.market")
+    }
+
+    private func chainCard(_ evidence: SubjectChainEvidence) -> some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 7) {
+                Label("Chain", systemImage: "link")
+                    .font(.headline)
+                Text(SubjectChainPresentation.value(for: evidence))
+                    .font(.title3.weight(.semibold))
+                Text(SubjectChainPresentation.detail(for: evidence))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                if case let .available(records) = evidence {
+                    ForEach(records) { record in
+                        Divider()
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(
+                                "\(record.sourceFamily.rawValue.capitalized) · \(record.network) · #\(record.height)"
+                            )
+                            .font(.body.weight(.medium))
+                            Text(
+                                "\(record.transactionCount) transactions · \(record.measurementName.displayName) \(record.measurementValue)"
+                            )
+                            .font(.callout.monospacedDigit())
+                            Text(
+                                [
+                                    record.quality.displayName,
+                                    record.finality?.displayName,
+                                    record.providerQuality.displayName,
+                                ].compactMap { $0 }.joined(separator: " · ")
+                            )
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            Text("\(record.sourceSubjectID) · \(record.blockReference)")
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                                .textSelection(.enabled)
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("subjects.category.chain")
     }
 
     private var isRefreshing: Bool {
