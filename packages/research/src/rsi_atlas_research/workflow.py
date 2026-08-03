@@ -198,7 +198,7 @@ class InMemoryWorkflowStore:
             key=lambda item: item.checkpoint.updated_at,
             reverse=True,
         )
-        return rows[: max(1, min(limit, 200))]
+        return rows[: max(1, min(limit, 201))]
 
 
 class PostgresWorkflowStore:

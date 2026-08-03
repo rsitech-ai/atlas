@@ -84,6 +84,24 @@ class MonitoringRepository:
             return None
         return dict(row[0])
 
+    def list_alerts(
+        self, *, context: ArtifactCommandContext, limit: int = 201
+    ) -> list[dict[str, Any]]:
+        command = ArtifactCommandContext.model_validate(context)
+        bound = max(1, min(limit, 201))
+        with self._database.connect(autocommit=True) as connection:
+            rows = connection.execute(
+                """
+                SELECT payload
+                FROM atlas_monitoring.alerts
+                WHERE tenant_id = %s AND workspace_id = %s
+                ORDER BY detected_at DESC, alert_id ASC
+                LIMIT %s
+                """,
+                (command.tenant_id, command.workspace_id, bound),
+            ).fetchall()
+        return [dict(row[0]) for row in rows]
+
     def update_alert_status(self, *, alert: Alert) -> None:
         command = ArtifactCommandContext.model_validate(alert.context)
         with self._database.connect() as connection:

@@ -90,6 +90,22 @@
   2 remains `not_proven` until the complete Engineering Studio visibility surface and release
   artifact interaction evidence exist.
 
+### M2B. Command Center workspace overview
+
+- Goal: make criterion 3's dashboard categories visible from authoritative workspace data rather
+  than treating runtime component health as a substitute for workflows, source freshness, alerts,
+  and regression state.
+- Files / systems: strict contracts, research/collector/monitoring read projections, authenticated
+  workspace API, Swift client/store, and native Command Center sections.
+- Changes: add a read-only overview with disjoint workflow/source/alert counts and exact latest
+  timestamps; report regression qualification as explicitly unavailable until durable governed run
+  evidence exists; keep model/resource evidence sourced from the existing runtime status.
+- Verification: contract invariants; tenant/workspace API isolation; PostgreSQL-backed aggregation;
+  strict Swift decoding/client/store tests; native empty/loaded/unavailable states; complete gates.
+- Expected result: Command Center truthfully reports every criterion 3 category, while criterion 3
+  remains `not_proven` until source/alert/regression production authorities and release runtime are
+  fully qualified.
+
 ### M3. Production document intelligence and retrieval qualification
 
 - Goal: qualify born-digital and scanned PDF paths, five chunkers, retrieval, reranking, abstention, injection resistance, and citation/numerical integrity.
@@ -192,10 +208,25 @@
   focused red-green tests, all 82 Swift tests, and the product build pass. A compact debug launch
   showed the Analyst selector with exactly four unclipped destinations. Criterion 2 remains
   `not_proven` pending complete Studio modules and literal release accessibility/persistence proof.
-- 2026-08-03: Current: select the next unblocked product/UX criterion while the macOS Accessibility
-  permission gate blocks literal repair and all-preset interaction evidence.
-- 2026-08-03: Next: audit criterion 3 Command Center coverage against workflows, source freshness,
-  alerts, and regressions; implement the smallest honest native/data slice rather than placeholders.
+- 2026-08-03: Exact visibility-preset commit `ea379a6` passed the complete gate with 1,437 Python
+  tests, one optional ONNX skip, all 82 Swift tests, the Swift product build, lock validation,
+  Ruff/format, strict mypy, and parser dependency governance.
+- 2026-08-03: Current: M2B Command Center workspace overview. The audit confirmed the existing
+  screen reports runtime/model/resource components only; research workflows and observations have
+  authoritative read paths, monitoring alerts lack a list projection, and regression run history
+  has no durable production authority.
+- 2026-08-03: Completed the M2B backend half. A strict workspace-scoped projection now aggregates
+  the latest 200 workflows, observations, and alerts from authoritative reads, requests only a
+  201st sentinel record, and reports `visible_count` plus `has_more` instead of misrepresenting a
+  bounded window as a total. Unknown fields, inconsistent counts/states, non-UTC timestamps, and
+  cross-workspace reads fail closed. Regression history remains explicitly `unavailable` because
+  Atlas has no durable production regression authority. The focused cluster passes 50 tests,
+  including real PostgreSQL storage; Ruff, format, strict mypy, and diff checks pass.
+- 2026-08-03: Current: bind the strict Command Center overview to the native dashboard with exact
+  workspace identity, authenticated UDS transport, latest-request-wins refresh, explicit
+  empty/error/truncated states, and accessible presentation tests.
+- 2026-08-03: Next: exercise the native overview against a real local runtime, then update criterion
+  3 evidence without promoting it beyond the proven layer.
 
 ## Rollback / Recovery
 
