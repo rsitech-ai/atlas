@@ -93,7 +93,7 @@ from rsi_atlas_storage import (
     MigrationRunner,
     PostgresDatabase,
     SubjectConflictError,
-    SubjectIntegrityError,
+    SubjectRelationshipEndpointError,
     SubjectRepository,
     WorkflowRepository,
 )
@@ -378,7 +378,7 @@ def test_subject_relationship_requires_scoped_endpoints_and_is_replayable(
         evidence_refs=("observation:" + ("d" * 64),),
         recorded_at=source.recorded_at,
     )
-    with pytest.raises(SubjectIntegrityError, match="endpoint"):
+    with pytest.raises(SubjectRelationshipEndpointError, match="endpoint"):
         repository.save_relationship(relationship=missing)
 
 
