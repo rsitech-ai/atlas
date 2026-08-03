@@ -25,6 +25,10 @@ class SubjectIntegrityError(RuntimeError):
     """Raised when stored subject authority cannot be trusted."""
 
 
+class SubjectRelationshipEndpointError(SubjectIntegrityError):
+    """Raised when a relationship names a subject outside its workspace authority."""
+
+
 class SubjectRepository:
     """Persist and replay workspace-scoped canonical subject evidence."""
 
@@ -231,7 +235,7 @@ class SubjectRepository:
                         "stored subject relationship conflicts with submitted content"
                     )
         except ForeignKeyViolation as error:
-            raise SubjectIntegrityError(
+            raise SubjectRelationshipEndpointError(
                 "subject relationship endpoint is missing from this workspace"
             ) from error
         return relation
@@ -333,5 +337,6 @@ class SubjectRepository:
 __all__ = [
     "SubjectConflictError",
     "SubjectIntegrityError",
+    "SubjectRelationshipEndpointError",
     "SubjectRepository",
 ]

@@ -11,7 +11,14 @@ from typing import Literal, Self
 from unicodedata import category, normalize
 from uuid import UUID
 
-from pydantic import AwareDatetime, Field, StrictFloat, field_validator, model_validator
+from pydantic import (
+    AwareDatetime,
+    ConfigDict,
+    Field,
+    StrictFloat,
+    field_validator,
+    model_validator,
+)
 
 from rsi_atlas_contracts.artifact import ArtifactCommandContext
 from rsi_atlas_contracts.document_parsing import DocumentContractModel
@@ -26,6 +33,7 @@ _EVIDENCE_REF_PATTERN = re.compile(r"^[a-z][a-z0-9_-]{0,31}:[0-9a-f]{64}$")
 _EVM_IDENTIFIER_PATTERN = re.compile(r"^0x[0-9a-f]{40}$")
 _SOLANA_IDENTIFIER_PATTERN = re.compile(r"^[1-9A-HJ-NP-Za-km-z]{32,44}$")
 _BITCOIN_IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9:_./-]{15,127}$")
+_UUID_JSON_PATTERN = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
 
 class SubjectType(StrEnum):
@@ -245,6 +253,94 @@ class SubjectRelationship(_SubjectRelationshipBody):
         return self
 
 
+class SubjectRegistrationRequest(DocumentContractModel):
+    model_config = ConfigDict(strict=False)
+
+    subject_uuid: UUID
+    subject_type: SubjectType
+    canonical_name: str = Field(min_length=1, max_length=200)
+    aliases: tuple[str, ...] = Field(default=(), max_length=64)
+    external_identifiers: tuple[ExternalIdentifier, ...] = Field(default=(), max_length=64)
+    chain_identifiers: tuple[ChainIdentifier, ...] = Field(default=(), max_length=64)
+    valid_from: AwareDatetime
+    valid_to: AwareDatetime | None = None
+    resolution_decision: ResolutionDecision
+    resolution_confidence: StrictFloat = Field(ge=0.0, le=1.0)
+    resolution_evidence_refs: tuple[str, ...] = Field(min_length=1, max_length=64)
+    recorded_at: AwareDatetime
+
+    @model_validator(mode="before")
+    @classmethod
+    def require_exact_json_types(cls, value: object) -> object:
+        if not isinstance(value, dict):
+            return value
+        string_fields = (
+            "subject_uuid",
+            "subject_type",
+            "canonical_name",
+            "valid_from",
+            "resolution_decision",
+            "recorded_at",
+        )
+        if any(not isinstance(value.get(field), str) for field in string_fields):
+            raise ValueError("subject registration JSON string field is invalid")
+        if _UUID_JSON_PATTERN.fullmatch(str(value["subject_uuid"])) is None:
+            raise ValueError("subject UUID must use canonical lowercase JSON form")
+        for field in ("aliases", "external_identifiers", "chain_identifiers"):
+            if field in value and not isinstance(value[field], list):
+                raise ValueError("subject registration JSON collection is invalid")
+        if (
+            "valid_to" in value
+            and value["valid_to"] is not None
+            and not isinstance(value["valid_to"], str)
+        ):
+            raise ValueError("subject validity JSON field is invalid")
+        if type(value.get("resolution_confidence")) is not float:
+            raise ValueError("subject confidence must be a JSON number with decimal precision")
+        if not isinstance(value.get("resolution_evidence_refs"), list):
+            raise ValueError("subject evidence must be a JSON array")
+        return value
+
+
+class SubjectRelationshipRequest(DocumentContractModel):
+    model_config = ConfigDict(strict=False)
+
+    source_subject_id: str = Field(pattern=_SUBJECT_ID_PATTERN)
+    target_subject_id: str = Field(pattern=_SUBJECT_ID_PATTERN)
+    relationship_type: SubjectRelationshipType
+    valid_from: AwareDatetime
+    valid_to: AwareDatetime | None = None
+    resolution_confidence: StrictFloat = Field(ge=0.0, le=1.0)
+    evidence_refs: tuple[str, ...] = Field(min_length=1, max_length=64)
+    recorded_at: AwareDatetime
+
+    @model_validator(mode="before")
+    @classmethod
+    def require_exact_json_types(cls, value: object) -> object:
+        if not isinstance(value, dict):
+            return value
+        string_fields = (
+            "source_subject_id",
+            "target_subject_id",
+            "relationship_type",
+            "valid_from",
+            "recorded_at",
+        )
+        if any(not isinstance(value.get(field), str) for field in string_fields):
+            raise ValueError("subject relationship JSON string field is invalid")
+        if (
+            "valid_to" in value
+            and value["valid_to"] is not None
+            and not isinstance(value["valid_to"], str)
+        ):
+            raise ValueError("subject relationship validity JSON field is invalid")
+        if type(value.get("resolution_confidence")) is not float:
+            raise ValueError("relationship confidence must be a JSON number with decimal precision")
+        if not isinstance(value.get("evidence_refs"), list):
+            raise ValueError("relationship evidence must be a JSON array")
+        return value
+
+
 def _subject_record_body(record: _SubjectRecordBody) -> dict[str, object]:
     return record.model_dump(mode="json", exclude={"record_hash"})
 
@@ -331,7 +427,9 @@ __all__ = [
     "ExternalIdentifier",
     "ResolutionDecision",
     "SubjectRecord",
+    "SubjectRegistrationRequest",
     "SubjectRelationship",
+    "SubjectRelationshipRequest",
     "SubjectRelationshipType",
     "SubjectType",
     "build_subject_record",

@@ -1,4 +1,5 @@
 import os
+import re
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
@@ -34,7 +35,13 @@ from rsi_atlas_contracts import (
     SafeModeCapability,
     SemanticTriageRequest,
     SpecialistFinding,
+    SubjectRecord,
+    SubjectRegistrationRequest,
+    SubjectRelationship,
+    SubjectRelationshipRequest,
     SystemStatus,
+    build_subject_record,
+    build_subject_relationship,
 )
 from rsi_atlas_ingestion import MAX_PDF_BYTES, StagedPDFEvidence
 from rsi_atlas_ingestion.processing_pipeline import (
@@ -56,6 +63,10 @@ from rsi_atlas_storage import (
     DatabaseSettings,
     MigrationRunner,
     PostgresDatabase,
+    SubjectConflictError,
+    SubjectIntegrityError,
+    SubjectRelationshipEndpointError,
+    SubjectRepository,
 )
 from rsi_atlas_storage.retrieval_research_repository import (
     ReviewDecisionConflictError,
@@ -97,6 +108,7 @@ _DATABASE_CONNECT_TIMEOUT_SECONDS = 1
 _DATABASE_STATEMENT_TIMEOUT_MS = 10_000
 _DATABASE_LOCK_TIMEOUT_MS = 5_000
 _DATABASE_TRANSACTION_TIMEOUT_MS = 15_000
+_SUBJECT_ID_PATTERN = re.compile(r"^subject:[0-9a-f]{32}$")
 
 
 def _database_from_environment(safe_mode: SafeModeController | None = None) -> PostgresDatabase:
@@ -304,6 +316,28 @@ class ResearchPort(Protocol):
     ) -> ReportRepairRetrievalExpansion: ...
 
 
+class SubjectPort(Protocol):
+    def save_subject(self, *, subject: SubjectRecord) -> SubjectRecord: ...
+
+    def get_subject(
+        self, *, context: ArtifactCommandContext, subject_id: str
+    ) -> SubjectRecord | None: ...
+
+    def list_subjects(
+        self, *, context: ArtifactCommandContext, limit: int
+    ) -> list[SubjectRecord]: ...
+
+    def save_relationship(self, *, relationship: SubjectRelationship) -> SubjectRelationship: ...
+
+    def list_relationships(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        subject_id: str | None,
+        limit: int,
+    ) -> list[SubjectRelationship]: ...
+
+
 def create_app(
     status_factory: Callable[[], SystemStatus] | None = None,
     *,
@@ -313,6 +347,7 @@ def create_app(
     research_service: ResearchPort | None = None,
     collector_service: CollectorPort | None = None,
     monitoring_service: MonitoringPort | None = None,
+    subject_service: SubjectPort | None = None,
     phase6_service: Phase6Service | None = None,
     require_ipc_auth: bool | None = None,
     ipc_token_path: Path | None = None,
@@ -324,6 +359,7 @@ def create_app(
     configured_research: ResearchFacade | None = None
     configured_collectors: CollectorServices | None = None
     configured_monitoring: InMemoryMonitoringService | None = None
+    configured_subjects: SubjectRepository | None = None
     shared_database: PostgresDatabase | None = None
     operational_safe_mode = runtime_safe_mode()
     configured_phase6 = phase6_service or Phase6Service(safe_mode=operational_safe_mode)
@@ -386,6 +422,14 @@ def create_app(
         if configured_monitoring is None:
             configured_monitoring = InMemoryMonitoringService.from_database(resolve_database())
         return configured_monitoring
+
+    def resolve_subjects() -> SubjectPort:
+        nonlocal configured_subjects
+        if subject_service is not None:
+            return subject_service
+        if configured_subjects is None:
+            configured_subjects = SubjectRepository(resolve_database())
+        return configured_subjects
 
     def resolve_phase6() -> Phase6Service:
         return configured_phase6
@@ -481,6 +525,179 @@ def create_app(
             raise HTTPException(
                 status_code=503,
                 detail="Command Center workspace evidence is temporarily unavailable.",
+            ) from error
+
+    @application.post(
+        "/v1/workspaces/{workspace_id}/subjects",
+        response_model=SubjectRecord,
+        status_code=201,
+    )
+    async def register_subject(
+        request: Request,
+        workspace_id: UUID,
+        registration: SubjectRegistrationRequest,
+    ) -> SubjectRecord:
+        context = _workspace_context(request, workspace_id)
+        try:
+            subject = build_subject_record(
+                context=context,
+                subject_uuid=registration.subject_uuid,
+                subject_type=registration.subject_type,
+                canonical_name=registration.canonical_name,
+                aliases=registration.aliases,
+                external_identifiers=registration.external_identifiers,
+                chain_identifiers=registration.chain_identifiers,
+                valid_from=registration.valid_from,
+                valid_to=registration.valid_to,
+                resolution_decision=registration.resolution_decision,
+                resolution_confidence=registration.resolution_confidence,
+                resolution_evidence_refs=registration.resolution_evidence_refs,
+                recorded_at=registration.recorded_at,
+            )
+            service = await run_in_threadpool(resolve_subjects)
+            return await run_in_threadpool(service.save_subject, subject=subject)
+        except SubjectConflictError as error:
+            raise HTTPException(
+                status_code=409,
+                detail="Subject identity conflicts with stored authority.",
+            ) from error
+        except (ValidationError, ValueError) as error:
+            raise HTTPException(
+                status_code=422,
+                detail="Subject registration is invalid.",
+            ) from error
+        except Exception as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Subject registration is temporarily unavailable.",
+            ) from error
+
+    @application.get(
+        "/v1/workspaces/{workspace_id}/subjects",
+        response_model=list[SubjectRecord],
+    )
+    async def list_subjects(
+        request: Request,
+        workspace_id: UUID,
+        limit: int = Query(default=200, ge=1, le=200),
+    ) -> list[SubjectRecord]:
+        context = _workspace_context(request, workspace_id)
+        try:
+            service = await run_in_threadpool(resolve_subjects)
+            return await run_in_threadpool(service.list_subjects, context=context, limit=limit)
+        except Exception as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Subject listing is temporarily unavailable.",
+            ) from error
+
+    @application.get(
+        "/v1/workspaces/{workspace_id}/subjects/{subject_id}",
+        response_model=SubjectRecord,
+    )
+    async def get_subject(
+        request: Request,
+        workspace_id: UUID,
+        subject_id: str,
+    ) -> SubjectRecord:
+        if _SUBJECT_ID_PATTERN.fullmatch(subject_id) is None:
+            raise HTTPException(status_code=422, detail="Subject identifier is invalid.")
+        context = _workspace_context(request, workspace_id)
+        try:
+            service = await run_in_threadpool(resolve_subjects)
+            subject = await run_in_threadpool(
+                service.get_subject,
+                context=context,
+                subject_id=subject_id,
+            )
+        except Exception as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Subject retrieval is temporarily unavailable.",
+            ) from error
+        if subject is None:
+            raise HTTPException(status_code=404, detail="Subject was not found.")
+        return subject
+
+    @application.post(
+        "/v1/workspaces/{workspace_id}/subject-relationships",
+        response_model=SubjectRelationship,
+        status_code=201,
+    )
+    async def register_subject_relationship(
+        request: Request,
+        workspace_id: UUID,
+        registration: SubjectRelationshipRequest,
+    ) -> SubjectRelationship:
+        context = _workspace_context(request, workspace_id)
+        try:
+            relationship = build_subject_relationship(
+                context=context,
+                source_subject_id=registration.source_subject_id,
+                target_subject_id=registration.target_subject_id,
+                relationship_type=registration.relationship_type,
+                valid_from=registration.valid_from,
+                valid_to=registration.valid_to,
+                resolution_confidence=registration.resolution_confidence,
+                evidence_refs=registration.evidence_refs,
+                recorded_at=registration.recorded_at,
+            )
+            service = await run_in_threadpool(resolve_subjects)
+            return await run_in_threadpool(
+                service.save_relationship,
+                relationship=relationship,
+            )
+        except SubjectRelationshipEndpointError as error:
+            raise HTTPException(
+                status_code=422,
+                detail="Subject relationship endpoints are invalid.",
+            ) from error
+        except SubjectConflictError as error:
+            raise HTTPException(
+                status_code=409,
+                detail="Subject relationship conflicts with stored authority.",
+            ) from error
+        except (ValidationError, ValueError) as error:
+            raise HTTPException(
+                status_code=422,
+                detail="Subject relationship is invalid.",
+            ) from error
+        except Exception as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Subject relationship registration is temporarily unavailable.",
+            ) from error
+
+    @application.get(
+        "/v1/workspaces/{workspace_id}/subjects/{subject_id}/relationships",
+        response_model=list[SubjectRelationship],
+    )
+    async def list_subject_relationships(
+        request: Request,
+        workspace_id: UUID,
+        subject_id: str,
+        limit: int = Query(default=200, ge=1, le=200),
+    ) -> list[SubjectRelationship]:
+        if _SUBJECT_ID_PATTERN.fullmatch(subject_id) is None:
+            raise HTTPException(status_code=422, detail="Subject identifier is invalid.")
+        context = _workspace_context(request, workspace_id)
+        try:
+            service = await run_in_threadpool(resolve_subjects)
+            return await run_in_threadpool(
+                service.list_relationships,
+                context=context,
+                subject_id=subject_id,
+                limit=limit,
+            )
+        except SubjectIntegrityError as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Subject relationships are temporarily unavailable.",
+            ) from error
+        except Exception as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Subject relationships are temporarily unavailable.",
             ) from error
 
     @application.post(
