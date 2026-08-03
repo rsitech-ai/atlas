@@ -383,15 +383,18 @@
       "status": "not_proven",
       "evidence_refs": [
         "docs/acceptance-matrix.md",
+        "packages/ingestion/tests/test_index_publication.py",
+        "packages/retrieval/tests/test_exact_identifiers.py",
         "packages/retrieval/tests/test_hybrid_search.py",
         "docs/verification/2026-08-03-retrieval-qualification-audit.md"
       ],
       "automated_evidence": [
-        "Active-publication exact retrieval and exact-hit coverage are tested for EVM addresses only."
+        "One shared indexing/query recognizer canonicalizes EVM addresses and Bitcoin transaction IDs, validates Solana 32-byte Base58 account keys, validates Bitcoin Base58Check and Bech32/Bech32m addresses, and rejects invalid checksums or witness encodings.",
+        "Exact candidate generation is tested for EVM, Solana, Bitcoin transaction ID, Bitcoin Base58Check, and Bitcoin Bech32 queries; active-publication exact-hit coverage remains integration-tested."
       ],
       "runtime_evidence": [],
       "artifact_evidence": [],
-      "next_action": "Implement and qualify Solana and Bitcoin identifier extraction/index lookup alongside EVM, then capture runtime and signed-artifact evidence.",
+      "next_action": "Run a fresh native import/index/query workflow containing sealed EVM, Solana, and Bitcoin identifiers, inspect exact component ranks, then repeat against the signed release artifact.",
       "owner_gate": null
     },
     {
