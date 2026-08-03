@@ -8,12 +8,19 @@
       "requirement": "Native SwiftUI application launches and controls the full local runtime.",
       "status": "not_proven",
       "evidence_refs": [
-        "docs/acceptance-matrix.md"
+        "docs/acceptance-matrix.md",
+        "docs/verification/2026-07-28-evidence-research-report-e2e.md",
+        "tests/test_runtime_script_defaults.py",
+        "apps/macos/Tests/RSIAtlasCoreTests/LocalEngineSupervisorTests.swift"
       ],
-      "automated_evidence": [],
-      "runtime_evidence": [],
+      "automated_evidence": [
+        "The launcher default is regression-locked outside read-only resources, and Swift supervisor tests cover the local engine lifecycle."
+      ],
+      "runtime_evidence": [
+        "On 2026-08-03 the native app launched an authenticated UDS engine, imported and processed a three-page PDF, published six chunks, and survived an owned app/engine restart."
+      ],
       "artifact_evidence": [],
-      "next_action": "Implement or audit criterion 1, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "next_action": "Prove every remaining local runtime control from the native app, then repeat against the signed release artifact on a clean machine.",
       "owner_gate": null
     },
     {
@@ -73,12 +80,18 @@
       "requirement": "Evidence Inspector resolves every citation to a source region or structured observation.",
       "status": "not_proven",
       "evidence_refs": [
-        "docs/acceptance-matrix.md"
+        "docs/acceptance-matrix.md",
+        "services/engine/tests/test_evidence_research_report_e2e.py",
+        "docs/verification/2026-07-28-evidence-research-report-e2e.md"
       ],
-      "automated_evidence": [],
-      "runtime_evidence": [],
+      "automated_evidence": [
+        "The PostgreSQL vertical E2E test requires resolved page citations and rejects lineage issues before approval."
+      ],
+      "runtime_evidence": [
+        "The 2026-08-03 live workflow produced three resolved document citations with page locators and zero lineage issues; exact native citation-region inspection remains open."
+      ],
       "artifact_evidence": [],
-      "next_action": "Implement or audit criterion 6, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "next_action": "Exercise every citation type in the native inspector and capture exact source-region or structured-observation evidence from the release artifact.",
       "owner_gate": null
     },
     {
@@ -164,12 +177,18 @@
       "requirement": "Canonical page/layout provenance is preserved.",
       "status": "not_proven",
       "evidence_refs": [
-        "docs/acceptance-matrix.md"
+        "docs/acceptance-matrix.md",
+        "services/engine/tests/test_document_processing_api.py",
+        "docs/verification/2026-07-28-evidence-research-report-e2e.md"
       ],
-      "automated_evidence": [],
-      "runtime_evidence": [],
+      "automated_evidence": [
+        "Document-processing API tests freeze canonical page identity, parser evidence, and page reconstruction contracts."
+      ],
+      "runtime_evidence": [
+        "The native Evidence surface displayed the immutable raw SHA, canonical SHA, parser version, three pages, ordered elements, and page text on 2026-08-03."
+      ],
       "artifact_evidence": [],
-      "next_action": "Implement or audit criterion 13, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "next_action": "Complete layout-region and OCR provenance qualification across the governed corpus, then capture signed-artifact evidence.",
       "owner_gate": null
     },
     {
@@ -271,12 +290,18 @@
       "requirement": "Page-level citation reconstruction works.",
       "status": "not_proven",
       "evidence_refs": [
-        "docs/acceptance-matrix.md"
+        "docs/acceptance-matrix.md",
+        "services/engine/tests/test_evidence_research_report_e2e.py",
+        "apps/macos/Tests/RSIAtlasCoreTests/ResearchWorkspaceDecodingTests.swift"
       ],
-      "automated_evidence": [],
-      "runtime_evidence": [],
+      "automated_evidence": [
+        "The vertical E2E and Swift decoding fixtures require page numbers on persisted resolved citations."
+      ],
+      "runtime_evidence": [
+        "The 2026-08-03 live cited report reconstructed three citations to pages 3, 1, and 3 after a full engine/app restart."
+      ],
       "artifact_evidence": [],
-      "next_action": "Implement or audit criterion 21, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "next_action": "Qualify page reconstruction across parser/OCR variants and inspect it in the signed native artifact.",
       "owner_gate": null
     },
     {
@@ -310,12 +335,19 @@
       "requirement": "Strict offline ingestion completes without network access.",
       "status": "not_proven",
       "evidence_refs": [
-        "docs/acceptance-matrix.md"
+        "docs/acceptance-matrix.md",
+        "packages/security/tests/test_network_policy.py",
+        "packages/security/tests/test_zero_egress_verifier.py",
+        "docs/verification/2026-07-28-evidence-research-report-e2e.md"
       ],
-      "automated_evidence": [],
-      "runtime_evidence": [],
+      "automated_evidence": [
+        "Network-policy and zero-egress verifier suites cover the deny-by-default local boundary."
+      ],
+      "runtime_evidence": [
+        "The 2026-08-03 Command Center reported the strict offline policy healthy while native import and processing completed over authenticated UDS."
+      ],
       "artifact_evidence": [],
-      "next_action": "Implement or audit criterion 24, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "next_action": "Record a network-denial ingestion run against the exact signed distribution artifact before promotion.",
       "owner_gate": null
     },
     {
@@ -674,12 +706,18 @@
       "requirement": "Citations bind before rendering.",
       "status": "not_proven",
       "evidence_refs": [
-        "docs/acceptance-matrix.md"
+        "docs/acceptance-matrix.md",
+        "packages/research/tests/test_cited_reports.py",
+        "services/engine/tests/test_evidence_research_report_e2e.py"
       ],
-      "automated_evidence": [],
-      "runtime_evidence": [],
+      "automated_evidence": [
+        "Cited-report and vertical E2E tests require resolved citations before a report can reach analyst review."
+      ],
+      "runtime_evidence": [
+        "The 2026-08-03 workflow reached awaiting_human with three bound citations and zero issues before the immutable decision was accepted."
+      ],
       "artifact_evidence": [],
-      "next_action": "Implement or audit criterion 52, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "next_action": "Exercise citation binding for every citation family and prove rendering order in the signed native artifact.",
       "owner_gate": null
     },
     {
@@ -752,12 +790,19 @@
       "requirement": "Review decisions are immutable.",
       "status": "not_proven",
       "evidence_refs": [
-        "docs/acceptance-matrix.md"
+        "docs/acceptance-matrix.md",
+        "packages/research/tests/test_workflow.py",
+        "services/engine/tests/test_evidence_research_report_e2e.py",
+        "docs/verification/2026-07-28-evidence-research-report-e2e.md"
       ],
-      "automated_evidence": [],
-      "runtime_evidence": [],
+      "automated_evidence": [
+        "Workflow and PostgreSQL E2E tests freeze decision conflict and same-decision idempotency semantics."
+      ],
+      "runtime_evidence": [
+        "After a full app/engine restart on 2026-08-03, the same approval decision was submitted twice and preserved one decision ID, action, rationale, and completed checkpoint."
+      ],
       "artifact_evidence": [],
-      "next_action": "Implement or audit criterion 58, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "next_action": "Complete the rationale and decision interaction in the native release artifact and verify immutable replay from a clean install.",
       "owner_gate": null
     },
     {
@@ -1480,12 +1525,19 @@
       "requirement": "No production TCP API exists.",
       "status": "not_proven",
       "evidence_refs": [
-        "docs/acceptance-matrix.md"
+        "docs/acceptance-matrix.md",
+        "packages/security/tests/test_ipc.py",
+        "tests/test_wait_engine_ipc.py",
+        "docs/verification/2026-07-28-evidence-research-report-e2e.md"
       ],
-      "automated_evidence": [],
-      "runtime_evidence": [],
+      "automated_evidence": [
+        "IPC policy and authenticated readiness tests require Unix-domain release transport and reject missing authentication."
+      ],
+      "runtime_evidence": [
+        "The 2026-08-03 production launcher reported ipc_ready mode=unix_domain status=200; the owned engine exposed only its owner-private socket during the native workflow and restart."
+      ],
       "artifact_evidence": [],
-      "next_action": "Implement or audit criterion 114, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "next_action": "Repeat a recorded socket/process inspection against the exact signed distribution artifact and prove no TCP listener exists.",
       "owner_gate": null
     },
     {
@@ -1768,12 +1820,18 @@
       "requirement": "Deliberate worker/process termination followed by checkpointed recovery without duplicate publication.",
       "status": "not_proven",
       "evidence_refs": [
-        "docs/acceptance-matrix.md"
+        "docs/acceptance-matrix.md",
+        "services/engine/tests/test_evidence_research_report_e2e.py",
+        "docs/verification/2026-07-28-evidence-research-report-e2e.md"
       ],
-      "automated_evidence": [],
-      "runtime_evidence": [],
+      "automated_evidence": [
+        "The PostgreSQL vertical E2E test proves awaiting-human persistence, facade restart, idempotent approval, and exactly one immutable review."
+      ],
+      "runtime_evidence": [
+        "The 2026-08-03 live app/engine restart preserved one published index and rehydrated workflow 94c21c5b-5288-95e5-bc34-1d0e740503fe with three citations before idempotent completion."
+      ],
       "artifact_evidence": [],
-      "next_action": "Implement or audit Appendix D capability durable-workflow, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "next_action": "Add deliberate mid-stage worker termination and duplicate-publication assertions, then repeat recovery against the signed clean-install artifact.",
       "owner_gate": null
     },
     {
