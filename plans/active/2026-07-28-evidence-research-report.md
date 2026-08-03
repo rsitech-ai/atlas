@@ -884,6 +884,9 @@ git commit -m "test(research): prove native cited workflow"
   debug app passed the offline sandbox using debug-only external-engine and timed-exit arguments;
   external TCP and mDNS were denied and only the exact UDS was allowed. Step 7 remains open for
   literal UI/accessibility/appearance and signed-artifact evidence.
+- 2026-08-03: Exact commit `b2b7342` passed the complete repository gate with 1,437 Python tests,
+  one optional ONNX skip, all 78 Swift tests, the Swift product build, lock validation, Ruff/format,
+  strict mypy, and parser dependency governance.
 
 ## Rollback / Recovery
 

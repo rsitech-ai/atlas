@@ -23,6 +23,11 @@ supervised authenticated UDS without enabling the loopback-TCP development flag.
 
 ## Automated and runtime evidence
 
+The complete repository gate passed at exact code/evidence commit
+`b2b734201ef55f333fdfa770247b6ad5a69c165b`: **1,437 Python tests passed**, one optional ONNX
+test skipped, all **78 Swift tests passed**, and the Swift product built. Lock validation, Ruff,
+Ruff formatting, strict mypy, and parser dependency governance also passed.
+
 ```text
 uv run pytest -q packages/security/tests/test_ipc.py \
   services/engine/tests/test_server.py \
