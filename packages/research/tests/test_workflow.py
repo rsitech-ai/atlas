@@ -25,6 +25,7 @@ from rsi_atlas_contracts import (
     ReportLineageValidation,
     ReportNumericalValidation,
     ReportPublicationOutcome,
+    ReportRepairFailureKind,
     ReportSection,
     ResearchAssertion,
     ResearchQuery,
@@ -48,13 +49,17 @@ from rsi_atlas_contracts import (
     specialist_task_id,
 )
 from rsi_atlas_research import (
+    CitationDependencyValidatorError,
     DeterministicCalculator,
     ReportLineageValidator,
+    ReportLineageValidatorError,
     ReportNumericalValidator,
+    ReportNumericalValidatorError,
     bind_exact_assertion_sentences,
 )
 from rsi_atlas_research.workflow import (
     InMemoryWorkflowStore,
+    ReportValidationFailure,
     ResearchWorkflow,
     WorkflowAttempt,
     WorkflowCheckpoint,
@@ -419,7 +424,7 @@ class _FailingNumericalOrchestrator(_HappyOrchestrator):
         now: datetime | None = None,
     ) -> ReportNumericalValidation:
         del report, now
-        raise RuntimeError("injected numerical validation failure")
+        raise ReportNumericalValidatorError("injected numerical validation failure")
 
 
 class _FailingLineageOrchestrator(_HappyOrchestrator):
@@ -431,7 +436,7 @@ class _FailingLineageOrchestrator(_HappyOrchestrator):
         now: datetime | None = None,
     ) -> ReportLineageValidation:
         del report, numerical, now
-        raise RuntimeError("injected report lineage failure")
+        raise ReportLineageValidatorError("injected report lineage failure")
 
 
 class _FailingCitationOrchestrator(_HappyOrchestrator):
@@ -442,7 +447,7 @@ class _FailingCitationOrchestrator(_HappyOrchestrator):
         now: datetime | None = None,
     ) -> CitationDependencyValidation:
         del report, now
-        raise RuntimeError("injected citation dependency failure")
+        raise CitationDependencyValidatorError("injected citation dependency failure")
 
 
 def _query() -> ResearchQuery:
@@ -694,8 +699,10 @@ def test_numerical_failure_cannot_reach_human_review() -> None:
     try:
         workflow.start(query=query, title="Fees", now=NOW)
         raise AssertionError("expected numerical validation failure")
-    except RuntimeError as error:
-        assert str(error) == "injected numerical validation failure"
+    except ReportValidationFailure as error:
+        assert error.failure_kind is ReportRepairFailureKind.NUMERICAL_MISMATCH
+        assert error.affected_section_ids == ("findings",)
+        assert error.deterministic_failure_codes == ("numerical_validation_failed",)
 
     attempt = store.get(workflow_id_for_query(query_id=query.query_id))
     assert attempt is not None
@@ -716,8 +723,10 @@ def test_lineage_failure_cannot_reach_human_review() -> None:
     try:
         workflow.start(query=query, title="Fees", now=NOW)
         raise AssertionError("expected report lineage validation failure")
-    except RuntimeError as error:
-        assert str(error) == "injected report lineage failure"
+    except ReportValidationFailure as error:
+        assert error.failure_kind is ReportRepairFailureKind.UNSUPPORTED_CLAIM
+        assert error.affected_section_ids == ("findings",)
+        assert error.deterministic_failure_codes == ("lineage_validation_failed",)
 
     attempt = store.get(workflow_id_for_query(query_id=query.query_id))
     assert attempt is not None
@@ -742,8 +751,10 @@ def test_citation_failure_cannot_reach_lineage_or_human_review() -> None:
     try:
         workflow.start(query=query, title="Fees", now=NOW)
         raise AssertionError("expected citation dependency validation failure")
-    except RuntimeError as error:
-        assert str(error) == "injected citation dependency failure"
+    except ReportValidationFailure as error:
+        assert error.failure_kind is ReportRepairFailureKind.MISSING_CITATION
+        assert error.affected_section_ids == ("findings",)
+        assert error.deterministic_failure_codes == ("citation_validation_failed",)
 
     attempt = store.get(workflow_id_for_query(query_id=query.query_id))
     assert attempt is not None

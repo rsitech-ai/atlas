@@ -15,11 +15,9 @@ from rsi_atlas_contracts import (
     ArtifactCommandContext,
     EvidencePacket,
     ReportDraft,
-    ReportRepairFailureKind,
     ReportRepairNextAction,
     ReportRepairRetrievalExpansion,
     ReportRepairSectionEdit,
-    ReportRepairTask,
     ResearchQuery,
     RetrievalAbstention,
     RetrievalReplayComparison,
@@ -51,6 +49,7 @@ from rsi_atlas_research import (
     WorkflowStep,
     create_report_repair_retrieval_expansion,
 )
+from rsi_atlas_research.workflow import ReportValidationFailure, workflow_id_for_query
 from rsi_atlas_retrieval import (
     DenseQueryUnavailable,
     HybridRetrievalService,
@@ -324,6 +323,14 @@ class ResearchFacade:
             return _workflow_response(checkpoint=checkpoint, interrupted=False)
         except WorkflowInterrupted as error:
             return _workflow_response(checkpoint=error.checkpoint, interrupted=True)
+        except ReportValidationFailure as error:
+            return self._start_automatic_repair(
+                context=query.context,
+                workflow=workflow,
+                workflow_id=workflow_id_for_query(query_id=query.query_id),
+                failure=error,
+                now=now,
+            )
 
     def resume_workflow(
         self,
@@ -435,6 +442,36 @@ class ResearchFacade:
             return _workflow_response(checkpoint=checkpoint, interrupted=False)
         except WorkflowInterrupted as error:
             return _workflow_response(checkpoint=error.checkpoint, interrupted=True)
+        except ReportValidationFailure as error:
+            return self._start_automatic_repair(
+                context=context,
+                workflow=workflow,
+                workflow_id=workflow_id,
+                failure=error,
+                now=now,
+            )
+
+    def _start_automatic_repair(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        workflow: ResearchWorkflow,
+        workflow_id: UUID,
+        failure: ReportValidationFailure,
+        now: datetime | None,
+    ) -> dict[str, Any]:
+        attempt = workflow.get(workflow_id)
+        if attempt is None or attempt.report is None:
+            raise RuntimeError("validation failure has no durable report")
+        self._services.repair_coordinator().start(
+            context=context,
+            report=attempt.report,
+            failure_kind=failure.failure_kind,
+            affected_section_ids=failure.affected_section_ids,
+            deterministic_failure_codes=failure.deterministic_failure_codes,
+            now=now or datetime.now(UTC),
+        )
+        return _workflow_response(checkpoint=attempt.checkpoint, interrupted=True)
 
     def _approval_is_blocked_by_repair(
         self,
@@ -460,31 +497,6 @@ class ResearchFacade:
             revalidation is None
             or revalidation.next_action is not ReportRepairNextAction.REVIEW_REPAIRED_REPORT
             or revalidation.candidate_report_id != report.report_id
-        )
-
-    def start_workflow_repair(
-        self,
-        *,
-        context: ArtifactCommandContext,
-        workflow_id: UUID,
-        failure_kind: ReportRepairFailureKind,
-        affected_section_ids: tuple[str, ...],
-        deterministic_failure_codes: tuple[str, ...],
-        now: datetime | None = None,
-    ) -> ReportRepairTask:
-        self._services.safe_mode.require(SafeModeCapability.WORKFLOW_RESUMPTION)
-        attempt = self._services.workflow_for(context).get(workflow_id)
-        if attempt is None:
-            raise LookupError("workflow_not_found")
-        if attempt.checkpoint.step is not WorkflowStep.AWAITING_HUMAN or attempt.report is None:
-            raise RuntimeError("workflow is not available for targeted repair")
-        return self._services.repair_coordinator().start(
-            context=context,
-            report=attempt.report,
-            failure_kind=failure_kind,
-            affected_section_ids=affected_section_ids,
-            deterministic_failure_codes=deterministic_failure_codes,
-            now=now or datetime.now(UTC),
         )
 
     def submit_workflow_repair_candidate(

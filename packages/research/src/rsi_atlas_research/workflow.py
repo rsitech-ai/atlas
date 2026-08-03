@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from enum import StrEnum
 from hashlib import sha256
@@ -12,10 +13,12 @@ from uuid import UUID, uuid4
 from pydantic import Field, model_validator
 from rsi_atlas_contracts import (
     CitationDependencyValidation,
+    CitationRole,
     EvidencePacket,
     ReportDraft,
     ReportLineageValidation,
     ReportNumericalValidation,
+    ReportRepairFailureKind,
     ResearchQuery,
     RetrievalAbstention,
     ReviewAction,
@@ -24,7 +27,15 @@ from rsi_atlas_contracts import (
 )
 from rsi_atlas_contracts.document_parsing import DocumentContractModel
 
+from rsi_atlas_research.citation_dependencies import (
+    CitationDependencyValidatorError,
+    CitationSourceResolverError,
+)
+from rsi_atlas_research.numerical_reports import ReportNumericalValidatorError
+from rsi_atlas_research.report_lineage import ReportLineageValidatorError
 from rsi_atlas_research.service import ResearchOrchestrator
+
+_NUMBER_TOKEN = re.compile(r"(?<![A-Za-z0-9_])[-+]?[0-9][0-9,.]*%?(?![A-Za-z0-9_])")
 
 
 class WorkflowStep(StrEnum):
@@ -352,6 +363,26 @@ class WorkflowInterrupted(RuntimeError):
         self.checkpoint = checkpoint
 
 
+class ReportValidationFailure(RuntimeError):
+    """Typed repair authority derived from a deterministic validator stage."""
+
+    def __init__(
+        self,
+        *,
+        failure_kind: ReportRepairFailureKind,
+        affected_section_ids: tuple[str, ...],
+        deterministic_failure_codes: tuple[str, ...],
+    ) -> None:
+        if not affected_section_ids or len(set(affected_section_ids)) != len(affected_section_ids):
+            raise ValueError("validation failure requires unique affected sections")
+        if not deterministic_failure_codes:
+            raise ValueError("validation failure requires deterministic codes")
+        super().__init__(deterministic_failure_codes[0])
+        self.failure_kind = failure_kind
+        self.affected_section_ids = affected_section_ids
+        self.deterministic_failure_codes = deterministic_failure_codes
+
+
 class ResearchWorkflow:
     """Linear retrieve → specialist → draft → await human; resume from last step."""
 
@@ -483,10 +514,13 @@ class ResearchWorkflow:
 
         if checkpoint.step is WorkflowStep.DRAFTED:
             report = self._require_report(wf_id, checkpoint)
-            validation = self._orchestrator.validate_report_numbers(
-                report=report,
-                now=recorded,
-            )
+            try:
+                validation = self._orchestrator.validate_report_numbers(
+                    report=report,
+                    now=recorded,
+                )
+            except ReportNumericalValidatorError as error:
+                raise _numerical_validation_failure(report) from error
             checkpoint = checkpoint.model_copy(
                 update={
                     "step": WorkflowStep.NUMERICALLY_VALIDATED,
@@ -504,10 +538,13 @@ class ResearchWorkflow:
         if checkpoint.step is WorkflowStep.NUMERICALLY_VALIDATED:
             report = self._require_report(wf_id, checkpoint)
             numerical = self._require_numerical_validation(wf_id, checkpoint)
-            citation_validation = self._orchestrator.validate_report_citations(
-                report=report,
-                now=recorded,
-            )
+            try:
+                citation_validation = self._orchestrator.validate_report_citations(
+                    report=report,
+                    now=recorded,
+                )
+            except (CitationDependencyValidatorError, CitationSourceResolverError) as error:
+                raise _citation_validation_failure(report) from error
             checkpoint = checkpoint.model_copy(
                 update={
                     "step": WorkflowStep.CITATIONS_VALIDATED,
@@ -527,11 +564,14 @@ class ResearchWorkflow:
             report = self._require_report(wf_id, checkpoint)
             numerical = self._require_numerical_validation(wf_id, checkpoint)
             citation_validation = self._require_citation_validation(wf_id, checkpoint)
-            lineage = self._orchestrator.validate_report_lineage(
-                report=report,
-                numerical=numerical,
-                now=recorded,
-            )
+            try:
+                lineage = self._orchestrator.validate_report_lineage(
+                    report=report,
+                    numerical=numerical,
+                    now=recorded,
+                )
+            except ReportLineageValidatorError as error:
+                raise _lineage_validation_failure(report) from error
             checkpoint = checkpoint.model_copy(
                 update={
                     "step": WorkflowStep.LINEAGE_VALIDATED,
@@ -764,6 +804,74 @@ class ResearchWorkflow:
         return attempt.citation_validation
 
 
+def _assertion_sections(report: ReportDraft) -> tuple[str, ...]:
+    return tuple(section.section_id for section in report.sections if section.assertion_ids)
+
+
+def _numerical_validation_failure(report: ReportDraft) -> ReportValidationFailure:
+    affected = tuple(
+        section.section_id for section in report.sections if _NUMBER_TOKEN.search(section.prose)
+    )
+    return ReportValidationFailure(
+        failure_kind=ReportRepairFailureKind.NUMERICAL_MISMATCH,
+        affected_section_ids=affected or _assertion_sections(report),
+        deterministic_failure_codes=("numerical_validation_failed",),
+    )
+
+
+def _citation_validation_failure(report: ReportDraft) -> ReportValidationFailure:
+    directly_supported = {
+        item.assertion_id for item in report.citations if item.role is CitationRole.DIRECT_SUPPORT
+    }
+    missing = tuple(
+        section.section_id
+        for section in report.sections
+        if any(item not in directly_supported for item in section.assertion_ids)
+    )
+    cited_assertions = {item.assertion_id for item in report.citations}
+    implicated = tuple(
+        section.section_id
+        for section in report.sections
+        if any(item in cited_assertions for item in section.assertion_ids)
+    )
+    return ReportValidationFailure(
+        failure_kind=ReportRepairFailureKind.MISSING_CITATION,
+        affected_section_ids=missing or implicated or _assertion_sections(report),
+        deterministic_failure_codes=("citation_validation_failed",),
+    )
+
+
+def _lineage_validation_failure(report: ReportDraft) -> ReportValidationFailure:
+    assertion_by_id = {item.assertion_id: item for item in report.assertions}
+    directly_supported = {
+        item.assertion_id for item in report.citations if item.role is CitationRole.DIRECT_SUPPORT
+    }
+    missing_citations = tuple(
+        section.section_id
+        for section in report.sections
+        if any(item not in directly_supported for item in section.assertion_ids)
+    )
+    unsupported = tuple(
+        section.section_id
+        for section in report.sections
+        if " ".join(
+            assertion_by_id[item].statement
+            for item in section.assertion_ids
+            if item in assertion_by_id
+        ).strip()
+        != section.prose.strip()
+    )
+    return ReportValidationFailure(
+        failure_kind=(
+            ReportRepairFailureKind.MISSING_CITATION
+            if missing_citations
+            else ReportRepairFailureKind.UNSUPPORTED_CLAIM
+        ),
+        affected_section_ids=(missing_citations or unsupported or _assertion_sections(report)),
+        deterministic_failure_codes=("lineage_validation_failed",),
+    )
+
+
 def checkpoint_fingerprint(checkpoint: WorkflowCheckpoint) -> str:
     return sha256(
         dumps(checkpoint.model_dump(mode="json"), sort_keys=True, separators=(",", ":")).encode()
@@ -777,6 +885,7 @@ def new_workflow_id() -> UUID:
 __all__ = [
     "InMemoryWorkflowStore",
     "PostgresWorkflowStore",
+    "ReportValidationFailure",
     "ResearchWorkflow",
     "WorkflowAttempt",
     "WorkflowCheckpoint",

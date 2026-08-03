@@ -652,6 +652,31 @@ class _RepairValidators:
         return SimpleNamespace(validation_id="report-lineage-validation:" + ("8" * 64))
 
 
+def test_coordinator_can_start_numerical_repair_without_a_passing_validation() -> None:
+    base = _report()
+    invalid_section = base.sections[1].model_copy(
+        update={"prose": base.sections[1].prose + " The reported value is 42%."}
+    )
+    original = ReportDraft.model_validate(
+        base.model_copy(update={"sections": (base.sections[0], invalid_section)}).model_dump(
+            mode="python"
+        )
+    )
+    store = _RepairStore(original)
+
+    task = ReportRepairCoordinator(store=store, validators=_RepairValidators()).start(
+        context=CONTEXT,
+        report=original,
+        failure_kind=ReportRepairFailureKind.NUMERICAL_MISMATCH,
+        affected_section_ids=("findings",),
+        deterministic_failure_codes=("numerical_validation_failed",),
+        now=NOW,
+    )
+
+    assert task.authoritative_calculation_ids == ()
+    assert task.affected_section_ids == ("findings",)
+
+
 def test_coordinator_runs_server_validators_and_is_idempotent() -> None:
     original = _report()
     store = _RepairStore(original)
