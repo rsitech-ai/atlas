@@ -16,6 +16,8 @@ from rsi_atlas_contracts import (
     ReportLineageValidation,
     ReportNumericalValidation,
     ReportRepairAssessment,
+    ReportRepairNextAction,
+    ReportRepairRevalidation,
     ReportRepairTask,
     RetrievalAbstention,
     RetrievalExecutionSnapshot,
@@ -954,14 +956,15 @@ class RetrievalResearchRepository:
         ):
             raise ReportRepairIntegrityError("repair task does not match stored report")
         self._validate_repair_calculation_dependencies(context=command, task=frozen)
+        self._validate_repair_round_chain(context=command, task=frozen)
         with self._database.connect() as connection:
             connection.execute(
                 """
                 INSERT INTO atlas_research.report_repair_tasks (
                     tenant_id, workspace_id, task_id, original_report_id,
                     original_content_hash, round_number, failure_kind,
-                    payload, created_at
-                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    prior_revalidation_id, payload, created_at
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 ON CONFLICT (tenant_id, workspace_id, task_id) DO NOTHING
                 """,
                 (
@@ -972,6 +975,7 @@ class RetrievalResearchRepository:
                     frozen.original_content_hash,
                     frozen.round_number,
                     frozen.failure_kind.value,
+                    frozen.prior_revalidation_id,
                     Jsonb(frozen.model_dump(mode="json")),
                     frozen.created_at,
                 ),
@@ -983,7 +987,15 @@ class RetrievalResearchRepository:
                 """,
                 (command.tenant_id, command.workspace_id, frozen.task_id),
             ).fetchone()
-            if row is None or dict(row[0]) != frozen.model_dump(mode="json"):
+            try:
+                stored = (
+                    ReportRepairTask.model_validate_json(dumps(dict(row[0])))
+                    if row is not None
+                    else None
+                )
+            except ValueError:
+                stored = None
+            if stored != frozen:
                 raise ReportRepairConflictError(
                     "repair task identity stores different immutable content"
                 )
@@ -999,7 +1011,7 @@ class RetrievalResearchRepository:
         row = self._database.fetch_one(
             """
             SELECT original_report_id, original_content_hash, round_number,
-                   failure_kind, created_at, payload
+                   failure_kind, prior_revalidation_id, created_at, payload
             FROM atlas_research.report_repair_tasks
             WHERE tenant_id = %s AND workspace_id = %s AND task_id = %s
             """,
@@ -1008,7 +1020,7 @@ class RetrievalResearchRepository:
         if row is None:
             return None
         try:
-            task = ReportRepairTask.model_validate_json(dumps(dict(row[5])))
+            task = ReportRepairTask.model_validate_json(dumps(dict(row[6])))
         except ValueError as error:
             raise ReportRepairIntegrityError("stored repair task is invalid") from error
         if (
@@ -1017,7 +1029,8 @@ class RetrievalResearchRepository:
             or task.original_content_hash != row[1]
             or task.round_number != row[2]
             or task.failure_kind.value != row[3]
-            or task.created_at != row[4]
+            or task.prior_revalidation_id != row[4]
+            or task.created_at != row[5]
         ):
             raise ReportRepairIntegrityError("stored repair task metadata mismatch")
         report_payload = self.get_report(context=command, report_id=task.original_report_id)
@@ -1030,6 +1043,7 @@ class RetrievalResearchRepository:
         if report_numerical_content_hash(report) != task.original_content_hash:
             raise ReportRepairIntegrityError("stored repair report content mismatch")
         self._validate_repair_calculation_dependencies(context=command, task=task)
+        self._validate_repair_round_chain(context=command, task=task)
         return task
 
     def save_repair_assessment(
@@ -1148,6 +1162,211 @@ class RetrievalResearchRepository:
         if report_numerical_content_hash(candidate) != assessment.candidate_content_hash:
             raise ReportRepairIntegrityError("stored repair candidate content mismatch")
         return assessment
+
+    def save_repair_revalidation(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        revalidation: ReportRepairRevalidation,
+    ) -> None:
+        command = ArtifactCommandContext.model_validate(context)
+        frozen = ReportRepairRevalidation.model_validate_json(revalidation.model_dump_json())
+        task = self.get_repair_task(context=command, task_id=frozen.task_id)
+        assessment = self.get_repair_assessment(
+            context=command,
+            assessment_id=frozen.assessment_id,
+        )
+        if (
+            task is None
+            or assessment is None
+            or (
+                task.round_number != frozen.round_number
+                or assessment.task_id != task.task_id
+                or assessment.candidate_report_id != frozen.candidate_report_id
+                or assessment.candidate_content_hash != frozen.candidate_content_hash
+            )
+        ):
+            raise ReportRepairIntegrityError("repair revalidation dependencies do not match")
+        self._validate_repair_revalidation_dependencies(
+            context=command,
+            revalidation=frozen,
+        )
+        with self._database.connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO atlas_research.report_repair_revalidations (
+                    tenant_id, workspace_id, revalidation_id, task_id,
+                    assessment_id, candidate_report_id, candidate_content_hash,
+                    round_number, numerical_validation_id, citation_validation_id,
+                    lineage_validation_id, outcome, next_action, payload, evaluated_at
+                ) VALUES (
+                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
+                )
+                ON CONFLICT (tenant_id, workspace_id, task_id, assessment_id)
+                DO NOTHING
+                """,
+                (
+                    command.tenant_id,
+                    command.workspace_id,
+                    frozen.revalidation_id,
+                    frozen.task_id,
+                    frozen.assessment_id,
+                    frozen.candidate_report_id,
+                    frozen.candidate_content_hash,
+                    frozen.round_number,
+                    frozen.numerical_validation_id,
+                    frozen.citation_validation_id,
+                    frozen.lineage_validation_id,
+                    frozen.outcome.value,
+                    frozen.next_action.value,
+                    Jsonb(frozen.model_dump(mode="json")),
+                    frozen.evaluated_at,
+                ),
+            )
+            row = connection.execute(
+                """
+                SELECT payload FROM atlas_research.report_repair_revalidations
+                WHERE tenant_id = %s AND workspace_id = %s
+                  AND task_id = %s AND assessment_id = %s
+                """,
+                (
+                    command.tenant_id,
+                    command.workspace_id,
+                    frozen.task_id,
+                    frozen.assessment_id,
+                ),
+            ).fetchone()
+            if row is None or dict(row[0]) != frozen.model_dump(mode="json"):
+                raise ReportRepairConflictError(
+                    "repair revalidation identity stores different immutable content"
+                )
+            connection.commit()
+
+    def get_repair_revalidation(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        revalidation_id: str,
+    ) -> ReportRepairRevalidation | None:
+        command = ArtifactCommandContext.model_validate(context)
+        row = self._database.fetch_one(
+            """
+            SELECT task_id, assessment_id, candidate_report_id,
+                   candidate_content_hash, round_number, numerical_validation_id,
+                   citation_validation_id, lineage_validation_id, outcome,
+                   next_action, evaluated_at, payload
+            FROM atlas_research.report_repair_revalidations
+            WHERE tenant_id = %s AND workspace_id = %s AND revalidation_id = %s
+            """,
+            (command.tenant_id, command.workspace_id, revalidation_id),
+        )
+        if row is None:
+            return None
+        try:
+            revalidation = ReportRepairRevalidation.model_validate_json(dumps(dict(row[11])))
+        except ValueError as error:
+            raise ReportRepairIntegrityError("stored repair revalidation is invalid") from error
+        if (
+            revalidation.revalidation_id != revalidation_id
+            or revalidation.task_id != row[0]
+            or revalidation.assessment_id != row[1]
+            or revalidation.candidate_report_id != row[2]
+            or revalidation.candidate_content_hash != row[3]
+            or revalidation.round_number != row[4]
+            or revalidation.numerical_validation_id != row[5]
+            or revalidation.citation_validation_id != row[6]
+            or revalidation.lineage_validation_id != row[7]
+            or revalidation.outcome.value != row[8]
+            or revalidation.next_action.value != row[9]
+            or revalidation.evaluated_at != row[10]
+        ):
+            raise ReportRepairIntegrityError("stored repair revalidation metadata mismatch")
+        task = self.get_repair_task(context=command, task_id=revalidation.task_id)
+        assessment = self.get_repair_assessment(
+            context=command,
+            assessment_id=revalidation.assessment_id,
+        )
+        if (
+            task is None
+            or assessment is None
+            or (
+                task.round_number != revalidation.round_number
+                or assessment.task_id != task.task_id
+                or assessment.candidate_report_id != revalidation.candidate_report_id
+                or assessment.candidate_content_hash != revalidation.candidate_content_hash
+            )
+        ):
+            raise ReportRepairIntegrityError("stored repair revalidation dependency mismatch")
+        self._validate_repair_revalidation_dependencies(
+            context=command,
+            revalidation=revalidation,
+        )
+        return revalidation
+
+    def _validate_repair_round_chain(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        task: ReportRepairTask,
+    ) -> None:
+        if task.prior_revalidation_id is None:
+            return
+        prior = self.get_repair_revalidation(
+            context=context,
+            revalidation_id=task.prior_revalidation_id,
+        )
+        if prior is None or (
+            task.round_number != 2
+            or prior.round_number != 1
+            or prior.next_action is not ReportRepairNextAction.START_SECOND_REPAIR
+            or prior.candidate_report_id != task.original_report_id
+            or prior.candidate_content_hash != task.original_content_hash
+            or prior.deterministic_failure_codes != task.deterministic_failure_codes
+        ):
+            raise ReportRepairIntegrityError("repair task round chain is invalid")
+
+    def _validate_repair_revalidation_dependencies(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        revalidation: ReportRepairRevalidation,
+    ) -> None:
+        report_payload = self.get_report(
+            context=context,
+            report_id=revalidation.candidate_report_id,
+        )
+        if report_payload is None:
+            raise ReportRepairIntegrityError("repair revalidation candidate is missing")
+        try:
+            report = ReportDraft.model_validate_json(dumps(report_payload))
+        except ValueError as error:
+            raise ReportRepairIntegrityError("repair revalidation candidate is invalid") from error
+        if report_numerical_content_hash(report) != revalidation.candidate_content_hash:
+            raise ReportRepairIntegrityError("repair revalidation candidate content mismatch")
+        if revalidation.numerical_validation_id is not None:
+            numerical = self.get_numerical_validation(
+                context=context,
+                report_id=revalidation.candidate_report_id,
+            )
+            if (
+                numerical is None
+                or numerical[0].validation_id != revalidation.numerical_validation_id
+            ):
+                raise ReportRepairIntegrityError("repair numerical revalidation is missing")
+        if revalidation.citation_validation_id is not None:
+            citation = self.get_citation_validation(
+                context=context,
+                report_id=revalidation.candidate_report_id,
+            )
+            if citation is None or citation.validation_id != revalidation.citation_validation_id:
+                raise ReportRepairIntegrityError("repair citation revalidation is missing")
+        if revalidation.lineage_validation_id is not None:
+            lineage = self.get_lineage_validation(
+                context=context,
+                report_id=revalidation.candidate_report_id,
+            )
+            if lineage is None or lineage.validation_id != revalidation.lineage_validation_id:
+                raise ReportRepairIntegrityError("repair lineage revalidation is missing")
 
     def _validate_repair_calculation_dependencies(
         self,
