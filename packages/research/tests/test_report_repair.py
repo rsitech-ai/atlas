@@ -22,6 +22,7 @@ from rsi_atlas_contracts import (
     ReportRepairRetrievalExpansion,
     ReportRepairRetrievalStrategy,
     ReportRepairRevalidationOutcome,
+    ReportRepairSectionEdit,
     ReportSection,
     ResearchAssertion,
     ResearchQuery,
@@ -37,6 +38,7 @@ from rsi_atlas_research import (
     ReportRepairError,
     ReportRepairRetrievalRequired,
     assess_report_repair_candidate,
+    build_report_repair_candidate,
     create_report_repair_retrieval_expansion,
     create_report_repair_task,
     record_report_repair_revalidation,
@@ -181,6 +183,107 @@ def test_repair_task_freezes_unaffected_sections_and_is_bounded() -> None:
             numerical_bindings=(_binding(),),
             deterministic_failure_codes=("unsupported_claim",),
             created_at=NOW,
+        )
+
+
+def test_scoped_repair_candidate_preserves_frozen_and_lineage_scope() -> None:
+    original = _report()
+    task = create_report_repair_task(
+        report=original,
+        round_number=1,
+        failure_kind=ReportRepairFailureKind.OVERSTRONG_WORDING,
+        affected_section_ids=("findings",),
+        numerical_bindings=(_binding(),),
+        deterministic_failure_codes=("unsupported_claim",),
+        created_at=NOW,
+    )
+
+    candidate = build_report_repair_candidate(
+        task=task,
+        original=original,
+        edits=(
+            ReportRepairSectionEdit(
+                section_id="findings",
+                title="Qualified findings",
+                prose=original.sections[1].prose,
+            ),
+        ),
+        candidate_run_id=None,
+        recorded_at=NOW + timedelta(minutes=1),
+    )
+
+    assert candidate.report_id != original.report_id
+    assert candidate.run_id == original.run_id
+    assert candidate.version == original.version + 1
+    assert candidate.sections[0] == original.sections[0]
+    assert candidate.sections[1].title == "Qualified findings"
+    assert candidate.sections[1].assertion_ids == original.sections[1].assertion_ids
+    assert candidate.assertions == original.assertions
+    assert candidate.citations == original.citations
+    assert candidate.outcome == original.outcome
+
+
+def test_scoped_repair_candidate_rejects_unbounded_or_noop_edits() -> None:
+    original = _report()
+    task = create_report_repair_task(
+        report=original,
+        round_number=1,
+        failure_kind=ReportRepairFailureKind.OVERSTRONG_WORDING,
+        affected_section_ids=("findings",),
+        numerical_bindings=(_binding(),),
+        deterministic_failure_codes=("unsupported_claim",),
+        created_at=NOW,
+    )
+    finding = original.sections[1]
+
+    with pytest.raises(ReportRepairError, match="non-empty and unique"):
+        build_report_repair_candidate(
+            task=task,
+            original=original,
+            edits=(),
+            candidate_run_id=None,
+            recorded_at=NOW,
+        )
+    duplicate = ReportRepairSectionEdit(
+        section_id="findings",
+        title="Qualified findings",
+        prose=finding.prose,
+    )
+    with pytest.raises(ReportRepairError, match="non-empty and unique"):
+        build_report_repair_candidate(
+            task=task,
+            original=original,
+            edits=(duplicate, duplicate),
+            candidate_run_id=None,
+            recorded_at=NOW,
+        )
+    with pytest.raises(ReportRepairError, match="outside affected scope"):
+        build_report_repair_candidate(
+            task=task,
+            original=original,
+            edits=(
+                ReportRepairSectionEdit(
+                    section_id="summary",
+                    title="Changed summary",
+                    prose=original.sections[0].prose,
+                ),
+            ),
+            candidate_run_id=None,
+            recorded_at=NOW,
+        )
+    with pytest.raises(ReportRepairError, match="do not change"):
+        build_report_repair_candidate(
+            task=task,
+            original=original,
+            edits=(
+                ReportRepairSectionEdit(
+                    section_id="findings",
+                    title=finding.title,
+                    prose=finding.prose,
+                ),
+            ),
+            candidate_run_id=None,
+            recorded_at=NOW,
         )
 
 
@@ -554,6 +657,53 @@ def test_coordinator_runs_server_validators_and_is_idempotent() -> None:
         )
 
 
+def test_coordinator_derives_scoped_candidate_without_client_forged_report() -> None:
+    original = _report()
+    store = _RepairStore(original)
+    coordinator = ReportRepairCoordinator(store=store, validators=_RepairValidators())
+    task = coordinator.start(
+        context=CONTEXT,
+        report=original,
+        failure_kind=ReportRepairFailureKind.OVERSTRONG_WORDING,
+        affected_section_ids=("findings",),
+        deterministic_failure_codes=("unsupported_claim",),
+        now=NOW,
+    )
+
+    candidate = coordinator.build_scoped_candidate(
+        context=CONTEXT,
+        task_id=task.task_id,
+        edits=(
+            ReportRepairSectionEdit(
+                section_id="findings",
+                title="Qualified findings",
+                prose=original.sections[1].prose,
+            ),
+        ),
+        expanded_run_id=None,
+        now=NOW + timedelta(minutes=1),
+    )
+
+    assert candidate.sections[0] == original.sections[0]
+    assert candidate.sections[1].title == "Qualified findings"
+    assert candidate.run_id == original.run_id
+
+    with pytest.raises(ReportRepairError, match="does not accept expanded retrieval"):
+        coordinator.build_scoped_candidate(
+            context=CONTEXT,
+            task_id=task.task_id,
+            edits=(
+                ReportRepairSectionEdit(
+                    section_id="findings",
+                    title="Another title",
+                    prose=original.sections[1].prose,
+                ),
+            ),
+            expanded_run_id="retrievalrun:" + ("f" * 64),
+            now=NOW,
+        )
+
+
 def test_coordinator_routes_second_failure_to_review_and_blocks_retrieval_repairs() -> None:
     original = _report()
     store = _RepairStore(original)
@@ -762,23 +912,35 @@ def test_coordinator_only_accepts_exact_packet_expansion_run() -> None:
         packet_id="evidencepacket:" + ("1" * 64),
         created_at=NOW,
     )
-    expanded_candidate = original.model_copy(
-        update={
-            "report_id": report_draft_id(
-                run_id=expanded_run_id,
-                title=original.title,
-                version=2,
-                assertions=original.assertions,
-                citations=original.citations,
+    expanded_candidate = coordinator.build_scoped_candidate(
+        context=CONTEXT,
+        task_id=task.task_id,
+        edits=(
+            ReportRepairSectionEdit(
+                section_id="findings",
+                title="Revised findings",
+                prose=original.sections[1].prose,
             ),
-            "run_id": expanded_run_id,
-            "sections": (
-                original.sections[0],
-                original.sections[1].model_copy(update={"title": "Revised findings"}),
-            ),
-            "version": 2,
-        }
+        ),
+        expanded_run_id=expanded_run_id,
+        now=NOW,
     )
+    assert expanded_candidate.run_id == expanded_run_id
+
+    with pytest.raises(ReportRepairRetrievalRequired, match="does not authorize scoped edits"):
+        coordinator.build_scoped_candidate(
+            context=CONTEXT,
+            task_id=task.task_id,
+            edits=(
+                ReportRepairSectionEdit(
+                    section_id="findings",
+                    title="Revised findings",
+                    prose=original.sections[1].prose,
+                ),
+            ),
+            expanded_run_id="retrievalrun:" + ("9" * 64),
+            now=NOW,
+        )
 
     result = coordinator.submit_candidate(
         context=CONTEXT,

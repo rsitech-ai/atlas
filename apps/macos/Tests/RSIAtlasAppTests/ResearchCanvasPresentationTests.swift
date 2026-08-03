@@ -63,6 +63,10 @@ struct ResearchCanvasPresentationTests {
         #expect(ResearchAccessibility.report == "research.report.detail")
         #expect(ResearchAccessibility.reportVersions == "research.report.versions")
         #expect(ResearchAccessibility.repairHistory == "research.report.repair-history")
+        #expect(ResearchAccessibility.repairEditor == "research.report.repair-editor")
+        #expect(ResearchAccessibility.repairQuery == "research.report.repair-query")
+        #expect(ResearchAccessibility.repairExpand == "research.report.repair-expand")
+        #expect(ResearchAccessibility.repairSubmit == "research.report.repair-submit")
         #expect(ResearchAccessibility.rationale == "research.report.rationale")
         #expect(ResearchAccessibility.approve == "research.report.approve")
         #expect(ResearchAccessibility.markUnresolved == "research.report.mark-unresolved")
@@ -83,7 +87,7 @@ private let singleDocument = ResearchEvidenceOption(
             publicationID: "publication:first",
             activatedAt: "2026-07-28T10:00:00Z",
             isCurrent: true
-        ),
+        )
     ]
 )
 

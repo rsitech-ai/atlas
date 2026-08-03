@@ -24,6 +24,7 @@ from rsi_atlas_contracts import (
     ReportDraft,
     ReportRepairFailureKind,
     ReportRepairRetrievalExpansion,
+    ReportRepairSectionEdit,
     ReportRepairTask,
     ResearchQuery,
     RetrievalAbstention,
@@ -276,6 +277,16 @@ class ResearchPort(Protocol):
         workflow_id: UUID,
         task_id: str,
         candidate: ReportDraft,
+    ) -> ReportRepairWorkflowResult: ...
+
+    def submit_workflow_repair_edits(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        workflow_id: UUID,
+        task_id: str,
+        edits: tuple[ReportRepairSectionEdit, ...],
+        expanded_run_id: str | None,
     ) -> ReportRepairWorkflowResult: ...
 
     def expand_workflow_repair_retrieval(
@@ -1140,6 +1151,7 @@ def create_app(
             ReportRepairWorkflowError,
             ValidationError,
             KeyError,
+            PermissionError,
             TypeError,
             ValueError,
         ) as error:
@@ -1192,10 +1204,78 @@ def create_app(
             ReportRepairWorkflowError,
             ValidationError,
             KeyError,
+            PermissionError,
             TypeError,
             ValueError,
         ) as error:
             raise HTTPException(status_code=422, detail="Repair candidate is invalid.") from error
+        except HTTPException:
+            raise
+        except Exception as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Research workflow repair is temporarily unavailable.",
+            ) from error
+
+    @application.post(
+        "/v1/workspaces/{workspace_id}/research/workflows/{workflow_id}/repairs/"
+        "{task_id}:submit-edits"
+    )
+    async def research_workflow_repair_submit_edits(
+        request: Request,
+        workspace_id: UUID,
+        workflow_id: UUID,
+        task_id: str,
+    ) -> dict[str, object]:
+        context = _workspace_context(request, workspace_id)
+        require_capability(SafeModeCapability.WORKFLOW_RESUMPTION)
+        try:
+            body = await request.json()
+            if (
+                not isinstance(body, dict)
+                or not set(body).issubset({"edits", "expanded_run_id"})
+                or "edits" not in body
+            ):
+                raise ValueError("repair edit body is invalid")
+            edits_raw = body["edits"]
+            if not isinstance(edits_raw, list) or not 1 <= len(edits_raw) <= 32:
+                raise ValueError("repair edit bounds are invalid")
+            edits = tuple(
+                ReportRepairSectionEdit.model_validate_json(dumps(item)) for item in edits_raw
+            )
+            expanded_run_raw = body.get("expanded_run_id")
+            if expanded_run_raw is not None and not isinstance(expanded_run_raw, str):
+                raise ValueError("expanded run identifier is invalid")
+            research = await run_in_threadpool(resolve_research)
+            result = await run_in_threadpool(
+                research.submit_workflow_repair_edits,
+                context=context,
+                workflow_id=workflow_id,
+                task_id=task_id,
+                edits=edits,
+                expanded_run_id=expanded_run_raw,
+            )
+            return {
+                "task": result.task.model_dump(mode="json"),
+                "assessment": result.assessment.model_dump(mode="json"),
+                "revalidation": result.revalidation.model_dump(mode="json"),
+            }
+        except LookupError as error:
+            raise HTTPException(status_code=404, detail="Repair task was not found.") from error
+        except ReportRepairRetrievalRequired as error:
+            raise HTTPException(
+                status_code=409,
+                detail="Repair requires an authorized frozen retrieval run.",
+            ) from error
+        except (
+            ReportRepairWorkflowError,
+            ValidationError,
+            KeyError,
+            PermissionError,
+            TypeError,
+            ValueError,
+        ) as error:
+            raise HTTPException(status_code=422, detail="Repair edits are invalid.") from error
         except HTTPException:
             raise
         except Exception as error:

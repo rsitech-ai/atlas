@@ -18,6 +18,7 @@ from rsi_atlas_contracts import (
     ReportRepairFailureKind,
     ReportRepairNextAction,
     ReportRepairRetrievalExpansion,
+    ReportRepairSectionEdit,
     ReportRepairTask,
     ResearchQuery,
     RetrievalAbstention,
@@ -551,6 +552,32 @@ class ResearchFacade:
                 now=now or datetime.now(UTC),
             )
         return result
+
+    def submit_workflow_repair_edits(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        workflow_id: UUID,
+        task_id: str,
+        edits: tuple[ReportRepairSectionEdit, ...],
+        expanded_run_id: str | None,
+        now: datetime | None = None,
+    ) -> ReportRepairWorkflowResult:
+        effective_now = now or datetime.now(UTC)
+        candidate = self._services.repair_coordinator().build_scoped_candidate(
+            context=context,
+            task_id=task_id,
+            edits=edits,
+            expanded_run_id=expanded_run_id,
+            now=effective_now,
+        )
+        return self.submit_workflow_repair_candidate(
+            context=context,
+            workflow_id=workflow_id,
+            task_id=task_id,
+            candidate=candidate,
+            now=effective_now,
+        )
 
     def expand_workflow_repair_retrieval(
         self,

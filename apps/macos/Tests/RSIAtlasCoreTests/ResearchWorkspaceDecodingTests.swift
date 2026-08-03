@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+
 @testable import RSIAtlasCore
 
 struct ResearchWorkspaceDecodingTests {
@@ -28,7 +29,10 @@ struct ResearchWorkspaceDecodingTests {
         #expect(detail.report?.version == 1)
         #expect(detail.reportVersions.count == 1)
         #expect(detail.repairCycles[0].task.roundNumber == 1)
+        #expect(detail.repairCycles[0].task.originalReportID == detail.report?.reportID)
         #expect(detail.repairCycles[0].revalidation?.nextAction == .startSecondRepair)
+        #expect(detail.repairCycles[0].retrievalExpansions.count == 1)
+        #expect(detail.repairCycles[0].retrievalExpansions[0].outcome == .packet)
         #expect(detail.citations[0].pageNumbers == [1])
         #expect(detail.citations[0].componentRanks[0].dataPlane == .denseDocument)
         #expect(detail.issues.isEmpty)
@@ -62,6 +66,16 @@ struct ResearchWorkspaceDecodingTests {
         )
 
         #expect(step == .citationsValidated)
+    }
+
+    @Test
+    func decodesRepairRetrievalAbstentionWithoutAuthorizingAPacket() throws {
+        let outcome = try JSONDecoder().decode(
+            ResearchRetrievalOutcome.self,
+            from: Data(#""abstain""#.utf8)
+        )
+
+        #expect(outcome == .abstain)
     }
 
     private func decodeFixture<T: Decodable>(

@@ -22,6 +22,28 @@ public struct ResearchStartRequest: Sendable, Equatable {
     }
 }
 
+public struct ResearchRepairRetrievalRequest: Sendable, Equatable {
+    public let queryText: String
+    public let queryID: UUID
+    public let subjectIDs: [String]
+    public let documentVersionIDs: [String]
+    public let chunkSetIDs: [String]
+
+    public init(
+        queryText: String,
+        queryID: UUID = UUID(),
+        subjectIDs: [String],
+        documentVersionIDs: [String],
+        chunkSetIDs: [String]
+    ) {
+        self.queryText = queryText
+        self.queryID = queryID
+        self.subjectIDs = subjectIDs
+        self.documentVersionIDs = documentVersionIDs
+        self.chunkSetIDs = chunkSetIDs
+    }
+}
+
 public protocol ResearchWorkflowing: Sendable {
     func context() async throws -> ResearchContextProjection
     func detail(workflowID: UUID) async throws -> ResearchWorkflowDetail
@@ -33,6 +55,17 @@ public protocol ResearchWorkflowing: Sendable {
         rationale: String,
         decisionID: UUID
     ) async throws -> ResearchWorkflowResponse
+    func expandRepairRetrieval(
+        workflowID: UUID,
+        taskID: String,
+        request: ResearchRepairRetrievalRequest
+    ) async throws -> ResearchRepairRetrievalExpansion
+    func submitRepairEdits(
+        workflowID: UUID,
+        taskID: String,
+        edits: [ResearchRepairSectionEdit],
+        expandedRunID: String?
+    ) async throws -> ResearchRepairSubmission
     func list() async throws -> [ResearchWorkflowAttempt]
 }
 
@@ -107,6 +140,60 @@ public struct ResearchWorkflowClient: ResearchWorkflowing {
         )
     }
 
+    public func expandRepairRetrieval(
+        workflowID: UUID,
+        taskID: String,
+        request: ResearchRepairRetrievalRequest
+    ) async throws -> ResearchRepairRetrievalExpansion {
+        var httpRequest = URLRequest(
+            url: workflowsURL.appending(
+                path: "\(workflowID.uuidString.lowercased())/repairs/\(taskID)/retrieval:expand"
+            )
+        )
+        httpRequest.httpMethod = "POST"
+        httpRequest.httpBody = try JSONSerialization.data(withJSONObject: [
+            "query": Self.queryPayload(
+                identity: identity,
+                queryText: request.queryText,
+                queryID: request.queryID,
+                subjectIDs: request.subjectIDs,
+                documentVersionIDs: request.documentVersionIDs,
+                chunkSetIDs: request.chunkSetIDs
+            )
+        ])
+        let response: ResearchRepairExpansionResponse = try await send(httpRequest)
+        return response.expansion
+    }
+
+    public func submitRepairEdits(
+        workflowID: UUID,
+        taskID: String,
+        edits: [ResearchRepairSectionEdit],
+        expandedRunID: String?
+    ) async throws -> ResearchRepairSubmission {
+        var httpRequest = URLRequest(
+            url: workflowsURL.appending(
+                path: "\(workflowID.uuidString.lowercased())/repairs/\(taskID):submit-edits"
+            )
+        )
+        httpRequest.httpMethod = "POST"
+        var body: [String: Any] = [
+            "edits": edits.map {
+                [
+                    "schema_version": $0.schemaVersion,
+                    "section_id": $0.sectionID,
+                    "title": $0.title,
+                    "prose": $0.prose,
+                ]
+            }
+        ]
+        if let expandedRunID {
+            body["expanded_run_id"] = expandedRunID
+        }
+        httpRequest.httpBody = try JSONSerialization.data(withJSONObject: body)
+        return try await send(httpRequest)
+    }
+
     public func list() async throws -> [ResearchWorkflowAttempt] {
         let response: ResearchWorkflowListResponse = try await send(
             URLRequest(url: workflowsURL, method: "GET")
@@ -151,22 +238,40 @@ public struct ResearchWorkflowClient: ResearchWorkflowing {
         identity: LocalWorkspaceIdentity,
         request: ResearchStartRequest
     ) -> [String: Any] {
+        queryPayload(
+            identity: identity,
+            queryText: request.queryText,
+            queryID: request.queryID,
+            subjectIDs: [],
+            documentVersionIDs: [request.documentVersionID],
+            chunkSetIDs: [request.chunkSetID]
+        )
+    }
+
+    private static func queryPayload(
+        identity: LocalWorkspaceIdentity,
+        queryText: String,
+        queryID: UUID,
+        subjectIDs: [String],
+        documentVersionIDs: [String],
+        chunkSetIDs: [String]
+    ) -> [String: Any] {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime]
         return [
             "schema_version": "1.0.0",
-            "query_id": request.queryID.uuidString.lowercased(),
+            "query_id": queryID.uuidString.lowercased(),
             "context": [
                 "tenant_id": identity.tenantID.uuidString.lowercased(),
                 "workspace_id": identity.workspaceID.uuidString.lowercased(),
                 "actor_id": identity.actorID.uuidString.lowercased(),
                 "trace_id": UUID().uuidString.lowercased(),
             ],
-            "text": request.queryText,
+            "text": queryText,
             "query_family": "narrative_explanation",
-            "subject_ids": [],
-            "document_version_ids": [request.documentVersionID],
-            "chunk_set_ids": [request.chunkSetID],
+            "subject_ids": subjectIDs,
+            "document_version_ids": documentVersionIDs,
+            "chunk_set_ids": chunkSetIDs,
             "as_of": formatter.string(from: Date()),
             "latency_budget_ms": 5_000,
             "context_budget_tokens": 2_048,
