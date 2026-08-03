@@ -153,12 +153,13 @@ struct SubjectRegistryView: View {
                         .foregroundStyle(.secondary)
                     }
 
+                    documentsCard(snapshot.documents)
+
                     LazyVGrid(
                         columns: [GridItem(.adaptive(minimum: 210), spacing: 12)],
                         alignment: .leading,
                         spacing: 12
                     ) {
-                        documentsCard(snapshot.documents)
                         ForEach(
                             SubjectDossierCategoryPresentation.cards.dropFirst(),
                             id: \.accessibilityIdentifier
