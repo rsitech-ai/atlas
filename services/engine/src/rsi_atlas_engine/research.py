@@ -6,6 +6,7 @@ import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from json import dumps
 from threading import Lock
 from typing import Any
 from uuid import UUID
@@ -14,6 +15,9 @@ from rsi_atlas_contracts import (
     ArtifactCommandContext,
     EvidencePacket,
     ReportDraft,
+    ReportRepairFailureKind,
+    ReportRepairNextAction,
+    ReportRepairTask,
     ResearchQuery,
     RetrievalAbstention,
     RetrievalReplayComparison,
@@ -32,6 +36,8 @@ from rsi_atlas_research import (
     PostgresWorkflowStore,
     ReportLineageValidator,
     ReportNumericalValidator,
+    ReportRepairCoordinator,
+    ReportRepairWorkflowResult,
     ResearchOrchestrator,
     ResearchWorkflow,
     StoredCitationSourceResolver,
@@ -173,6 +179,12 @@ class ResearchServices:
             context=context,
         )
         return ResearchWorkflow(orchestrator=self.orchestrator, store=store)
+
+    def repair_coordinator(self) -> ReportRepairCoordinator:
+        return ReportRepairCoordinator(
+            store=self.research_repository,
+            validators=self.orchestrator,
+        )
 
 
 class ResearchFacade:
@@ -353,6 +365,11 @@ class ResearchFacade:
             report = attempt.report
             if report is None or attempt.checkpoint.report_id != report.report_id:
                 raise RuntimeError("workflow is not awaiting this report decision")
+            if action is ReviewAction.APPROVE and self._approval_is_blocked_by_repair(
+                context=context,
+                attempt=attempt,
+            ):
+                raise ValueError("report approval is blocked by unresolved repair history")
             human_decision = ReviewDecision(
                 decision_id=decision_id,
                 report_id=report.report_id,
@@ -398,6 +415,151 @@ class ResearchFacade:
             return _workflow_response(checkpoint=checkpoint, interrupted=False)
         except WorkflowInterrupted as error:
             return _workflow_response(checkpoint=error.checkpoint, interrupted=True)
+
+    def _approval_is_blocked_by_repair(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        attempt: WorkflowAttempt,
+    ) -> bool:
+        report = attempt.report
+        if report is None:
+            return False
+        tasks = self._services.research_repository.list_repair_tasks_for_run(
+            context=context,
+            run_id=report.run_id,
+        )
+        if not tasks:
+            return False
+        latest = tasks[-1]
+        revalidation = self._services.research_repository.get_repair_revalidation_for_task(
+            context=context,
+            task_id=latest.task_id,
+        )
+        return (
+            revalidation is None
+            or revalidation.next_action is not ReportRepairNextAction.REVIEW_REPAIRED_REPORT
+            or revalidation.candidate_report_id != report.report_id
+        )
+
+    def start_workflow_repair(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        workflow_id: UUID,
+        failure_kind: ReportRepairFailureKind,
+        affected_section_ids: tuple[str, ...],
+        deterministic_failure_codes: tuple[str, ...],
+        now: datetime | None = None,
+    ) -> ReportRepairTask:
+        self._services.safe_mode.require(SafeModeCapability.WORKFLOW_RESUMPTION)
+        attempt = self._services.workflow_for(context).get(workflow_id)
+        if attempt is None:
+            raise LookupError("workflow_not_found")
+        if attempt.checkpoint.step is not WorkflowStep.AWAITING_HUMAN or attempt.report is None:
+            raise RuntimeError("workflow is not available for targeted repair")
+        return self._services.repair_coordinator().start(
+            context=context,
+            report=attempt.report,
+            failure_kind=failure_kind,
+            affected_section_ids=affected_section_ids,
+            deterministic_failure_codes=deterministic_failure_codes,
+            now=now or datetime.now(UTC),
+        )
+
+    def submit_workflow_repair_candidate(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        workflow_id: UUID,
+        task_id: str,
+        candidate: ReportDraft,
+        now: datetime | None = None,
+    ) -> ReportRepairWorkflowResult:
+        self._services.safe_mode.require(SafeModeCapability.WORKFLOW_RESUMPTION)
+        workflow = self._services.workflow_for(context)
+        attempt = workflow.get(workflow_id)
+        if attempt is None:
+            raise LookupError("workflow_not_found")
+        task = self._services.research_repository.get_repair_task(
+            context=context,
+            task_id=task_id,
+        )
+        original_payload = (
+            self._services.research_repository.get_report(
+                context=context,
+                report_id=task.original_report_id,
+            )
+            if task is not None
+            else None
+        )
+        if task is None or original_payload is None:
+            raise LookupError("repair_task_not_found")
+        original = ReportDraft.model_validate_json(dumps(original_payload))
+        if attempt.checkpoint.run_id != original.run_id:
+            raise PermissionError("repair task does not belong to workflow")
+        result = self._services.repair_coordinator().submit_candidate(
+            context=context,
+            task_id=task_id,
+            candidate=candidate,
+            now=now or datetime.now(UTC),
+        )
+        if result.revalidation.next_action is ReportRepairNextAction.REVIEW_REPAIRED_REPORT:
+            self._bind_repaired_report_for_review(
+                context=context,
+                attempt=attempt,
+                candidate=candidate,
+                now=now or datetime.now(UTC),
+            )
+        return result
+
+    def _bind_repaired_report_for_review(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        attempt: WorkflowAttempt,
+        candidate: ReportDraft,
+        now: datetime,
+    ) -> None:
+        numerical = self._services.research_repository.get_numerical_validation(
+            context=context,
+            report_id=candidate.report_id,
+        )
+        citation = self._services.research_repository.get_citation_validation(
+            context=context,
+            report_id=candidate.report_id,
+        )
+        lineage = self._services.research_repository.get_lineage_validation(
+            context=context,
+            report_id=candidate.report_id,
+        )
+        if numerical is None or citation is None or lineage is None:
+            raise RuntimeError("repaired report validation replay is incomplete")
+        checkpoint = attempt.checkpoint.model_copy(
+            update={
+                "step": WorkflowStep.AWAITING_HUMAN,
+                "report_id": candidate.report_id,
+                "numerical_validation_id": numerical[0].validation_id,
+                "citation_validation_id": citation.validation_id,
+                "lineage_validation_id": lineage.validation_id,
+                "detail": "Repaired report requires analyst review",
+                "updated_at": now,
+            }
+        )
+        PostgresWorkflowStore(
+            repository=self._services.workflow_repository,
+            context=context,
+        ).save(
+            attempt.model_copy(
+                update={
+                    "checkpoint": checkpoint,
+                    "report": candidate,
+                    "numerical_validation": numerical[0],
+                    "citation_validation": citation,
+                    "lineage_validation": lineage,
+                }
+            )
+        )
 
     def get_workflow(
         self, *, context: ArtifactCommandContext, workflow_id: UUID

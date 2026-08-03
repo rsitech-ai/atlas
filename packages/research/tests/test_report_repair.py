@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from uuid import UUID
 
 import pytest
@@ -26,11 +27,14 @@ from rsi_atlas_contracts import (
     research_assertion_id,
 )
 from rsi_atlas_research import (
+    ReportRepairCoordinator,
     ReportRepairError,
+    ReportRepairRetrievalRequired,
     assess_report_repair_candidate,
     create_report_repair_task,
     record_report_repair_revalidation,
 )
+from rsi_atlas_research.citation_dependencies import CitationDependencyValidatorError
 
 NOW = datetime(2026, 8, 3, 15, 0, tzinfo=UTC)
 CONTEXT = ArtifactCommandContext(
@@ -401,4 +405,190 @@ def test_fully_revalidated_candidate_still_routes_to_analyst_review() -> None:
             lineage_validation_id=None,
             deterministic_failure_codes=(),
             evaluated_at=NOW,
+        )
+
+
+class _RepairStore:
+    def __init__(self, report: ReportDraft) -> None:
+        self.reports = {report.report_id: report}
+        self.tasks = {}
+        self.assessments = {}
+        self.revalidations = {}
+
+    def get_report(self, *, context, report_id):
+        del context
+        report = self.reports.get(report_id)
+        return report.model_dump(mode="json") if report is not None else None
+
+    def save_report(self, *, context, report):
+        del context
+        self.reports[report.report_id] = report
+
+    def get_numerical_validation(self, *, context, report_id):
+        del context, report_id
+        return None
+
+    def list_repair_tasks_for_run(self, *, context, run_id):
+        del context
+        return tuple(
+            task
+            for task in self.tasks.values()
+            if self.reports[task.original_report_id].run_id == run_id
+        )
+
+    def get_repair_task(self, *, context, task_id):
+        del context
+        return self.tasks.get(task_id)
+
+    def save_repair_task(self, *, context, task):
+        del context
+        self.tasks[task.task_id] = task
+
+    def get_repair_assessment_for_task(self, *, context, task_id):
+        del context
+        return self.assessments.get(task_id)
+
+    def save_repair_assessment(self, *, context, assessment):
+        del context
+        self.assessments[assessment.task_id] = assessment
+
+    def get_repair_revalidation_for_task(self, *, context, task_id):
+        del context
+        return self.revalidations.get(task_id)
+
+    def save_repair_revalidation(self, *, context, revalidation):
+        del context
+        self.revalidations[revalidation.task_id] = revalidation
+
+
+class _RepairValidators:
+    def __init__(self, *, fail_citations: bool = False) -> None:
+        self.fail_citations = fail_citations
+
+    def validate_report_numbers(self, *, report, now):
+        del report, now
+        return SimpleNamespace(validation_id="report-numerical-validation:" + ("6" * 64))
+
+    def validate_report_citations(self, *, report, now):
+        del report, now
+        if self.fail_citations:
+            raise CitationDependencyValidatorError("fixture citation failure")
+        return SimpleNamespace(validation_id="citation-dependency-validation:" + ("7" * 64))
+
+    def validate_report_lineage(self, *, report, numerical, now):
+        del report, numerical, now
+        return SimpleNamespace(validation_id="report-lineage-validation:" + ("8" * 64))
+
+
+def test_coordinator_runs_server_validators_and_is_idempotent() -> None:
+    original = _report()
+    store = _RepairStore(original)
+    coordinator = ReportRepairCoordinator(store=store, validators=_RepairValidators())
+    task = coordinator.start(
+        context=CONTEXT,
+        report=original,
+        failure_kind=ReportRepairFailureKind.OVERSTRONG_WORDING,
+        affected_section_ids=("findings",),
+        deterministic_failure_codes=("unsupported_claim",),
+        now=NOW,
+    )
+    assert (
+        coordinator.start(
+            context=CONTEXT,
+            report=original,
+            failure_kind=ReportRepairFailureKind.OVERSTRONG_WORDING,
+            affected_section_ids=("findings",),
+            deterministic_failure_codes=("unsupported_claim",),
+            now=NOW + timedelta(seconds=1),
+        )
+        == task
+    )
+    candidate = _report(version=2, findings_title="Revised findings")
+
+    result = coordinator.submit_candidate(
+        context=CONTEXT,
+        task_id=task.task_id,
+        candidate=candidate,
+        now=NOW,
+    )
+
+    assert result.revalidation.next_action is ReportRepairNextAction.REVIEW_REPAIRED_REPORT
+    assert (
+        coordinator.submit_candidate(
+            context=CONTEXT,
+            task_id=task.task_id,
+            candidate=candidate,
+            now=NOW,
+        )
+        == result
+    )
+    forged_section = candidate.sections[1].model_copy(update={"title": "Forged findings"})
+    forged_candidate = ReportDraft.model_validate(
+        candidate.model_copy(
+            update={"sections": (candidate.sections[0], forged_section)}
+        ).model_dump(mode="python")
+    )
+    with pytest.raises(ReportRepairError, match="different candidate"):
+        coordinator.submit_candidate(
+            context=CONTEXT,
+            task_id=task.task_id,
+            candidate=forged_candidate,
+            now=NOW,
+        )
+
+
+def test_coordinator_routes_second_failure_to_review_and_blocks_retrieval_repairs() -> None:
+    original = _report()
+    store = _RepairStore(original)
+    coordinator = ReportRepairCoordinator(
+        store=store,
+        validators=_RepairValidators(fail_citations=True),
+    )
+    first = coordinator.start(
+        context=CONTEXT,
+        report=original,
+        failure_kind=ReportRepairFailureKind.OVERSTRONG_WORDING,
+        affected_section_ids=("findings",),
+        deterministic_failure_codes=("unsupported_claim",),
+        now=NOW,
+    )
+    first_result = coordinator.submit_candidate(
+        context=CONTEXT,
+        task_id=first.task_id,
+        candidate=_report(version=2, findings_title="Revised findings"),
+        now=NOW,
+    )
+    assert first_result.revalidation.next_action is ReportRepairNextAction.START_SECOND_REPAIR
+    second = coordinator.start(
+        context=CONTEXT,
+        report=original,
+        failure_kind=ReportRepairFailureKind.UNSUPPORTED_CLAIM,
+        affected_section_ids=("findings",),
+        deterministic_failure_codes=("ignored_for_round_two",),
+        now=NOW,
+    )
+    second_result = coordinator.submit_candidate(
+        context=CONTEXT,
+        task_id=second.task_id,
+        candidate=_report(version=3, findings_title="Final findings"),
+        now=NOW,
+    )
+    assert second_result.revalidation.next_action is ReportRepairNextAction.REVIEW_REPEATED_FAILURE
+
+    separate = _RepairStore(original)
+    retrieval = ReportRepairCoordinator(store=separate, validators=_RepairValidators())
+    retrieval_task = retrieval.start(
+        context=CONTEXT,
+        report=original,
+        failure_kind=ReportRepairFailureKind.MISSING_CITATION,
+        affected_section_ids=("findings",),
+        deterministic_failure_codes=("missing_citation",),
+        now=NOW,
+    )
+    with pytest.raises(ReportRepairRetrievalRequired, match="new frozen retrieval run"):
+        retrieval.submit_candidate(
+            context=CONTEXT,
+            task_id=retrieval_task.task_id,
+            candidate=_report(version=2, findings_title="Revised findings"),
+            now=NOW,
         )

@@ -56,6 +56,7 @@ from rsi_atlas_engine.research_projection import (
 from rsi_atlas_ingestion.embedding import EmbeddingError
 from rsi_atlas_recovery import SafeModeBlocked, SafeModeController, SafeModeStore
 from rsi_atlas_research import (
+    ReportRepairWorkflowResult,
     assess_report_repair_candidate,
     create_report_repair_task,
     record_report_repair_revalidation,
@@ -442,6 +443,82 @@ class FakeResearchService:
     def list_workflows(self, *, context: ArtifactCommandContext, limit: int = 50) -> list[object]:
         del context, limit
         return []
+
+    def start_workflow_repair(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        workflow_id: UUID,
+        failure_kind: ReportRepairFailureKind,
+        affected_section_ids: tuple[str, ...],
+        deterministic_failure_codes: tuple[str, ...],
+    ):
+        assert context == _context()
+        assert workflow_id == workflow_id_for_query(query_id=QUERY_ID)
+        query = ResearchQuery(
+            context=context,
+            query_id=QUERY_ID,
+            text="Bitcoin unlock schedule",
+            document_version_ids=(DOCUMENT_VERSION,),
+            chunk_set_ids=(CHUNK_SET_ID,),
+            as_of=NOW,
+            query_family=QueryFamily.NARRATIVE_EXPLANATION,
+            latency_budget_ms=5_000,
+            context_budget_tokens=2_048,
+        )
+        packet = _packet()
+        finding = self.run_document_specialist(query=query, packet=packet)
+        report = self.draft_report(
+            query=query,
+            packet=packet,
+            finding=finding,
+            title="Unlock note",
+        )
+        self.repair_original = report
+        self.repair_task = create_report_repair_task(
+            report=report,
+            round_number=1,
+            failure_kind=failure_kind,
+            affected_section_ids=affected_section_ids,
+            numerical_bindings=(),
+            deterministic_failure_codes=deterministic_failure_codes,
+            created_at=NOW,
+        )
+        return self.repair_task
+
+    def submit_workflow_repair_candidate(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        workflow_id: UUID,
+        task_id: str,
+        candidate: ReportDraft,
+    ) -> ReportRepairWorkflowResult:
+        assert context == _context()
+        assert workflow_id == workflow_id_for_query(query_id=QUERY_ID)
+        assert task_id == self.repair_task.task_id
+        assessment = assess_report_repair_candidate(
+            task=self.repair_task,
+            original=self.repair_original,
+            candidate=candidate,
+            original_numerical_bindings=(),
+            candidate_numerical_bindings=(),
+            evaluated_at=NOW,
+        )
+        revalidation = record_report_repair_revalidation(
+            task=self.repair_task,
+            assessment=assessment,
+            numerical_validation_id="report-numerical-validation:" + ("6" * 64),
+            citation_validation_id="citation-dependency-validation:" + ("7" * 64),
+            lineage_validation_id="report-lineage-validation:" + ("8" * 64),
+            deterministic_failure_codes=(),
+            evaluated_at=NOW,
+        )
+        return ReportRepairWorkflowResult(
+            task=self.repair_task,
+            assessment=assessment,
+            revalidation=revalidation,
+        )
 
 
 def test_research_context_route_returns_active_evidence_and_requires_identity() -> None:
@@ -1166,6 +1243,55 @@ def test_research_workflow_start_and_resume_routes() -> None:
     assert resumed.status_code == 200
     assert resumed.json()["checkpoint"]["step"] == "completed"
     assert resumed.json()["interrupted"] is False
+
+
+def test_research_workflow_repair_routes_are_typed_and_server_authoritative() -> None:
+    service = FakeResearchService()
+    client = TestClient(create_app(research_service=service))
+    workflow_id = workflow_id_for_query(query_id=QUERY_ID)
+    started = client.post(
+        f"/v1/workspaces/{WORKSPACE_ID}/research/workflows/{workflow_id}/repairs:start",
+        headers=_headers(),
+        json={
+            "failure_kind": "overstrong_wording",
+            "affected_section_ids": ["findings"],
+            "deterministic_failure_codes": ["unsupported_claim"],
+        },
+    )
+    assert started.status_code == 200, started.text
+    task_id = started.json()["task"]["task_id"]
+    original = service.repair_original
+    candidate = ReportDraft.model_validate(
+        original.model_copy(
+            update={
+                "report_id": report_draft_id(
+                    run_id=original.run_id,
+                    title=original.title,
+                    version=2,
+                    assertions=original.assertions,
+                    citations=original.citations,
+                ),
+                "sections": (
+                    original.sections[0].model_copy(update={"title": "Repaired findings"}),
+                ),
+                "version": 2,
+            }
+        )
+    )
+    submitted = client.post(
+        f"/v1/workspaces/{WORKSPACE_ID}/research/workflows/{workflow_id}/repairs/{task_id}:submit",
+        headers=_headers(),
+        json={"candidate": candidate.model_dump(mode="json")},
+    )
+    assert submitted.status_code == 200, submitted.text
+    assert submitted.json()["revalidation"]["next_action"] == "review_repaired_report"
+
+    malformed = client.post(
+        f"/v1/workspaces/{WORKSPACE_ID}/research/workflows/{workflow_id}/repairs:start",
+        headers=_headers(),
+        json={"failure_kind": "overstrong_wording"},
+    )
+    assert malformed.status_code == 422
 
 
 def test_research_workflow_start_rejects_cross_tenant_query_context() -> None:

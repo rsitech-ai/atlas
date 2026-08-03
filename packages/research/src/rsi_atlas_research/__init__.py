@@ -21,6 +21,12 @@ from rsi_atlas_research.numerical_reports import (
     bind_cited_source_numbers,
 )
 from rsi_atlas_research.planner import PlanValidationError, validate_retrieval_plan
+from rsi_atlas_research.repair_workflow import (
+    ReportRepairCoordinator,
+    ReportRepairRetrievalRequired,
+    ReportRepairWorkflowError,
+    ReportRepairWorkflowResult,
+)
 from rsi_atlas_research.report_lineage import (
     ReportLineageValidator,
     ReportLineageValidatorError,
@@ -69,7 +75,11 @@ __all__ = [
     "ReportLineageValidatorError",
     "ReportNumericalValidator",
     "ReportNumericalValidatorError",
+    "ReportRepairCoordinator",
     "ReportRepairError",
+    "ReportRepairRetrievalRequired",
+    "ReportRepairWorkflowError",
+    "ReportRepairWorkflowResult",
     "ResearchOrchestrator",
     "ResearchWorkflow",
     "SpecialistError",
