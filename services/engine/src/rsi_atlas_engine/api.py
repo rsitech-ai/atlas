@@ -289,6 +289,15 @@ class ResearchPort(Protocol):
         expanded_run_id: str | None,
     ) -> ReportRepairWorkflowResult: ...
 
+    def regenerate_workflow_repair_candidate(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        workflow_id: UUID,
+        task_id: str,
+        expanded_run_id: str,
+    ) -> ReportRepairWorkflowResult: ...
+
     def expand_workflow_repair_retrieval(
         self,
         *,
@@ -1276,6 +1285,65 @@ def create_app(
             ValueError,
         ) as error:
             raise HTTPException(status_code=422, detail="Repair edits are invalid.") from error
+        except HTTPException:
+            raise
+        except Exception as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Research workflow repair is temporarily unavailable.",
+            ) from error
+
+    @application.post(
+        "/v1/workspaces/{workspace_id}/research/workflows/{workflow_id}/repairs/"
+        "{task_id}:regenerate"
+    )
+    async def research_workflow_repair_regenerate(
+        request: Request,
+        workspace_id: UUID,
+        workflow_id: UUID,
+        task_id: str,
+    ) -> dict[str, object]:
+        context = _workspace_context(request, workspace_id)
+        require_capability(SafeModeCapability.WORKFLOW_RESUMPTION)
+        try:
+            body = await request.json()
+            if not isinstance(body, dict) or set(body) != {"expanded_run_id"}:
+                raise ValueError("repair regeneration body is invalid")
+            expanded_run_id = body["expanded_run_id"]
+            if not isinstance(expanded_run_id, str):
+                raise ValueError("expanded run identifier is invalid")
+            research = await run_in_threadpool(resolve_research)
+            result = await run_in_threadpool(
+                research.regenerate_workflow_repair_candidate,
+                context=context,
+                workflow_id=workflow_id,
+                task_id=task_id,
+                expanded_run_id=expanded_run_id,
+            )
+            return {
+                "task": result.task.model_dump(mode="json"),
+                "assessment": result.assessment.model_dump(mode="json"),
+                "revalidation": result.revalidation.model_dump(mode="json"),
+            }
+        except LookupError as error:
+            raise HTTPException(status_code=404, detail="Repair task was not found.") from error
+        except ReportRepairRetrievalRequired as error:
+            raise HTTPException(
+                status_code=409,
+                detail="Repair requires an authorized frozen retrieval packet.",
+            ) from error
+        except (
+            ReportRepairWorkflowError,
+            ValidationError,
+            KeyError,
+            PermissionError,
+            TypeError,
+            ValueError,
+        ) as error:
+            raise HTTPException(
+                status_code=422,
+                detail="Repair regeneration is invalid.",
+            ) from error
         except HTTPException:
             raise
         except Exception as error:

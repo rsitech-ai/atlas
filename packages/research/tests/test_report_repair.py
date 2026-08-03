@@ -38,6 +38,7 @@ from rsi_atlas_research import (
     ReportRepairError,
     ReportRepairRetrievalRequired,
     assess_report_repair_candidate,
+    build_generated_report_repair_candidate,
     build_report_repair_candidate,
     create_report_repair_retrieval_expansion,
     create_report_repair_task,
@@ -61,19 +62,20 @@ CALCULATION_ID = "calculation:" + ("4" * 64)
 def _report(
     *,
     version: int = 1,
+    run_id: str = RUN_ID,
     frozen_title: str = "Summary",
     findings_title: str = "Findings",
 ) -> ReportDraft:
     statement = "The exact ratio is 1.25."
     assertion_id = research_assertion_id(
-        run_id=RUN_ID,
+        run_id=run_id,
         finding_id=FINDING_ID,
         statement=statement,
         supporting_chunk_ids=(CHUNK_ID,),
     )
     assertion = ResearchAssertion(
         assertion_id=assertion_id,
-        run_id=RUN_ID,
+        run_id=run_id,
         finding_id=FINDING_ID,
         statement=statement,
         supporting_chunk_ids=(CHUNK_ID,),
@@ -108,13 +110,13 @@ def _report(
     )
     return ReportDraft(
         report_id=report_draft_id(
-            run_id=RUN_ID,
+            run_id=run_id,
             title="Repair report",
             version=version,
             assertions=(assertion,),
             citations=(citation,),
         ),
-        run_id=RUN_ID,
+        run_id=run_id,
         context=CONTEXT,
         title="Repair report",
         sections=sections,
@@ -283,6 +285,56 @@ def test_scoped_repair_candidate_rejects_unbounded_or_noop_edits() -> None:
                 ),
             ),
             candidate_run_id=None,
+            recorded_at=NOW,
+        )
+
+
+def test_generated_repair_candidate_replaces_only_affected_lineage() -> None:
+    original = _report()
+    task = create_report_repair_task(
+        report=original,
+        round_number=1,
+        failure_kind=ReportRepairFailureKind.MISSING_CITATION,
+        affected_section_ids=("findings",),
+        numerical_bindings=(_binding(),),
+        deterministic_failure_codes=("citation_validation_failed",),
+        created_at=NOW,
+    )
+    expanded_run_id = "retrievalrun:" + ("f" * 64)
+    generated = _report(
+        run_id=expanded_run_id,
+        findings_title="Evidence-backed findings",
+    )
+
+    candidate = build_generated_report_repair_candidate(
+        task=task,
+        original=original,
+        generated=generated,
+        recorded_at=NOW + timedelta(minutes=1),
+    )
+
+    original_assertion_id = original.sections[0].assertion_ids[0]
+    generated_assertion_id = generated.sections[1].assertion_ids[0]
+    assert candidate.run_id == expanded_run_id
+    assert candidate.version == 2
+    assert candidate.sections[0] == original.sections[0]
+    assert candidate.sections[1] == generated.sections[1]
+    assert candidate.sections[0].assertion_ids == (original_assertion_id,)
+    assert candidate.sections[1].assertion_ids == (generated_assertion_id,)
+    assert {item.assertion_id for item in candidate.assertions} == {
+        original_assertion_id,
+        generated_assertion_id,
+    }
+    assert {item.assertion_id for item in candidate.citations} == {
+        original_assertion_id,
+        generated_assertion_id,
+    }
+
+    with pytest.raises(ReportRepairError, match="generated report lacks affected section"):
+        build_generated_report_repair_candidate(
+            task=task,
+            original=original,
+            generated=generated.model_copy(update={"sections": (generated.sections[0],)}),
             recorded_at=NOW,
         )
 
@@ -927,7 +979,21 @@ def test_coordinator_only_accepts_exact_packet_expansion_run() -> None:
     )
     assert expanded_candidate.run_id == expanded_run_id
 
-    with pytest.raises(ReportRepairRetrievalRequired, match="does not authorize scoped edits"):
+    generated_candidate = coordinator.build_generated_candidate(
+        context=CONTEXT,
+        task_id=task.task_id,
+        generated=_report(
+            run_id=expanded_run_id,
+            findings_title="Generated evidence findings",
+        ),
+        expanded_run_id=expanded_run_id,
+        now=NOW,
+    )
+    assert generated_candidate.sections[0] == original.sections[0]
+    assert generated_candidate.sections[1].title == "Generated evidence findings"
+    assert generated_candidate.run_id == expanded_run_id
+
+    with pytest.raises(ReportRepairRetrievalRequired, match="does not authorize"):
         coordinator.build_scoped_candidate(
             context=CONTEXT,
             task_id=task.task_id,

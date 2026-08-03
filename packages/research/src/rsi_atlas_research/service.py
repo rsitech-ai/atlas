@@ -238,6 +238,7 @@ class ResearchOrchestrator:
         finding: SpecialistFinding,
         title: str,
         now: datetime | None = None,
+        persist: bool = True,
     ) -> ReportDraft:
         assertion = self._assertions.from_finding(
             run_id=packet.run_id,
@@ -256,7 +257,7 @@ class ResearchOrchestrator:
             prose=finding.answer,
             now=now or datetime.now(UTC),
         )
-        if self._store is not None:
+        if persist and self._store is not None:
             self._store.save_report(context=query.context, report=report)
         return report
 

@@ -66,6 +66,11 @@ public protocol ResearchWorkflowing: Sendable {
         edits: [ResearchRepairSectionEdit],
         expandedRunID: String?
     ) async throws -> ResearchRepairSubmission
+    func regenerateRepair(
+        workflowID: UUID,
+        taskID: String,
+        expandedRunID: String
+    ) async throws -> ResearchRepairSubmission
     func list() async throws -> [ResearchWorkflowAttempt]
 }
 
@@ -191,6 +196,23 @@ public struct ResearchWorkflowClient: ResearchWorkflowing {
             body["expanded_run_id"] = expandedRunID
         }
         httpRequest.httpBody = try JSONSerialization.data(withJSONObject: body)
+        return try await send(httpRequest)
+    }
+
+    public func regenerateRepair(
+        workflowID: UUID,
+        taskID: String,
+        expandedRunID: String
+    ) async throws -> ResearchRepairSubmission {
+        var httpRequest = URLRequest(
+            url: workflowsURL.appending(
+                path: "\(workflowID.uuidString.lowercased())/repairs/\(taskID):regenerate"
+            )
+        )
+        httpRequest.httpMethod = "POST"
+        httpRequest.httpBody = try JSONSerialization.data(withJSONObject: [
+            "expanded_run_id": expandedRunID
+        ])
         return try await send(httpRequest)
     }
 

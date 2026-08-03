@@ -183,7 +183,6 @@ struct ResearchCanvasStoreTests {
         let store = ResearchCanvasStore(client: client)
         await store.load()
         await store.openWorkflow(detail.checkpoint.workflowID)
-        store.updateRepairTitle(sectionID: "findings", value: "Evidence-backed findings")
 
         #expect(store.repairRequiresRetrieval)
         #expect(store.canSubmitRepair == false)
@@ -198,9 +197,10 @@ struct ResearchCanvasStoreTests {
         #expect(store.canSubmitRepair)
         await store.submitRepair()
         #expect(
-            client.submittedExpandedRunIDs[0]
+            client.regeneratedExpandedRunIDs[0]
                 == "retrievalrun:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         )
+        #expect(client.submittedRepairEdits.isEmpty)
     }
 
     @Test
@@ -240,6 +240,7 @@ private final class RecordingResearchWorkflowClient: ResearchWorkflowing, @unche
     private(set) var repairExpansionRequests: [ResearchRepairRetrievalRequest] = []
     private(set) var submittedRepairEdits: [[ResearchRepairSectionEdit]] = []
     private(set) var submittedExpandedRunIDs: [String?] = []
+    private(set) var regeneratedExpandedRunIDs: [String] = []
 
     init(
         context: ResearchContextProjection,
@@ -332,7 +333,23 @@ private final class RecordingResearchWorkflowClient: ResearchWorkflowing, @unche
         try lock.withLock {
             submittedRepairEdits.append(edits)
             submittedExpandedRunIDs.append(expandedRunID)
-            return try JSONDecoder().decode(
+            return try repairSubmission(taskID: taskID)
+        }
+    }
+
+    func regenerateRepair(
+        workflowID: UUID,
+        taskID: String,
+        expandedRunID: String
+    ) async throws -> ResearchRepairSubmission {
+        try lock.withLock {
+            regeneratedExpandedRunIDs.append(expandedRunID)
+            return try repairSubmission(taskID: taskID)
+        }
+    }
+
+    private func repairSubmission(taskID: String) throws -> ResearchRepairSubmission {
+        try JSONDecoder().decode(
                 ResearchRepairSubmission.self,
                 from: Data(
                     """
@@ -363,7 +380,6 @@ private final class RecordingResearchWorkflowClient: ResearchWorkflowing, @unche
                     """.utf8
                 )
             )
-        }
     }
 
     func list() async throws -> [ResearchWorkflowAttempt] {

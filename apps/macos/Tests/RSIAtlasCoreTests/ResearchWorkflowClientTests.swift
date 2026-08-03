@@ -100,16 +100,22 @@ struct ResearchWorkflowClientTests {
                     prose: "The evidence supports a narrower conclusion."
                 )
             ],
-            expandedRunID: expansion.expandedRunID
+            expandedRunID: nil
         )
         #expect(submission.revalidation.nextAction == .reviewRepairedReport)
+        let regenerated = try await client.regenerateRepair(
+            workflowID: researchWorkflowID,
+            taskID: researchRepairTaskID,
+            expandedRunID: expansion.expandedRunID
+        )
+        #expect(regenerated.revalidation.nextAction == .reviewRepairedReport)
         let attempts = try await client.list()
         #expect(attempts.count == 1)
 
         let requests = recorder.requests
         #expect(
             requests.map(\.httpMethod)
-                == ["GET", "GET", "POST", "POST", "POST", "POST", "POST", "GET"]
+                == ["GET", "GET", "POST", "POST", "POST", "POST", "POST", "POST", "GET"]
         )
         #expect(
             requests.map(\.urlPath) == [
@@ -120,6 +126,7 @@ struct ResearchWorkflowClientTests {
             "/v1/workspaces/\(researchIdentity.workspaceID.uuidString.lowercased())/research/workflows/\(researchWorkflowID.uuidString.lowercased()):resume",
                 "/v1/workspaces/\(researchIdentity.workspaceID.uuidString.lowercased())/research/workflows/\(researchWorkflowID.uuidString.lowercased())/repairs/\(researchRepairTaskID)/retrieval:expand",
                 "/v1/workspaces/\(researchIdentity.workspaceID.uuidString.lowercased())/research/workflows/\(researchWorkflowID.uuidString.lowercased())/repairs/\(researchRepairTaskID):submit-edits",
+                "/v1/workspaces/\(researchIdentity.workspaceID.uuidString.lowercased())/research/workflows/\(researchWorkflowID.uuidString.lowercased())/repairs/\(researchRepairTaskID):regenerate",
             "/v1/workspaces/\(researchIdentity.workspaceID.uuidString.lowercased())/research/workflows",
         ])
 
@@ -156,11 +163,13 @@ struct ResearchWorkflowClientTests {
         #expect(expandedQuery["subject_ids"] as? [String] == ["protocol:test"])
 
         let editBody = try decodedObject(requests[6].body)
-        #expect(Set(editBody.keys) == ["edits", "expanded_run_id"])
+        #expect(Set(editBody.keys) == ["edits"])
         let edits = try #require(editBody["edits"] as? [[String: Any]])
         #expect(edits[0]["section_id"] as? String == "findings")
         #expect(edits[0]["title"] as? String == "Qualified findings")
-        #expect(editBody["expanded_run_id"] as? String == expansion.expandedRunID)
+        let regenerationBody = try decodedObject(requests[7].body)
+        #expect(Set(regenerationBody.keys) == ["expanded_run_id"])
+        #expect(regenerationBody["expanded_run_id"] as? String == expansion.expandedRunID)
     }
 
     @Test
@@ -297,6 +306,12 @@ private final class ResearchRequestRecorder: @unchecked Sendable {
             )
         }
         if path.hasSuffix(":submit-edits") {
+            return Response(
+                statusCode: 200,
+                body: try JSONSerialization.data(withJSONObject: repairSubmissionObject())
+            )
+        }
+        if path.hasSuffix(":regenerate") {
             return Response(
                 statusCode: 200,
                 body: try JSONSerialization.data(withJSONObject: repairSubmissionObject())

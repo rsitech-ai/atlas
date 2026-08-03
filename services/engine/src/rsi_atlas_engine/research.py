@@ -40,6 +40,7 @@ from rsi_atlas_research import (
     ReportLineageValidator,
     ReportNumericalValidator,
     ReportRepairCoordinator,
+    ReportRepairRetrievalRequired,
     ReportRepairWorkflowResult,
     ResearchOrchestrator,
     ResearchWorkflow,
@@ -579,6 +580,84 @@ class ResearchFacade:
             context=context,
             task_id=task_id,
             edits=edits,
+            expanded_run_id=expanded_run_id,
+            now=effective_now,
+        )
+        return self.submit_workflow_repair_candidate(
+            context=context,
+            workflow_id=workflow_id,
+            task_id=task_id,
+            candidate=candidate,
+            now=effective_now,
+        )
+
+    def regenerate_workflow_repair_candidate(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        workflow_id: UUID,
+        task_id: str,
+        expanded_run_id: str,
+        now: datetime | None = None,
+    ) -> ReportRepairWorkflowResult:
+        self._services.safe_mode.require(SafeModeCapability.WORKFLOW_RESUMPTION)
+        self._services.safe_mode.require(SafeModeCapability.MODELS)
+        workflow = self._services.workflow_for(context)
+        attempt = workflow.get(workflow_id)
+        if attempt is None:
+            raise LookupError("workflow_not_found")
+        task = self._services.research_repository.get_repair_task(
+            context=context,
+            task_id=task_id,
+        )
+        if task is None:
+            raise LookupError("repair_task_not_found")
+        original_payload = self._services.research_repository.get_report(
+            context=context,
+            report_id=task.original_report_id,
+        )
+        if original_payload is None:
+            raise LookupError("repair_report_not_found")
+        original = ReportDraft.model_validate_json(dumps(original_payload))
+        if attempt.checkpoint.run_id != original.run_id:
+            related = self._services.research_repository.list_repair_tasks_for_run(
+                context=context,
+                run_id=attempt.checkpoint.run_id or "",
+            )
+            if task.task_id not in {item.task_id for item in related}:
+                raise PermissionError("repair task does not belong to workflow")
+        coordinator = self._services.repair_coordinator()
+        coordinator.require_authorized_packet_run(
+            context=context,
+            task_id=task_id,
+            expanded_run_id=expanded_run_id,
+        )
+        snapshot = self._services.research_repository.replay_snapshot(
+            context=context,
+            run_id=expanded_run_id,
+        )
+        if snapshot is None or not isinstance(snapshot.result, EvidencePacket):
+            raise ReportRepairRetrievalRequired(
+                "repair regeneration requires a frozen evidence packet"
+            )
+        effective_now = now or datetime.now(UTC)
+        finding = self._services.orchestrator.run_document_specialist(
+            query=snapshot.query,
+            packet=snapshot.result,
+            now=effective_now,
+        )
+        generated = self._services.orchestrator.draft_report(
+            query=snapshot.query,
+            packet=snapshot.result,
+            finding=finding,
+            title=original.title,
+            now=effective_now,
+            persist=False,
+        )
+        candidate = coordinator.build_generated_candidate(
+            context=context,
+            task_id=task_id,
+            generated=generated,
             expanded_run_id=expanded_run_id,
             now=effective_now,
         )
