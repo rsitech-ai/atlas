@@ -8,7 +8,8 @@ three-page PDF over authenticated Unix-domain IPC. A durable research workflow s
 engine/app restart, its cited report rendered after a Swift contract correction, and the same
 review decision completed idempotently with three resolved citations and zero lineage issues.
 
-This is **not a main-merge or production-release verdict**. The Command Center remained
+This evidence supported the later source merge, but it is **not a production-release verdict**.
+The Command Center remained
 `Runtime blocked` because host swap exceeded the 16 GiB policy ceiling, the production model
 registry remained honestly degraded, and the final native rationale/Approve click was not
 exercised because Codex Computer Use raised a macOS screen-capture permission prompt. The same
@@ -103,7 +104,7 @@ research-context → awaiting-human cited report → facade restart → approve 
 
 ## Readiness boundary
 
-- Repository code/tests: **repo-ready on the feature branch**.
+- Repository code/tests: **repo-ready and merged to `main` as `14ed561`**.
 - Evidence/research development slice: **runtime-proven with the native final-click caveat**.
 - Merge to `main`: **owner-authorized for source integration on 2026-07-29**; the host resource
   gate and remaining native review interaction stay open for verification on the other machine.

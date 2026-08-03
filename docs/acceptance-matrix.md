@@ -2,6 +2,12 @@
 
 This is the live completion ledger for the normative criteria in Section 33 and the verification evidence in Appendix D of the approved specification. `Not proven` means current evidence is missing, partial, indirect, stale, or narrower than the criterion. A criterion moves to `Proven` only with a current source, automated check, and runtime or release artifact where the requirement demands one.
 
+The machine-checkable companion ledger is `docs/acceptance-ledger.json`. Run
+`uv run python script/check_acceptance_ledger.py` to prove that all 134 criteria and all 20
+Appendix D capabilities remain present and bound to the normative requirement text. The initial
+2026-08-03 ledger is deliberately all `not_proven`; grouped development evidence below does not
+silently promote an individual production criterion.
+
 ## Exact-head development evidence
 
 | Date | Evidence | Acceptance impact |

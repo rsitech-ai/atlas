@@ -1,0 +1,2014 @@
+{
+  "schema_version": "rsi-atlas.acceptance-ledger.v1",
+  "source_spec": "docs/superpowers/specs/2026-07-18-rsi-atlas-design.md",
+  "source_commit": "14ed561216065d5e43382774b1bde9c5b2d41f3a",
+  "criteria": [
+    {
+      "id": "1",
+      "requirement": "Native SwiftUI application launches and controls the full local runtime.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 1, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "2",
+      "requirement": "Analyst, Advanced, and Engineering visibility presets are available.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 2, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "3",
+      "requirement": "Command Center reports workflows, source health, freshness, models, resources, alerts, and regressions.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 3, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "4",
+      "requirement": "Protocol/asset workspaces contain documents, tokenomics, security, governance, treasury, development, chain, market, claims, contradictions, alerts, and research.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 4, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "5",
+      "requirement": "Research Canvas exposes plan, live graph, evidence, calculations, conflicts, notes, and approvals.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 5, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "6",
+      "requirement": "Evidence Inspector resolves every citation to a source region or structured observation.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 6, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "7",
+      "requirement": "Report Studio preserves citation lineage through analyst edits and reruns affected validators.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 7, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "8",
+      "requirement": "Parser, Chunking, Retrieval, Data/Feature, Evaluation, Trace/Agent, and Codex laboratories are usable from the native app.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 8, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "9",
+      "requirement": "Keyboard navigation, VoiceOver, Reduce Motion, light/dark mode, and multi-window behavior pass acceptance tests.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 9, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "10",
+      "requirement": "Exact duplicate and new-version handling work.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 10, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "11",
+      "requirement": "Born-digital and scanned PDFs work.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 11, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "12",
+      "requirement": "Parser fallback is based on measured quality.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 12, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "13",
+      "requirement": "Canonical page/layout provenance is preserved.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 13, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "14",
+      "requirement": "At least five chunking families are implemented; the framework supports the full strategy registry.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 14, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "15",
+      "requirement": "Parent-child and table-aware chunking are production-ready.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 15, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "16",
+      "requirement": "Local dense and lexical indexing work.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 16, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "17",
+      "requirement": "Every external and model boundary uses strict schema validation.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md",
+        "services/engine/tests/test_research_api.py"
+      ],
+      "automated_evidence": [
+        "Cross-tenant query contexts are rejected by every query-bearing research API route; full research API suite passes."
+      ],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Audit every remaining external and model boundary with strict-schema rejection tests, then capture runtime and release-artifact evidence.",
+      "owner_gate": null
+    },
+    {
+      "id": "18",
+      "requirement": "Publication is atomic and rollbackable.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 18, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "19",
+      "requirement": "Deliberate worker termination resumes without losing completed immutable outputs.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 19, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "20",
+      "requirement": "Human interrupt and later resumption work.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 20, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "21",
+      "requirement": "Page-level citation reconstruction works.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 21, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "22",
+      "requirement": "Parser and chunker benchmarks exist.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 22, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "23",
+      "requirement": "Reprocessing never overwrites historical lineage.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 23, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "24",
+      "requirement": "Strict offline ingestion completes without network access.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 24, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "25",
+      "requirement": "Exact EVM, Solana, and Bitcoin identifier lookup works.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 25, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "26",
+      "requirement": "Ambiguous identity is visible and blocks material queries where unresolved.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 26, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "27",
+      "requirement": "Historical as-of retrieval is reproducible.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 27, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "28",
+      "requirement": "Dense, lexical, exact, structured, edge, time-series, and chain-snapshot retrieval operate.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 28, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "29",
+      "requirement": "Intent routes across data planes.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 29, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "30",
+      "requirement": "Parent, table, figure, definition, and footnote expansion work.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 30, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "31",
+      "requirement": "Fusion component ranks are inspectable.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 31, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "32",
+      "requirement": "Local cross-encoder reranking works.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 32, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "33",
+      "requirement": "Optional LLM reranking is constrained and evaluated.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 33, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "34",
+      "requirement": "Coverage matrix and contradiction probes run.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 34, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "35",
+      "requirement": "Repair loops are bounded.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 35, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "36",
+      "requirement": "Insufficient evidence produces honest abstention.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 36, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "37",
+      "requirement": "Prompt-injection source content cannot gain tool authority.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 37, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "38",
+      "requirement": "Retrieval works in degraded mode without vector or large-model services.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 38, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "39",
+      "requirement": "Frozen-snapshot exact and comparative replay work.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 39, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "40",
+      "requirement": "Regression gates prevent harmful promotion.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 40, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "41",
+      "requirement": "Typed investigation plans are deterministically validated.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 41, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "42",
+      "requirement": "Specialists execute in isolated contexts with strict tools.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 42, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "43",
+      "requirement": "Due diligence works for an EVM protocol, a Solana protocol, and Bitcoin.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 43, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "44",
+      "requirement": "A normalized cross-ecosystem comparison works.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 44, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "45",
+      "requirement": "Monitoring can start targeted material-change research.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 45, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "46",
+      "requirement": "Copilot routes quick questions versus full investigation.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 46, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "47",
+      "requirement": "Specialist inputs/outputs are schema validated.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 47, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "48",
+      "requirement": "Findings include support, contradiction, uncertainty, and missing evidence.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 48, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "49",
+      "requirement": "Deterministic calculations are separate from interpretation.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 49, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "50",
+      "requirement": "Assertions are constructed before prose.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 50, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "51",
+      "requirement": "Report writing cannot silently introduce material unsupported claims.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 51, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "52",
+      "requirement": "Citations bind before rendering.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 52, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "53",
+      "requirement": "Document, chain, market, code, and calculation citations resolve.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 53, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "54",
+      "requirement": "Every material displayed number revalidates.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 54, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "55",
+      "requirement": "Local judges run and are calibrated against human labels.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 55, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "56",
+      "requirement": "Pairwise tests randomize order.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 56, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "57",
+      "requirement": "Repair is targeted and capped.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 57, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "58",
+      "requirement": "Review decisions are immutable.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 58, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "59",
+      "requirement": "Report edits trigger dependent validation.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 59, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "60",
+      "requirement": "Every published sentence has complete lineage.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 60, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "61",
+      "requirement": "Offline bundle import and monitored collection share downstream contracts.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 61, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "62",
+      "requirement": "Every payload has an immutable raw envelope.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 62, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "63",
+      "requirement": "Collector cursor, lease, idempotency, retry, rate limit, and circuit breaker work.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 63, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "64",
+      "requirement": "Bitcoin Core collection and reorganization handling work.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 64, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "65",
+      "requirement": "EVM block/log/receipt/state/bytecode evidence and reorganization handling work.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 65, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "66",
+      "requirement": "Solana block/transaction/instruction/account/program evidence and commitment handling work.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 66, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "67",
+      "requirement": "Raw and decoded chain representations coexist.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 67, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "68",
+      "requirement": "Provider disagreement is explicit.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 68, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "69",
+      "requirement": "Market snapshot/delta reconciliation and gap resnapshot work.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 69, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "70",
+      "requirement": "Financial precision is exact.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 70, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "71",
+      "requirement": "Venue and instrument identity are normalized.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 71, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "72",
+      "requirement": "DEX records link back to chain evidence.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 72, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "73",
+      "requirement": "Protocol metrics expose methodology.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 73, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "74",
+      "requirement": "On-chain and off-chain governance link.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 74, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "75",
+      "requirement": "GitHub collection is cursor and rate-limit aware.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 75, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "76",
+      "requirement": "Observation storage is bitemporal and point-in-time correct.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 76, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "77",
+      "requirement": "Data-quality failures quarantine rather than disappear.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 77, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "78",
+      "requirement": "Raw replay rebuilds corrected normalized observations.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 78, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "79",
+      "requirement": "Parquet manifests and DuckDB analytics work.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 79, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "80",
+      "requirement": "Feature definitions, dependencies, versions, and leakage tests work.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 80, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "81",
+      "requirement": "Research signals cannot trade.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 81, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "82",
+      "requirement": "Monitoring performs deterministic detection before semantic triage.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 82, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "83",
+      "requirement": "Alerts deduplicate, progress through lifecycle, and link affected research.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 83, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "84",
+      "requirement": "Every feature and alert navigates to raw evidence.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 84, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "85",
+      "requirement": "Model providers are interchangeable behind one interface.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 85, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "86",
+      "requirement": "Apple Foundation Models work for approved tasks and fall back safely.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 86, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "87",
+      "requirement": "A relevant Apple model/OS change triggers regression qualification.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 87, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "88",
+      "requirement": "Local reasoning, embedding, reranking, and vision services are isolated.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 88, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "89",
+      "requirement": "Models load and unload without restarting the engine.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 89, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "90",
+      "requirement": "One-heavy-model-at-a-time scheduling works.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 90, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "91",
+      "requirement": "Model-worker kill and OOM recovery work.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 91, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "92",
+      "requirement": "Model and tokenizer artifacts are immutable, licensed, hashed, and evaluated.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 92, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "93",
+      "requirement": "Prompt/model compatibility is explicit.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 93, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "94",
+      "requirement": "Evaluation datasets include development, calibration, regression, adversarial, holdout, and shadow slices.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 94, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "95",
+      "requirement": "Code evaluators precede model judges.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 95, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "96",
+      "requirement": "Judge false acceptance, false rejection, stability, and bias are measured.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 96, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "97",
+      "requirement": "Experiments compare paired configurations with confidence intervals and critical-slice gates.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 97, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "98",
+      "requirement": "Production failures become regression examples.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 98, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "99",
+      "requirement": "Traces span Swift, Python, LangGraph, workers, models, collectors, and Codex.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 99, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "100",
+      "requirement": "Payload privacy modes and local retention work.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 100, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "101",
+      "requirement": "No hidden reasoning is required for reproducibility.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 101, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "102",
+      "requirement": "LangSmith-compatible attributes can be emitted while all exporters remain disabled in strict mode.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 102, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "103",
+      "requirement": "Codex operates only in the engineering plane.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 103, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "104",
+      "requirement": "The selected Codex version and local provider pass contract tests.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 104, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "105",
+      "requirement": "Interactive and automated event streams are inspectable.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 105, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "106",
+      "requirement": "Codex runs in an isolated worktree.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 106, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "107",
+      "requirement": "Production credentials and private research remain inaccessible.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 107, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "108",
+      "requirement": "Network is denied in strict mode.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 108, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "109",
+      "requirement": "Commands and file changes follow approval policy.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 109, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "110",
+      "requirement": "Codex cannot merge, push, deploy, publish research, or promote evaluations automatically.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 110, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "111",
+      "requirement": "Patches pass the complete software and AI quality gate.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 111, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "112",
+      "requirement": "The complete app and nested code are signed and notarized.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 112, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "113",
+      "requirement": "Runtime entitlements match the reviewed process capability matrix.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 113, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "114",
+      "requirement": "No production TCP API exists.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 114, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "115",
+      "requirement": "Offline distribution performs no external network access.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 115, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "116",
+      "requirement": "Monitored mode permits only allowlisted collectors and update destinations.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 116, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "117",
+      "requirement": "Secrets remain in Keychain and out of prompts, traces, and bundles.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 117, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "118",
+      "requirement": "Parser and model workers are network disabled.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 118, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "119",
+      "requirement": "Untrusted document and archive containment tests pass.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 119, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "120",
+      "requirement": "Models cannot submit arbitrary SQL or shell commands.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 120, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "121",
+      "requirement": "Dependencies, models, and tokenizers are hash pinned.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 121, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "122",
+      "requirement": "Every release has an SBOM and signed manifest.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 122, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "123",
+      "requirement": "The Python runtime is embedded and isolated.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 123, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "124",
+      "requirement": "Runtime pip and arbitrary plugins are absent.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 124, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "125",
+      "requirement": "PostgreSQL and pgvector are local-socket only.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 125, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "126",
+      "requirement": "No root daemon or privileged helper is required.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 126, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "127",
+      "requirement": "Clean installation, upgrade, rollback, migration, backup, restore, and safe-mode tests pass.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 127, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "128",
+      "requirement": "Derived indexes and features rebuild from durable evidence.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 128, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "129",
+      "requirement": "Structured observations rebuild from raw envelopes.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 129, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "130",
+      "requirement": "Integrity scrub detects missing or modified artifacts.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 130, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "131",
+      "requirement": "`atlas doctor` produces actionable health states.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 131, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "132",
+      "requirement": "Application removal and data deletion are separate.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 132, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "133",
+      "requirement": "Vulnerability and research-correction procedures preserve history and affected-report lineage.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 133, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "134",
+      "requirement": "No trading, wallet, signing, or private-key capability exists.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit criterion 134, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    }
+  ],
+  "verification_rows": [
+    {
+      "id": "immutable-evidence",
+      "requirement": "Hash-verified raw artifacts and raw envelopes; version/supersession history; integrity scrub report.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit Appendix D capability immutable-evidence, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "durable-workflow",
+      "requirement": "Deliberate worker/process termination followed by checkpointed recovery without duplicate publication.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit Appendix D capability durable-workflow, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "pdf-intelligence",
+      "requirement": "Born-digital and scanned fixtures; parser fallback; exact PDF-region citation; parser comparison.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit Appendix D capability pdf-intelligence, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "chunking",
+      "requirement": "At least five implemented families; parent-child and table-aware production policy; labelled benchmark.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit Appendix D capability chunking, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "retrieval",
+      "requirement": "Dense, lexical, exact, structured, graph, and time-series traces; fusion/rerank scores; abstention case.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit Appendix D capability retrieval, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "multi-agent-research",
+      "requirement": "Typed plan, isolated specialists, strict tool policy, human interrupt/resume, targeted repair.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit Appendix D capability multi-agent-research, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "numerical-integrity",
+      "requirement": "Deterministic calculation manifests; report value revalidation; unit and point-in-time tests.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit Appendix D capability numerical-integrity, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "citation-integrity",
+      "requirement": "Material-claim coverage, exact locators, semantic entailment, contradiction disclosure.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit Appendix D capability citation-integrity, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "multi-chain",
+      "requirement": "Reproducible EVM, Solana, and Bitcoin snapshots; finality/commitment/reorg tests.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit Appendix D capability multi-chain, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "market-data",
+      "requirement": "REST snapshot and WebSocket sequence reconciliation; fixed precision; gap recovery.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit Appendix D capability market-data, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "monitoring",
+      "requirement": "Deterministic change, materiality, targeted investigation, dependency invalidation, deduplicated alert.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit Appendix D capability monitoring, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "local-models",
+      "requirement": "Capability registry, model hashes/licenses, memory qualification, crash/OOM recovery, fallback.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit Appendix D capability local-models, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "evaluation",
+      "requirement": "Versioned datasets, human calibration, code + judge metrics, statistical baseline comparison.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit Appendix D capability evaluation, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "observability",
+      "requirement": "Distributed trace from Swift action to publication; privacy mode and local retention demonstration.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit Appendix D capability observability, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "native-application",
+      "requirement": "Analyst and Engineering presets, evidence overlay, report editing, graph timeline, accessibility.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit Appendix D capability native-application, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "zero-egress",
+      "requirement": "Recorded network-denial acceptance test for the exact release artifact.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit Appendix D capability zero-egress, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "codex",
+      "requirement": "Local-only provider, Unix-socket protocol, isolated worktree, sanitized fixture, explicit approval, gated patch.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit Appendix D capability codex, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "security",
+      "requirement": "Signed peers, sandbox/entitlement evidence, secret-redaction tests, malicious-document containment.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit Appendix D capability security, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "release",
+      "requirement": "SBOM, signed manifest, notarization, Gatekeeper, clean install, upgrade, rollback.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit Appendix D capability release, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    },
+    {
+      "id": "recovery",
+      "requirement": "Encrypted backup, verified fresh-install restore, index rebuild, raw-envelope replay, Safe Mode.",
+      "status": "not_proven",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md"
+      ],
+      "automated_evidence": [],
+      "runtime_evidence": [],
+      "artifact_evidence": [],
+      "next_action": "Implement or audit Appendix D capability recovery, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "owner_gate": null
+    }
+  ]
+}
