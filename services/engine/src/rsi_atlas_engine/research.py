@@ -180,8 +180,8 @@ class ResearchFacade:
         return self._projection.list_context(context=context)
 
     def retrieve(self, *, query: ResearchQuery) -> EvidencePacket | RetrievalAbstention:
-        self._services.safe_mode.require(SafeModeCapability.MODELS)
-        return self._services.orchestrator.retrieve(query=query)
+        persist = not self._services.safe_mode.is_disabled(SafeModeCapability.MODELS)
+        return self._services.orchestrator.retrieve(query=query, persist=persist)
 
     def run_document_specialist(
         self,

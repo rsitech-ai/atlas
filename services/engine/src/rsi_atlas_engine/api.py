@@ -730,7 +730,6 @@ def create_app(
         workspace_id: UUID,
     ) -> dict[str, object]:
         context = _workspace_context(request, workspace_id)
-        require_capability(SafeModeCapability.MODELS)
         try:
             query = ResearchQuery.model_validate_json(await request.body())
             _require_matching_workspace_context(query.context, context)

@@ -180,7 +180,10 @@ class FakeResearchService:
             }
         )
 
-    def retrieve(self, *, query: ResearchQuery) -> EvidencePacket | RetrievalAbstention:
+    def retrieve(
+        self, *, query: ResearchQuery, persist: bool = True
+    ) -> EvidencePacket | RetrievalAbstention:
+        del persist
         if "missing" in query.text:
             cutoff_hash = data_cutoff_manifest_hash(
                 effective_as_of=NOW,
@@ -1105,7 +1108,7 @@ def test_research_workflow_resume_rejects_invalid_intent_and_maps_conflict() -> 
     assert conflict.json() == {"detail": "The report already has a different review decision."}
 
 
-def test_safe_mode_blocks_models_and_workflow_mutation_but_keeps_listing_readable(
+def test_safe_mode_allows_retrieval_but_blocks_workflow_mutation_and_keeps_listing_readable(
     tmp_path: Path, monkeypatch
 ) -> None:
     monkeypatch.setenv("RSI_ATLAS_DATA_ROOT", str(tmp_path / "runtime"))
@@ -1135,8 +1138,8 @@ def test_safe_mode_blocks_models_and_workflow_mutation_but_keeps_listing_readabl
         headers=_headers(),
         json=query.model_dump(mode="json"),
     )
-    assert retrieval.status_code == 423
-    assert retrieval.json() == {"detail": "Safe Mode blocks models."}
+    assert retrieval.status_code == 200
+    assert retrieval.json()["outcome"] == "packet"
 
     started = client.post(
         f"/v1/workspaces/{WORKSPACE_ID}/research/workflows:start",
@@ -1163,7 +1166,7 @@ def test_safe_mode_blocks_models_and_workflow_mutation_but_keeps_listing_readabl
     assert listed.json() == {"workflows": []}
 
 
-def test_research_facade_guards_direct_model_and_workflow_calls(
+def test_research_facade_allows_degraded_retrieval_but_guards_workflow_calls(
     tmp_path: Path,
 ) -> None:
     controller = SafeModeController(SafeModeStore(tmp_path / "runtime"))
@@ -1188,8 +1191,7 @@ def test_research_facade_guards_direct_model_and_workflow_calls(
     )
     controller.enter(reason="operator", entered_at=NOW)
 
-    with pytest.raises(SafeModeBlocked, match="models"):
-        research.retrieve(query=query)
+    assert isinstance(research.retrieve(query=query), EvidencePacket)
     with pytest.raises(SafeModeBlocked, match="workflow_resumption"):
         research.start_workflow(query=query, title="Unlock note")
 

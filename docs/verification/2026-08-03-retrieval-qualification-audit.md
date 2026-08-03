@@ -31,6 +31,13 @@ production retrieval system described by Section 16 or acceptance criteria 25–
 or Safe-Mode-disabled embedding model therefore aborted lexical and exact retrieval, contradicting
 the specified degraded mode.
 
+The engine HTTP route and `ResearchFacade` also previously required the model capability before
+calling retrieval, so Safe Mode could not reach the degraded path even after the retrieval-layer
+fix. Those two premature gates are removed. Retrieval may now continue to deterministic
+lexical/exact evidence, while model-dependent specialist/report operations and workflow resumption
+remain explicitly blocked in Safe Mode. The Safe Mode path also disables research-run persistence,
+so the degraded request remains read-only instead of mutating recovery-state data.
+
 The corrected boundary introduces one explicit `DenseQueryUnavailable` signal. The engine translates
 only expected Safe Mode and governed embedding errors into that signal. Retrieval then:
 
