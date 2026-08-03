@@ -110,6 +110,22 @@ class CitationJudgePrediction(DocumentContractModel):
         return value
 
 
+class CitationJudgeLabelMetrics(DocumentContractModel):
+    schema_version: Literal["1.0.0"] = "1.0.0"
+    label: CitationEntailmentLabel
+    expected_count: StrictInt = Field(ge=0)
+    predicted_count: StrictInt = Field(ge=0)
+    true_positive_count: StrictInt = Field(ge=0)
+    precision: str = Field(pattern=_RATE_PATTERN)
+    recall: str = Field(pattern=_RATE_PATTERN)
+
+    @model_validator(mode="after")
+    def counts_are_consistent(self) -> Self:
+        if self.true_positive_count > min(self.expected_count, self.predicted_count):
+            raise ValueError("true-positive count exceeds label support")
+        return self
+
+
 def citation_judge_calibration_result_hash(
     *,
     dataset_content_hash: str,
@@ -120,18 +136,26 @@ def citation_judge_calibration_result_hash(
     false_acceptance_rate: str,
     false_rejection_rate: str,
     stability_rate: str,
+    agreement_ci_low: str,
+    agreement_ci_high: str,
+    false_acceptance_ci_high: str,
+    label_metrics: tuple[CitationJudgeLabelMetrics, ...],
     reasons: tuple[str, ...],
 ) -> str:
     return sha256(
         _canonical_json(
             {
                 "agreement": agreement,
+                "agreement_ci_high": agreement_ci_high,
+                "agreement_ci_low": agreement_ci_low,
                 "dataset_content_hash": dataset_content_hash,
                 "deterministic_failure_count": deterministic_failure_count,
                 "false_acceptance_rate": false_acceptance_rate,
+                "false_acceptance_ci_high": false_acceptance_ci_high,
                 "false_rejection_rate": false_rejection_rate,
                 "outcome": outcome.value,
                 "prediction_hash": prediction_hash,
+                "label_metrics": [item.model_dump(mode="json") for item in label_metrics],
                 "reasons": list(reasons),
                 "stability_rate": stability_rate,
             }
@@ -153,6 +177,10 @@ class CitationJudgeCalibrationResult(DocumentContractModel):
     false_acceptance_rate: str = Field(pattern=_RATE_PATTERN)
     false_rejection_rate: str = Field(pattern=_RATE_PATTERN)
     stability_rate: str = Field(pattern=_RATE_PATTERN)
+    agreement_ci_low: str = Field(pattern=_RATE_PATTERN)
+    agreement_ci_high: str = Field(pattern=_RATE_PATTERN)
+    false_acceptance_ci_high: str = Field(pattern=_RATE_PATTERN)
+    label_metrics: tuple[CitationJudgeLabelMetrics, ...]
     outcome: CitationJudgeCalibrationOutcome
     shadow_only: Literal[True]
     reasons: tuple[str, ...] = Field(min_length=1)
@@ -183,6 +211,9 @@ class CitationJudgeCalibrationResult(DocumentContractModel):
             item is not None for item in (self.model_id, self.model_version, self.prompt_version)
         ):
             raise ValueError("blocked judge result cannot claim model execution")
+        labels = tuple(item.label for item in self.label_metrics)
+        if labels != tuple(CitationEntailmentLabel):
+            raise ValueError("label metrics must cover every entailment label in order")
         expected = citation_judge_calibration_result_hash(
             dataset_content_hash=self.dataset_content_hash,
             prediction_hash=self.prediction_hash,
@@ -192,6 +223,10 @@ class CitationJudgeCalibrationResult(DocumentContractModel):
             false_acceptance_rate=self.false_acceptance_rate,
             false_rejection_rate=self.false_rejection_rate,
             stability_rate=self.stability_rate,
+            agreement_ci_low=self.agreement_ci_low,
+            agreement_ci_high=self.agreement_ci_high,
+            false_acceptance_ci_high=self.false_acceptance_ci_high,
+            label_metrics=self.label_metrics,
             reasons=self.reasons,
         )
         if self.result_id != f"citation-judge-calibration:{expected}":
@@ -211,6 +246,7 @@ __all__ = [
     "CitationJudgeCalibrationExample",
     "CitationJudgeCalibrationOutcome",
     "CitationJudgeCalibrationResult",
+    "CitationJudgeLabelMetrics",
     "CitationJudgePrediction",
     "citation_judge_calibration_dataset_hash",
     "citation_judge_calibration_result_hash",
