@@ -1,0 +1,180 @@
+"""Shadow-only citation entailment judge calibration tests."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+import pytest
+from rsi_atlas_contracts import (
+    CitationEntailmentLabel,
+    CitationJudgeCalibrationDataset,
+    CitationJudgeCalibrationExample,
+    CitationJudgeCalibrationOutcome,
+    CitationJudgePrediction,
+    DatasetSplit,
+    citation_judge_calibration_dataset_hash,
+)
+from rsi_atlas_evaluation import evaluate_citation_judge_calibration
+
+NOW = datetime(2026, 8, 3, 14, 0, tzinfo=UTC)
+
+
+def _example(
+    *,
+    example_id: str,
+    expected: CitationEntailmentLabel,
+    split: DatasetSplit = DatasetSplit.CALIBRATION,
+) -> CitationJudgeCalibrationExample:
+    return CitationJudgeCalibrationExample(
+        example_id=example_id,
+        split=split,
+        assertion_text=f"Assertion for {example_id}",
+        evidence_text=f"Evidence for {example_id}",
+        expected_label=expected,
+        human_labeler_count=2,
+        adjudicated=True,
+        source_snapshot_hash="1" * 64,
+    )
+
+
+def _dataset(
+    examples: tuple[CitationJudgeCalibrationExample, ...],
+    *,
+    owner_seal_hash: str | None = "2" * 64,
+) -> CitationJudgeCalibrationDataset:
+    content_hash = citation_judge_calibration_dataset_hash(
+        dataset_id="citation_judge:entailment_v1",
+        version="1.0.0",
+        examples=examples,
+        owner_seal_hash=owner_seal_hash,
+    )
+    return CitationJudgeCalibrationDataset(
+        dataset_id="citation_judge:entailment_v1",
+        version="1.0.0",
+        examples=examples,
+        owner_seal_hash=owner_seal_hash,
+        content_hash=content_hash,
+    )
+
+
+def _prediction(
+    example_id: str,
+    label: CitationEntailmentLabel,
+    *,
+    repetition: int = 0,
+) -> CitationJudgePrediction:
+    return CitationJudgePrediction(
+        example_id=example_id,
+        label=label,
+        model_id="local_judge_fixture",
+        model_version="0.1.0-shadow",
+        prompt_version="citation_entailment_v1",
+        repetition=repetition,
+        recorded_at=NOW,
+    )
+
+
+def test_dataset_identity_binds_owner_seal_and_human_labels() -> None:
+    examples = (_example(example_id="supported", expected=CitationEntailmentLabel.FULLY_SUPPORTED),)
+    dataset = _dataset(examples)
+
+    assert dataset.content_hash == citation_judge_calibration_dataset_hash(
+        dataset_id=dataset.dataset_id,
+        version=dataset.version,
+        examples=dataset.examples,
+        owner_seal_hash=dataset.owner_seal_hash,
+    )
+    with pytest.raises(ValueError, match="content_hash"):
+        CitationJudgeCalibrationDataset.model_validate(
+            {**dataset.model_dump(), "content_hash": "0" * 64}
+        )
+
+
+def test_shadow_metrics_count_false_acceptance_rejection_and_stability() -> None:
+    examples = (
+        _example(example_id="supported", expected=CitationEntailmentLabel.FULLY_SUPPORTED),
+        _example(example_id="contradicted", expected=CitationEntailmentLabel.CONTRADICTED),
+        _example(example_id="partial", expected=CitationEntailmentLabel.PARTIALLY_SUPPORTED),
+    )
+    predictions = (
+        _prediction("supported", CitationEntailmentLabel.CANNOT_ASSESS),
+        _prediction("supported", CitationEntailmentLabel.FULLY_SUPPORTED, repetition=1),
+        _prediction("contradicted", CitationEntailmentLabel.FULLY_SUPPORTED),
+        _prediction("contradicted", CitationEntailmentLabel.FULLY_SUPPORTED, repetition=1),
+        _prediction("partial", CitationEntailmentLabel.PARTIALLY_SUPPORTED),
+        _prediction("partial", CitationEntailmentLabel.PARTIALLY_SUPPORTED, repetition=1),
+    )
+
+    result = evaluate_citation_judge_calibration(
+        dataset=_dataset(examples),
+        predictions=predictions,
+        deterministic_failure_count=0,
+        evaluated_at=NOW,
+    )
+
+    assert result.outcome is CitationJudgeCalibrationOutcome.REJECT
+    assert result.shadow_only is True
+    assert result.agreement == "0.5"
+    assert result.false_acceptance_rate == "0.5"
+    assert result.false_rejection_rate == "0.5"
+    assert result.stability_rate == "0.666666666667"
+
+
+def test_perfect_fixture_remains_shadow_only_and_requires_owner_breadth() -> None:
+    examples = (
+        _example(example_id="supported", expected=CitationEntailmentLabel.FULLY_SUPPORTED),
+        _example(example_id="contradicted", expected=CitationEntailmentLabel.CONTRADICTED),
+    )
+    predictions = tuple(
+        _prediction(example.example_id, example.expected_label) for example in examples
+    )
+
+    result = evaluate_citation_judge_calibration(
+        dataset=_dataset(examples),
+        predictions=predictions,
+        deterministic_failure_count=0,
+        evaluated_at=NOW,
+    )
+
+    assert result.outcome is CitationJudgeCalibrationOutcome.CONTINUE_SHADOW
+    assert result.shadow_only is True
+    assert "insufficient_owner_sealed_breadth" in result.reasons
+
+
+def test_deterministic_failure_prevents_judge_evaluation_or_override() -> None:
+    example = _example(
+        example_id="supported",
+        expected=CitationEntailmentLabel.FULLY_SUPPORTED,
+    )
+
+    result = evaluate_citation_judge_calibration(
+        dataset=_dataset((example,)),
+        predictions=(_prediction("supported", CitationEntailmentLabel.FULLY_SUPPORTED),),
+        deterministic_failure_count=1,
+        evaluated_at=NOW,
+    )
+
+    assert result.outcome is CitationJudgeCalibrationOutcome.DETERMINISTIC_BLOCK
+    assert result.prediction_count == 0
+    assert result.reasons == ("deterministic_failure_precedes_judge",)
+
+
+def test_missing_owner_seal_or_prediction_fails_closed() -> None:
+    example = _example(
+        example_id="supported",
+        expected=CitationEntailmentLabel.FULLY_SUPPORTED,
+    )
+    with pytest.raises(ValueError, match="owner-sealed"):
+        evaluate_citation_judge_calibration(
+            dataset=_dataset((example,), owner_seal_hash=None),
+            predictions=(_prediction("supported", CitationEntailmentLabel.FULLY_SUPPORTED),),
+            deterministic_failure_count=0,
+            evaluated_at=NOW,
+        )
+    with pytest.raises(ValueError, match="missing prediction"):
+        evaluate_citation_judge_calibration(
+            dataset=_dataset((example,)),
+            predictions=(),
+            deterministic_failure_count=0,
+            evaluated_at=NOW,
+        )

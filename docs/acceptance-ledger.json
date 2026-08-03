@@ -784,7 +784,8 @@
         "packages/research/tests/test_workflow.py",
         "services/engine/tests/test_evidence_research_report_e2e.py",
         "docs/verification/2026-08-03-report-lineage-audit.md",
-        "docs/verification/2026-08-03-citation-dependency-audit.md"
+        "docs/verification/2026-08-03-citation-dependency-audit.md",
+        "docs/verification/2026-08-03-citation-judge-shadow-audit.md"
       ],
       "automated_evidence": [
         "The deterministic realization gate accepts exact approved assertion spans and rejects prose-only material additions, gaps, stale text hashes, missing direct-support citations, and incomplete numerical-span dependencies.",
@@ -793,7 +794,7 @@
       ],
       "runtime_evidence": [],
       "artifact_evidence": [],
-      "next_action": "Qualify semantic claim extraction and entailment against owner-sealed human labels without allowing model output to override deterministic failures; prove native edit/revalidation, zero-egress, and signed-artifact behavior.",
+      "next_action": "Run the shadow-only entailment harness against owner-sealed calibration/adversarial/holdout labels and a governed local model without allowing model output to override deterministic failures; prove native edit/revalidation, zero-egress, and signed-artifact behavior.",
       "owner_gate": null
     },
     {
@@ -865,22 +866,31 @@
       "requirement": "Local judges run and are calibrated against human labels.",
       "status": "not_proven",
       "evidence_refs": [
-        "docs/acceptance-matrix.md"
+        "docs/acceptance-matrix.md",
+        "packages/contracts/src/rsi_atlas_contracts/citation_judge_calibration.py",
+        "packages/evaluation/tests/test_citation_judge_calibration.py",
+        "docs/verification/2026-08-03-citation-judge-shadow-audit.md"
       ],
-      "automated_evidence": [],
+      "automated_evidence": [
+        "A shadow-only citation-entailment harness freezes adjudicated human labels and model/prompt identities, reports agreement, false acceptance, false rejection, and stability, and rejects weak or incomplete inputs without enabling the operational judge."
+      ],
       "runtime_evidence": [],
       "artifact_evidence": [],
-      "next_action": "Implement or audit criterion 55, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
-      "owner_gate": null
+      "next_action": "Supply an owner-sealed calibration/adversarial/holdout corpus and governed local judge artifact; add confidence intervals and bias slices; then run zero-egress/reference-hardware qualification without unblocking report review prematurely.",
+      "owner_gate": "Owner-sealed human labels and a governed local judge artifact are required for qualification."
     },
     {
       "id": "56",
       "requirement": "Pairwise tests randomize order.",
       "status": "not_proven",
       "evidence_refs": [
-        "docs/acceptance-matrix.md"
+        "docs/acceptance-matrix.md",
+        "packages/evaluation/tests/test_citation_judge_calibration.py",
+        "docs/verification/2026-08-03-citation-judge-shadow-audit.md"
       ],
-      "automated_evidence": [],
+      "automated_evidence": [
+        "The citation judge calibration API accepts a deterministic failure count and returns before recording any prediction when it is nonzero; the typed result forbids a deterministic-block outcome from claiming model execution."
+      ],
       "runtime_evidence": [],
       "artifact_evidence": [],
       "next_action": "Implement or audit criterion 56, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
@@ -1416,7 +1426,7 @@
       "automated_evidence": [],
       "runtime_evidence": [],
       "artifact_evidence": [],
-      "next_action": "Implement or audit criterion 95, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "next_action": "Integrate the shadow harness with exact production evaluator artifacts, then prove deterministic failure precedence and judge sampling in the local runtime and signed artifact.",
       "owner_gate": null
     },
     {
