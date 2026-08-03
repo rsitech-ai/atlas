@@ -12,6 +12,7 @@ from rsi_atlas_contracts import (
     CalculationManifest,
     EvidencePacket,
     ReportDraft,
+    ReportLineageValidation,
     ReportNumericalValidation,
     RetrievalAbstention,
     RetrievalExecutionSnapshot,
@@ -40,6 +41,14 @@ class NumericalValidationIntegrityError(RuntimeError):
 
 class NumericalValidationConflictError(RuntimeError):
     """An immutable numerical artifact already exists with different content."""
+
+
+class LineageValidationIntegrityError(RuntimeError):
+    """A report sentence-lineage validation failed scope or replay checks."""
+
+
+class LineageValidationConflictError(RuntimeError):
+    """An immutable sentence-lineage artifact already stores different content."""
 
 
 class RetrievalResearchRepository:
@@ -482,6 +491,175 @@ class RetrievalResearchRepository:
                     "stored calculation manifest metadata mismatch"
                 )
         return validation, tuple(calculations)
+
+    def save_lineage_validation(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        validation: ReportLineageValidation,
+    ) -> None:
+        command = ArtifactCommandContext.model_validate(context)
+        frozen = ReportLineageValidation.model_validate_json(validation.model_dump_json())
+        report_payload = self.get_report(context=command, report_id=frozen.report_id)
+        if report_payload is None:
+            raise LineageValidationIntegrityError("lineage report is not stored")
+        try:
+            report = ReportDraft.model_validate_json(dumps(report_payload))
+        except ValueError as error:
+            raise LineageValidationIntegrityError("stored lineage report is invalid") from error
+        if (
+            report.context.tenant_id != command.tenant_id
+            or report.context.workspace_id != command.workspace_id
+        ):
+            raise LineageValidationIntegrityError(
+                "stored lineage report context does not match command"
+            )
+        if report_numerical_content_hash(report) != frozen.report_content_hash:
+            raise LineageValidationIntegrityError(
+                "lineage report_content_hash does not match stored report"
+            )
+        stored_numerical = self.get_numerical_validation(
+            context=command,
+            report_id=frozen.report_id,
+        )
+        if stored_numerical is None:
+            raise LineageValidationIntegrityError("lineage numerical validation is not stored")
+        numerical, _ = stored_numerical
+        if (
+            numerical.validation_id != frozen.numerical_validation_id
+            or numerical.report_content_hash != frozen.report_content_hash
+        ):
+            raise LineageValidationIntegrityError(
+                "lineage validation does not match stored numerical validation"
+            )
+
+        with self._database.connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO atlas_research.report_lineage_validations (
+                    tenant_id, workspace_id, validation_id, report_id,
+                    report_content_hash, numerical_validation_id,
+                    validation_hash, payload, validated_at
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (tenant_id, workspace_id, report_id) DO NOTHING
+                """,
+                (
+                    command.tenant_id,
+                    command.workspace_id,
+                    frozen.validation_id,
+                    frozen.report_id,
+                    frozen.report_content_hash,
+                    frozen.numerical_validation_id,
+                    frozen.validation_hash,
+                    Jsonb(frozen.model_dump(mode="json")),
+                    frozen.validated_at,
+                ),
+            )
+            row = connection.execute(
+                """
+                SELECT payload
+                FROM atlas_research.report_lineage_validations
+                WHERE tenant_id = %s AND workspace_id = %s AND report_id = %s
+                """,
+                (command.tenant_id, command.workspace_id, frozen.report_id),
+            ).fetchone()
+            if row is None or dict(row[0]) != frozen.model_dump(mode="json"):
+                raise LineageValidationConflictError(
+                    "report already has different immutable sentence lineage"
+                )
+            for ordinal, binding in enumerate(frozen.bindings):
+                connection.execute(
+                    """
+                    INSERT INTO atlas_research.report_lineage_sentences (
+                        tenant_id, workspace_id, validation_id, binding_id,
+                        ordinal, payload
+                    ) VALUES (%s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (tenant_id, workspace_id, validation_id, binding_id)
+                    DO NOTHING
+                    """,
+                    (
+                        command.tenant_id,
+                        command.workspace_id,
+                        frozen.validation_id,
+                        binding.binding_id,
+                        ordinal,
+                        Jsonb(binding.model_dump(mode="json")),
+                    ),
+                )
+            rows = connection.execute(
+                """
+                SELECT binding_id, payload
+                FROM atlas_research.report_lineage_sentences
+                WHERE tenant_id = %s AND workspace_id = %s AND validation_id = %s
+                ORDER BY ordinal
+                """,
+                (command.tenant_id, command.workspace_id, frozen.validation_id),
+            ).fetchall()
+            stored_bindings = tuple((str(item[0]), dict(item[1])) for item in rows)
+            expected_bindings = tuple(
+                (item.binding_id, item.model_dump(mode="json")) for item in frozen.bindings
+            )
+            if stored_bindings != expected_bindings:
+                raise LineageValidationConflictError("stored sentence-lineage ordering differs")
+            connection.commit()
+
+    def get_lineage_validation(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        report_id: str,
+    ) -> ReportLineageValidation | None:
+        command = ArtifactCommandContext.model_validate(context)
+        row = self._database.fetch_one(
+            """
+            SELECT validation_id, report_content_hash, numerical_validation_id,
+                   validation_hash, validated_at, payload
+            FROM atlas_research.report_lineage_validations
+            WHERE tenant_id = %s AND workspace_id = %s AND report_id = %s
+            """,
+            (command.tenant_id, command.workspace_id, report_id),
+        )
+        if row is None:
+            return None
+        try:
+            validation = ReportLineageValidation.model_validate_json(dumps(dict(row[5])))
+        except ValueError as error:
+            raise LineageValidationIntegrityError(
+                "stored report lineage validation is invalid"
+            ) from error
+        if (
+            validation.validation_id != row[0]
+            or validation.report_id != report_id
+            or validation.report_content_hash != row[1]
+            or validation.numerical_validation_id != row[2]
+            or validation.validation_hash != row[3]
+            or validation.validated_at != row[4]
+        ):
+            raise LineageValidationIntegrityError(
+                "stored report lineage validation metadata mismatch"
+            )
+        numerical = self.get_numerical_validation(context=command, report_id=report_id)
+        if numerical is None or numerical[0].validation_id != validation.numerical_validation_id:
+            raise LineageValidationIntegrityError(
+                "stored report lineage numerical dependency mismatch"
+            )
+        with self._database.connect(autocommit=True) as connection:
+            rows = connection.execute(
+                """
+                SELECT binding_id, payload
+                FROM atlas_research.report_lineage_sentences
+                WHERE tenant_id = %s AND workspace_id = %s AND validation_id = %s
+                ORDER BY ordinal
+                """,
+                (command.tenant_id, command.workspace_id, validation.validation_id),
+            ).fetchall()
+        stored_bindings = tuple((str(item[0]), dict(item[1])) for item in rows)
+        expected_bindings = tuple(
+            (item.binding_id, item.model_dump(mode="json")) for item in validation.bindings
+        )
+        if stored_bindings != expected_bindings:
+            raise LineageValidationIntegrityError("stored report sentence-lineage links mismatch")
+        return validation
 
     def save_review(
         self,

@@ -9,7 +9,7 @@ import tempfile
 import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -55,10 +55,12 @@ from rsi_atlas_research import (
     DeterministicCalculator,
     PostgresWorkflowStore,
     ReportGate,
+    ReportLineageValidator,
     ReportNumericalValidator,
     WorkflowAttempt,
     WorkflowCheckpoint,
     WorkflowStep,
+    bind_exact_assertion_sentences,
 )
 from rsi_atlas_storage import (
     ArtifactRepository,
@@ -70,6 +72,8 @@ from rsi_atlas_storage import (
     WorkflowRepository,
 )
 from rsi_atlas_storage.retrieval_research_repository import (
+    LineageValidationConflictError,
+    LineageValidationIntegrityError,
     NumericalValidationConflictError,
     NumericalValidationIntegrityError,
     RetrievalResearchRepository,
@@ -1293,7 +1297,9 @@ def test_research_artifact_tables_install_append_only_triggers(
                   'review_decisions',
                   'calculation_manifests',
                   'report_numerical_validations',
-                  'report_numerical_calculations'
+                  'report_numerical_calculations',
+                  'report_lineage_validations',
+                  'report_lineage_sentences'
               )
               AND NOT trigger.tgisinternal
             """
@@ -1323,6 +1329,22 @@ def test_research_artifact_tables_install_append_only_triggers(
         (
             "report_numerical_calculations",
             "report_numerical_calculations_reject_truncate",
+        ),
+        (
+            "report_lineage_validations",
+            "report_lineage_validations_are_append_only",
+        ),
+        (
+            "report_lineage_validations",
+            "report_lineage_validations_reject_truncate",
+        ),
+        (
+            "report_lineage_sentences",
+            "report_lineage_sentences_are_append_only",
+        ),
+        (
+            "report_lineage_sentences",
+            "report_lineage_sentences_reject_truncate",
         ),
     }
     assert expected <= {(str(row[0]), str(row[1])) for row in rows}
@@ -1453,15 +1475,24 @@ def test_numerical_validation_is_atomic_replayable_and_workspace_isolated(
         validation=validation,
         calculations=(calculation,),
     )
+    lineage = ReportLineageValidator().validate(
+        report=report,
+        numerical=validation,
+        bindings=bind_exact_assertion_sentences(report=report, numerical=validation),
+        validated_at=snapshot.result.recorded_at,
+    )
+    repository.save_lineage_validation(context=context, validation=lineage)
+    repository.save_lineage_validation(context=context, validation=lineage)
 
     workflow_id = uuid4()
     workflow_checkpoint = WorkflowCheckpoint(
         workflow_id=workflow_id,
         query_id=snapshot.result.query_id,
-        step=WorkflowStep.NUMERICALLY_VALIDATED,
+        step=WorkflowStep.LINEAGE_VALIDATED,
         run_id=snapshot.result.run_id,
         report_id=report.report_id,
         numerical_validation_id=validation.validation_id,
+        lineage_validation_id=lineage.validation_id,
         updated_at=snapshot.result.recorded_at,
     )
     workflow_store = PostgresWorkflowStore(
@@ -1474,12 +1505,14 @@ def test_numerical_validation_is_atomic_replayable_and_workspace_isolated(
             title=report.title,
             report=report,
             numerical_validation=validation,
+            lineage_validation=lineage,
         )
     )
     loaded_workflow = workflow_store.get(workflow_id)
     assert loaded_workflow is not None
     assert loaded_workflow.checkpoint == workflow_checkpoint
     assert loaded_workflow.numerical_validation == validation
+    assert loaded_workflow.lineage_validation == lineage
     repository.save_numerical_validation(
         context=context,
         validation=validation,
@@ -1490,9 +1523,17 @@ def test_numerical_validation_is_atomic_replayable_and_workspace_isolated(
         validation,
         (calculation,),
     )
+    assert repository.get_lineage_validation(context=context, report_id=report.report_id) == lineage
     other_workspace = context.model_copy(update={"workspace_id": uuid4()})
     assert (
         repository.get_numerical_validation(
+            context=other_workspace,
+            report_id=report.report_id,
+        )
+        is None
+    )
+    assert (
+        repository.get_lineage_validation(
             context=other_workspace,
             report_id=report.report_id,
         )
@@ -1503,6 +1544,19 @@ def test_numerical_validation_is_atomic_replayable_and_workspace_isolated(
             context=other_workspace,
             validation=validation,
             calculations=(calculation,),
+        )
+    with pytest.raises(LineageValidationIntegrityError, match="not stored"):
+        repository.save_lineage_validation(
+            context=other_workspace,
+            validation=lineage,
+        )
+    conflicting_lineage = lineage.model_copy(
+        update={"validated_at": lineage.validated_at + timedelta(seconds=1)}
+    )
+    with pytest.raises(LineageValidationConflictError, match="different immutable"):
+        repository.save_lineage_validation(
+            context=context,
+            validation=conflicting_lineage,
         )
 
     cited_binding = binding.model_copy(

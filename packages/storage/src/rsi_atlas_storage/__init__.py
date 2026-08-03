@@ -18,6 +18,8 @@ from rsi_atlas_storage.migrations import MigrationIntegrityError, MigrationRunne
 from rsi_atlas_storage.monitoring_repository import MonitoringRepository
 from rsi_atlas_storage.observation_repository import ObservationRepository
 from rsi_atlas_storage.retrieval_research_repository import (
+    LineageValidationConflictError,
+    LineageValidationIntegrityError,
     NumericalValidationConflictError,
     NumericalValidationIntegrityError,
     RetrievalResearchRepository,
@@ -39,6 +41,8 @@ __all__ = [
     "DocumentProcessingConflictError",
     "DocumentProcessingIntegrityError",
     "DocumentProcessingRepository",
+    "LineageValidationConflictError",
+    "LineageValidationIntegrityError",
     "MigrationIntegrityError",
     "MigrationRunner",
     "MonitoringRepository",

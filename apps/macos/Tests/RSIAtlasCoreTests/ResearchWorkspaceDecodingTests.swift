@@ -40,6 +40,16 @@ struct ResearchWorkspaceDecodingTests {
         #expect(step == .numericallyValidated)
     }
 
+    @Test
+    func decodesDurableSentenceLineageCheckpoint() throws {
+        let step = try JSONDecoder().decode(
+            ResearchWorkflowStep.self,
+            from: Data(#""lineage_validated""#.utf8)
+        )
+
+        #expect(step == .lineageValidated)
+    }
+
     private func decodeFixture<T: Decodable>(
         _ name: String,
         as type: T.Type

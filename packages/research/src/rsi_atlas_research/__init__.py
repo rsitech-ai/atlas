@@ -14,12 +14,12 @@ from rsi_atlas_research.numerical_reports import (
     bind_cited_source_numbers,
 )
 from rsi_atlas_research.planner import PlanValidationError, validate_retrieval_plan
-from rsi_atlas_research.reports import ReportGate, ReportGateError
 from rsi_atlas_research.report_lineage import (
     ReportLineageValidator,
     ReportLineageValidatorError,
     bind_exact_assertion_sentences,
 )
+from rsi_atlas_research.reports import ReportGate, ReportGateError
 from rsi_atlas_research.service import ResearchOrchestrator
 from rsi_atlas_research.specialists import ExtractiveSpecialist
 from rsi_atlas_research.workflow import (

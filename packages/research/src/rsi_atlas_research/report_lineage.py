@@ -174,3 +174,23 @@ class ReportLineageValidator:
             validation_hash=validation_hash,
             validated_at=validated_at,
         )
+
+    def revalidate(
+        self,
+        *,
+        report: ReportDraft,
+        numerical: ReportNumericalValidation,
+        validation: ReportLineageValidation,
+    ) -> ReportLineageValidation:
+        frozen = ReportLineageValidation.model_validate_json(validation.model_dump_json())
+        reproduced = self.validate(
+            report=report,
+            numerical=numerical,
+            bindings=frozen.bindings,
+            validated_at=frozen.validated_at,
+        )
+        if reproduced != frozen:
+            raise ReportLineageValidatorError(
+                "stored report lineage validation does not reproduce exactly"
+            )
+        return frozen

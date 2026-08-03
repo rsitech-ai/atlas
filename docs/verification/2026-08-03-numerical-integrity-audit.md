@@ -13,7 +13,7 @@
 - Direct report review replays the stored report content, bindings, calculations, and active development qualification before accepting a rationale. A report without durable numerical validation cannot use the direct review path.
 - Python restart E2E completes evidence → cited report → numerical checkpoint → process reconstruction → revalidation → immutable review. Swift decodes and displays the new checkpoint stage without treating it as an unknown contract value.
 
-The complete local gate passed on the mandatory-checkpoint implementation with **1,390 Python tests passed, one optional test skipped, 71 Swift tests passed, and the Swift `RSIAtlas` product built**. After the final scope-binding and completed-checkpoint integrity hardening, exact-content static/type/governance checks and the 20-test numerical/workflow/restart/native focused set passed. Two subsequent full-suite attempts ran under extreme host load and each timed out or failed in two unrelated PostgreSQL lifecycle/zero-egress harness cases; all four exact failed cases passed immediately in isolation. A fresh calm-host full rerun remains required before this slice can be called exact-head regression-proven.
+The complete local gate passed on the mandatory-checkpoint implementation with **1,390 Python tests passed, one optional test skipped, 71 Swift tests passed, and the Swift `RSIAtlas` product built**. After final scope-binding and completed-checkpoint integrity hardening, two full-suite attempts under extreme host load hit unrelated PostgreSQL lifecycle/zero-egress harness failures that passed immediately in isolation. The later exact-head sentence-lineage gate provided the calm-host closure: **1,394 Python tests passed, one optional skip, 72 Swift tests passed, and the Swift product built**, including the numerical hardening.
 
 ## Evidence boundary
 
@@ -23,11 +23,11 @@ This is backend automated evidence, not production proof. Criteria 49, 54, and 5
 - formula coverage and display rules do not yet cover currency conversion, rounding, price time, denominators, signs, percentage-point wording, annualization, or supply definitions;
 - calculation requests, manifests, and validation results are not yet exposed through the engine/native workflow;
 - restart replay, reference-hardware/resource evidence, strict-offline capture, native accessibility, and signed-artifact evidence are absent;
-- sentence-level claim/citation lineage, calibrated semantic judges, randomized pairwise evaluation, and targeted capped repair remain separate open gates.
+- exact sentence/assertion/citation/numerical-span lineage is now implemented as a later deterministic gate, while locator/artifact/temporal replay, calibrated semantic judges, randomized pairwise evaluation, and targeted capped repair remain open.
 
 ## Next implementation sequence
 
 1. Pin an owner-reviewed calculation policy and qualification fixture; replace the development-only qualification in the production composition root.
 2. Add typed rounding, currency, point-in-time price, annualization, percentage-point, and supply-definition policies with frozen golden cases.
-3. Add sentence-level report spans and dependency invalidation, then calibrate citation/numerical judges without allowing them to override deterministic failures.
+3. Extend the implemented exact sentence spans with citation locator/artifact/temporal replay, then calibrate citation/numerical judges without allowing them to override deterministic failures.
 4. Exercise create, validate, edit, invalidate, revalidate, quit/relaunch, and inspect in the native app before advancing any acceptance status.
