@@ -8,9 +8,12 @@ from rsi_atlas_contracts import (
     ChainIdentifier,
     ExternalIdentifier,
     ResolutionDecision,
+    SubjectDocumentBinding,
+    SubjectDocumentRole,
     SubjectRecord,
     SubjectRelationshipType,
     SubjectType,
+    build_subject_document_binding,
     build_subject_record,
     build_subject_relationship,
 )
@@ -164,3 +167,64 @@ def test_subject_record_rejects_hash_tampering_and_unknown_fields() -> None:
     payload["unexpected"] = True
     with pytest.raises(ValidationError, match="Extra inputs"):
         SubjectRecord.model_validate(payload)
+
+
+def test_subject_document_binding_freezes_exact_active_publication() -> None:
+    binding = build_subject_document_binding(
+        context=CONTEXT,
+        subject_id="subject:" + ("5" * 32),
+        document_version_id="canonical:" + ("a" * 64),
+        chunk_set_id="chunkset:" + ("b" * 64),
+        index_version_id=UUID("66666666-6666-4666-8666-666666666666"),
+        publication_id="publication:" + ("c" * 64),
+        title="Uniswap governance.pdf",
+        source_filename="Uniswap governance.pdf",
+        chunk_count=12,
+        activated_at=NOW,
+        role=SubjectDocumentRole.PRIMARY,
+        resolution_confidence=1.0,
+        evidence_refs=("sha256:" + ("d" * 64),),
+        recorded_at=NOW,
+    )
+
+    assert binding.binding_id.startswith("subjectdoc:")
+    assert binding.document_version_id == "canonical:" + ("a" * 64)
+    assert binding.role is SubjectDocumentRole.PRIMARY
+
+    tampered = binding.model_dump()
+    tampered["chunk_count"] = 13
+    with pytest.raises(ValidationError, match="identifier"):
+        SubjectDocumentBinding.model_validate(tampered)
+
+
+@pytest.mark.parametrize(
+    "updates",
+    [
+        {"title": " unsafe"},
+        {"chunk_count": 0},
+        {"activated_at": NOW.replace(tzinfo=None)},
+        {"evidence_refs": ()},
+    ],
+)
+def test_subject_document_binding_rejects_untrusted_projection(
+    updates: dict[str, object],
+) -> None:
+    arguments: dict[str, object] = {
+        "context": CONTEXT,
+        "subject_id": "subject:" + ("5" * 32),
+        "document_version_id": "canonical:" + ("a" * 64),
+        "chunk_set_id": "chunkset:" + ("b" * 64),
+        "index_version_id": UUID("66666666-6666-4666-8666-666666666666"),
+        "publication_id": "publication:" + ("c" * 64),
+        "title": "Uniswap governance.pdf",
+        "source_filename": "Uniswap governance.pdf",
+        "chunk_count": 12,
+        "activated_at": NOW,
+        "role": SubjectDocumentRole.PRIMARY,
+        "resolution_confidence": 1.0,
+        "evidence_refs": ("sha256:" + ("d" * 64),),
+        "recorded_at": NOW,
+    }
+    arguments.update(updates)
+    with pytest.raises(ValidationError):
+        build_subject_document_binding(**arguments)  # type: ignore[arg-type]

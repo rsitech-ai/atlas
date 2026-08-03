@@ -17,7 +17,11 @@ from rsi_atlas_contracts import (
     DocumentLifecycle,
     NetworkProfile,
     PDFSafetyProfile,
+    ResolutionDecision,
     SafetyCheckState,
+    SubjectDocumentRole,
+    SubjectType,
+    build_subject_record,
 )
 from rsi_atlas_storage import (
     AcquisitionRepository,
@@ -26,6 +30,9 @@ from rsi_atlas_storage import (
     DatabaseSettings,
     MigrationRunner,
     PostgresDatabase,
+    SubjectConflictError,
+    SubjectDocumentEndpointError,
+    SubjectRepository,
 )
 from rsi_atlas_storage.document_processing_repository import (
     AttemptEventKind,
@@ -331,3 +338,72 @@ def test_list_active_research_evidence_ignores_nonactive_index_versions(
     assert rows[0]["source_filename"] == "evidence.pdf"
     assert rows[0]["published_at"] == recorded_at
     assert "manifest" not in rows[0]
+
+    subjects = SubjectRepository(postgres_database)
+    subject = build_subject_record(
+        context=context,
+        subject_uuid=uuid4(),
+        subject_type=SubjectType.PROTOCOL,
+        canonical_name="Uniswap",
+        aliases=(),
+        external_identifiers=(),
+        chain_identifiers=(),
+        valid_from=recorded_at,
+        resolution_decision=ResolutionDecision.ANALYST_CONFIRMED,
+        resolution_confidence=1.0,
+        resolution_evidence_refs=("sha256:" + ("1" * 64),),
+        recorded_at=recorded_at,
+    )
+    subjects.save_subject(subject=subject)
+    binding = subjects.register_active_document(
+        context=context,
+        subject_id=subject.subject_id,
+        document_version_id=document_version_id,
+        chunk_set_id=chunk_set_id,
+        role=SubjectDocumentRole.PRIMARY,
+        resolution_confidence=1.0,
+        evidence_refs=("sha256:" + ("2" * 64),),
+        recorded_at=recorded_at,
+    )
+
+    assert (
+        subjects.register_active_document(
+            context=context,
+            subject_id=subject.subject_id,
+            document_version_id=document_version_id,
+            chunk_set_id=chunk_set_id,
+            role=SubjectDocumentRole.PRIMARY,
+            resolution_confidence=1.0,
+            evidence_refs=("sha256:" + ("2" * 64),),
+            recorded_at=recorded_at,
+        )
+        == binding
+    )
+    assert binding.title == "evidence"
+    assert binding.chunk_count == 8
+    assert subjects.list_active_documents(context=context, subject_id=subject.subject_id) == [
+        binding
+    ]
+
+    with pytest.raises(SubjectConflictError, match="binding"):
+        subjects.register_active_document(
+            context=context,
+            subject_id=subject.subject_id,
+            document_version_id=document_version_id,
+            chunk_set_id=chunk_set_id,
+            role=SubjectDocumentRole.SUPPORTING,
+            resolution_confidence=0.9,
+            evidence_refs=("sha256:" + ("3" * 64),),
+            recorded_at=recorded_at + timedelta(seconds=1),
+        )
+    with pytest.raises(SubjectDocumentEndpointError, match="active"):
+        subjects.register_active_document(
+            context=context,
+            subject_id=subject.subject_id,
+            document_version_id="canonical:" + ("f" * 64),
+            chunk_set_id=chunk_set_id,
+            role=SubjectDocumentRole.PRIMARY,
+            resolution_confidence=1.0,
+            evidence_refs=("sha256:" + ("4" * 64),),
+            recorded_at=recorded_at,
+        )

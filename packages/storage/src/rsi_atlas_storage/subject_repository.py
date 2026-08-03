@@ -3,15 +3,20 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from datetime import UTC, datetime
 from json import dumps
+from pathlib import PurePath
 
 from psycopg import Cursor
 from psycopg.errors import ForeignKeyViolation
 from psycopg.types.json import Jsonb
 from rsi_atlas_contracts import (
     ArtifactCommandContext,
+    SubjectDocumentBinding,
+    SubjectDocumentRole,
     SubjectRecord,
     SubjectRelationship,
+    build_subject_document_binding,
 )
 
 from rsi_atlas_storage.database import PostgresDatabase, Row
@@ -27,6 +32,10 @@ class SubjectIntegrityError(RuntimeError):
 
 class SubjectRelationshipEndpointError(SubjectIntegrityError):
     """Raised when a relationship names a subject outside its workspace authority."""
+
+
+class SubjectDocumentEndpointError(SubjectIntegrityError):
+    """Raised when a subject or active document endpoint is unavailable."""
 
 
 class SubjectRepository:
@@ -278,6 +287,171 @@ class SubjectRepository:
             rows = connection.execute(query, parameters).fetchall()
         return [self._decode_relationship(row[0]) for row in rows]
 
+    def register_active_document(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        subject_id: str,
+        document_version_id: str,
+        chunk_set_id: str,
+        role: SubjectDocumentRole,
+        resolution_confidence: float,
+        evidence_refs: tuple[str, ...],
+        recorded_at: datetime,
+    ) -> SubjectDocumentBinding:
+        command = ArtifactCommandContext.model_validate(context)
+        with self._database.connect() as connection, connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT 1 FROM atlas_domain.subject_entities
+                WHERE tenant_id = %s AND workspace_id = %s AND subject_id = %s
+                """,
+                (command.tenant_id, command.workspace_id, subject_id),
+            )
+            if cursor.fetchone() is None:
+                raise SubjectDocumentEndpointError("subject document endpoint is missing")
+            cursor.execute(
+                """
+                SELECT active.index_version_id, active.publication_id, active.activated_at,
+                       jsonb_array_length(chunk_set.manifest #> '{chunk_set,chunks}'),
+                       acquisition.request ->> 'original_filename'
+                FROM atlas_ingestion.document_retrieval_active AS active
+                JOIN atlas_ingestion.retrieval_index_versions AS index_version
+                  ON index_version.tenant_id = active.tenant_id
+                 AND index_version.workspace_id = active.workspace_id
+                 AND index_version.index_version_id = active.index_version_id
+                 AND index_version.status = 'active'
+                JOIN atlas_ingestion.chunk_set_versions AS chunk_set
+                  ON chunk_set.tenant_id = active.tenant_id
+                 AND chunk_set.workspace_id = active.workspace_id
+                 AND chunk_set.chunk_set_id = active.chunk_set_id
+                JOIN atlas_ingestion.canonical_document_versions AS canonical
+                  ON canonical.tenant_id = active.tenant_id
+                 AND canonical.workspace_id = active.workspace_id
+                 AND canonical.document_version_id = active.document_version_id
+                JOIN atlas_ingestion.document_acquisitions AS acquisition
+                  ON acquisition.tenant_id = canonical.tenant_id
+                 AND acquisition.workspace_id = canonical.workspace_id
+                 AND acquisition.acquisition_id = canonical.acquisition_id
+                WHERE active.tenant_id = %s AND active.workspace_id = %s
+                  AND active.document_version_id = %s AND active.chunk_set_id = %s
+                """,
+                (
+                    command.tenant_id,
+                    command.workspace_id,
+                    document_version_id,
+                    chunk_set_id,
+                ),
+            )
+            publication = cursor.fetchone()
+            if publication is None:
+                raise SubjectDocumentEndpointError("active subject document is unavailable")
+            source_filename = str(publication[4]) if publication[4] is not None else None
+            title = _document_title(
+                source_filename=source_filename,
+                document_version_id=document_version_id,
+            )
+            activated_at = publication[2]
+            if not isinstance(activated_at, datetime):
+                raise SubjectIntegrityError("active subject document timestamp is invalid")
+            binding = build_subject_document_binding(
+                context=command,
+                subject_id=subject_id,
+                document_version_id=document_version_id,
+                chunk_set_id=chunk_set_id,
+                index_version_id=publication[0],
+                publication_id=str(publication[1]),
+                title=title,
+                source_filename=source_filename,
+                chunk_count=int(publication[3]),
+                activated_at=activated_at.astimezone(UTC),
+                role=role,
+                resolution_confidence=resolution_confidence,
+                evidence_refs=evidence_refs,
+                recorded_at=recorded_at,
+            )
+            cursor.execute(
+                """
+                INSERT INTO atlas_domain.subject_document_bindings (
+                    tenant_id, workspace_id, binding_id, subject_id, document_version_id,
+                    chunk_set_id, index_version_id, publication_id, role,
+                    recorded_by_actor_id, registration_trace_id, recorded_at, payload
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT DO NOTHING
+                """,
+                (
+                    command.tenant_id,
+                    command.workspace_id,
+                    binding.binding_id,
+                    binding.subject_id,
+                    binding.document_version_id,
+                    binding.chunk_set_id,
+                    binding.index_version_id,
+                    binding.publication_id,
+                    binding.role.value,
+                    command.actor_id,
+                    command.trace_id,
+                    binding.recorded_at,
+                    Jsonb(binding.model_dump(mode="json")),
+                ),
+            )
+            cursor.execute(
+                """
+                SELECT payload FROM atlas_domain.subject_document_bindings
+                WHERE tenant_id = %s AND workspace_id = %s AND subject_id = %s
+                  AND document_version_id = %s AND chunk_set_id = %s
+                """,
+                (
+                    command.tenant_id,
+                    command.workspace_id,
+                    subject_id,
+                    document_version_id,
+                    chunk_set_id,
+                ),
+            )
+            stored_row = cursor.fetchone()
+            if stored_row is None:
+                raise SubjectIntegrityError("subject document binding was not persisted")
+            stored = self._decode_document_binding(stored_row[0])
+            if stored != binding:
+                raise SubjectConflictError("stored subject document binding conflicts")
+        return binding
+
+    def list_active_documents(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        subject_id: str,
+        limit: int = 200,
+    ) -> list[SubjectDocumentBinding]:
+        command = ArtifactCommandContext.model_validate(context)
+        bound = max(1, min(limit, 200))
+        with self._database.connect(autocommit=True) as connection:
+            rows = connection.execute(
+                """
+                SELECT binding.payload
+                FROM atlas_domain.subject_document_bindings AS binding
+                JOIN atlas_ingestion.document_retrieval_active AS active
+                  ON active.tenant_id = binding.tenant_id
+                 AND active.workspace_id = binding.workspace_id
+                 AND active.document_version_id = binding.document_version_id
+                 AND active.chunk_set_id = binding.chunk_set_id
+                 AND active.index_version_id = binding.index_version_id
+                 AND active.publication_id = binding.publication_id
+                JOIN atlas_ingestion.retrieval_index_versions AS index_version
+                  ON index_version.tenant_id = active.tenant_id
+                 AND index_version.workspace_id = active.workspace_id
+                 AND index_version.index_version_id = active.index_version_id
+                 AND index_version.status = 'active'
+                WHERE binding.tenant_id = %s AND binding.workspace_id = %s
+                  AND binding.subject_id = %s
+                ORDER BY binding.recorded_at DESC, binding.binding_id ASC
+                LIMIT %s
+                """,
+                (command.tenant_id, command.workspace_id, subject_id, bound),
+            ).fetchall()
+        return [self._decode_document_binding(row[0]) for row in rows]
+
     @staticmethod
     def _decode_subject(payload: object) -> SubjectRecord:
         return SubjectRecord.model_validate_json(dumps(payload, separators=(",", ":")))
@@ -285,6 +459,10 @@ class SubjectRepository:
     @staticmethod
     def _decode_relationship(payload: object) -> SubjectRelationship:
         return SubjectRelationship.model_validate_json(dumps(payload, separators=(",", ":")))
+
+    @staticmethod
+    def _decode_document_binding(payload: object) -> SubjectDocumentBinding:
+        return SubjectDocumentBinding.model_validate_json(dumps(payload, separators=(",", ":")))
 
     @staticmethod
     def _identity_keys(record: SubjectRecord) -> Iterable[tuple[str, str, str]]:
@@ -334,8 +512,17 @@ class SubjectRepository:
         )
 
 
+def _document_title(*, source_filename: str | None, document_version_id: str) -> str:
+    if source_filename is not None:
+        stem = PurePath(source_filename).stem.strip()
+        if stem:
+            return stem[:200]
+    return f"Published document {document_version_id[-12:]}"
+
+
 __all__ = [
     "SubjectConflictError",
+    "SubjectDocumentEndpointError",
     "SubjectIntegrityError",
     "SubjectRelationshipEndpointError",
     "SubjectRepository",

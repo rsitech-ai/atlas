@@ -16,6 +16,7 @@ from pydantic import (
     ConfigDict,
     Field,
     StrictFloat,
+    StrictInt,
     field_validator,
     model_validator,
 )
@@ -25,7 +26,11 @@ from rsi_atlas_contracts.document_parsing import DocumentContractModel
 
 _SUBJECT_ID_PATTERN = r"^subject:[0-9a-f]{32}$"
 _RELATIONSHIP_ID_PATTERN = r"^subjectrel:[0-9a-f]{64}$"
+_DOCUMENT_BINDING_ID_PATTERN = r"^subjectdoc:[0-9a-f]{64}$"
 _HASH_PATTERN = r"^sha256:[0-9a-f]{64}$"
+_CANONICAL_ID_PATTERN = r"^canonical:[0-9a-f]{64}$"
+_CHUNK_SET_ID_PATTERN = r"^chunkset:[0-9a-f]{64}$"
+_PUBLICATION_ID_PATTERN = r"^publication:[0-9a-f]{64}$"
 _EXTERNAL_NAMESPACE_PATTERN = r"^[a-z][a-z0-9_-]{0,31}$"
 _EXTERNAL_VALUE_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$"
 _NETWORK_PATTERN = r"^[a-z0-9][a-z0-9._-]{0,63}$"
@@ -68,6 +73,12 @@ class SubjectRelationshipType(StrEnum):
     CONTROLLED_BY = "controlled_by"
     AUDITED_IN = "audited_in"
     COMPETES_WITH = "competes_with"
+
+
+class SubjectDocumentRole(StrEnum):
+    PRIMARY = "primary"
+    SUPPORTING = "supporting"
+    MENTION = "mention"
 
 
 def _canonical_json(payload: object) -> str:
@@ -253,6 +264,59 @@ class SubjectRelationship(_SubjectRelationshipBody):
         return self
 
 
+class _SubjectDocumentBindingBody(DocumentContractModel):
+    schema_version: Literal["1.0.0"] = "1.0.0"
+    context: ArtifactCommandContext
+    subject_id: str = Field(pattern=_SUBJECT_ID_PATTERN)
+    document_version_id: str = Field(pattern=_CANONICAL_ID_PATTERN)
+    chunk_set_id: str = Field(pattern=_CHUNK_SET_ID_PATTERN)
+    index_version_id: UUID
+    publication_id: str = Field(pattern=_PUBLICATION_ID_PATTERN)
+    title: str = Field(min_length=1, max_length=200)
+    source_filename: str | None = Field(default=None, max_length=255)
+    chunk_count: StrictInt = Field(ge=1, le=1_000_000)
+    activated_at: AwareDatetime
+    role: SubjectDocumentRole
+    resolution_confidence: StrictFloat = Field(ge=0.0, le=1.0)
+    evidence_refs: tuple[str, ...] = Field(min_length=1, max_length=64)
+    recorded_at: AwareDatetime
+
+    @field_validator("title")
+    @classmethod
+    def title_is_safe(cls, value: str) -> str:
+        return _validate_display_text(value, field_name="document title", max_length=200)
+
+    @field_validator("source_filename")
+    @classmethod
+    def source_filename_is_safe(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _validate_display_text(value, field_name="source filename", max_length=255)
+
+    @field_validator("evidence_refs")
+    @classmethod
+    def evidence_is_canonical(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        return _validate_evidence_refs(value)
+
+    @field_validator("activated_at", "recorded_at")
+    @classmethod
+    def timestamps_are_utc(cls, value: datetime, info: object) -> datetime:
+        field_name = getattr(info, "field_name", "timestamp")
+        validated = _require_utc(value, field_name=field_name)
+        assert validated is not None
+        return validated
+
+
+class SubjectDocumentBinding(_SubjectDocumentBindingBody):
+    binding_id: str = Field(pattern=_DOCUMENT_BINDING_ID_PATTERN)
+
+    @model_validator(mode="after")
+    def identifier_matches(self) -> Self:
+        if self.binding_id != _subject_document_binding_id(self):
+            raise ValueError("subject document binding identifier does not match canonical content")
+        return self
+
+
 class SubjectRegistrationRequest(DocumentContractModel):
     model_config = ConfigDict(strict=False)
 
@@ -341,6 +405,43 @@ class SubjectRelationshipRequest(DocumentContractModel):
         return value
 
 
+class SubjectDocumentRegistrationRequest(DocumentContractModel):
+    model_config = ConfigDict(strict=False)
+
+    document_version_id: str = Field(pattern=_CANONICAL_ID_PATTERN)
+    chunk_set_id: str = Field(pattern=_CHUNK_SET_ID_PATTERN)
+    role: SubjectDocumentRole
+    resolution_confidence: StrictFloat = Field(ge=0.0, le=1.0)
+    evidence_refs: tuple[str, ...] = Field(min_length=1, max_length=64)
+    recorded_at: AwareDatetime
+
+    @field_validator("evidence_refs")
+    @classmethod
+    def evidence_is_canonical(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        return _validate_evidence_refs(value)
+
+    @field_validator("recorded_at")
+    @classmethod
+    def recorded_at_is_utc(cls, value: datetime) -> datetime:
+        validated = _require_utc(value, field_name="recorded_at")
+        assert validated is not None
+        return validated
+
+    @model_validator(mode="before")
+    @classmethod
+    def require_exact_json_types(cls, value: object) -> object:
+        if not isinstance(value, dict):
+            return value
+        string_fields = ("document_version_id", "chunk_set_id", "role", "recorded_at")
+        if any(not isinstance(value.get(field), str) for field in string_fields):
+            raise ValueError("subject document JSON string field is invalid")
+        if type(value.get("resolution_confidence")) is not float:
+            raise ValueError("document confidence must be a JSON number with decimal precision")
+        if not isinstance(value.get("evidence_refs"), list):
+            raise ValueError("document evidence must be a JSON array")
+        return value
+
+
 def _subject_record_body(record: _SubjectRecordBody) -> dict[str, object]:
     return record.model_dump(mode="json", exclude={"record_hash"})
 
@@ -356,6 +457,15 @@ def _subject_relationship_body(relationship: _SubjectRelationshipBody) -> dict[s
 def _subject_relationship_id(relationship: _SubjectRelationshipBody) -> str:
     digest = sha256(_canonical_json(_subject_relationship_body(relationship)).encode()).hexdigest()
     return f"subjectrel:{digest}"
+
+
+def _subject_document_binding_body(binding: _SubjectDocumentBindingBody) -> dict[str, object]:
+    return binding.model_dump(mode="json", exclude={"binding_id"})
+
+
+def _subject_document_binding_id(binding: _SubjectDocumentBindingBody) -> str:
+    digest = sha256(_canonical_json(_subject_document_binding_body(binding)).encode()).hexdigest()
+    return f"subjectdoc:{digest}"
 
 
 def build_subject_record(
@@ -422,16 +532,58 @@ def build_subject_relationship(
     )
 
 
+def build_subject_document_binding(
+    *,
+    context: ArtifactCommandContext,
+    subject_id: str,
+    document_version_id: str,
+    chunk_set_id: str,
+    index_version_id: UUID,
+    publication_id: str,
+    title: str,
+    source_filename: str | None,
+    chunk_count: int,
+    activated_at: datetime,
+    role: SubjectDocumentRole,
+    resolution_confidence: float,
+    evidence_refs: tuple[str, ...],
+    recorded_at: datetime,
+) -> SubjectDocumentBinding:
+    body = _SubjectDocumentBindingBody(
+        context=context,
+        subject_id=subject_id,
+        document_version_id=document_version_id,
+        chunk_set_id=chunk_set_id,
+        index_version_id=index_version_id,
+        publication_id=publication_id,
+        title=title,
+        source_filename=source_filename,
+        chunk_count=chunk_count,
+        activated_at=activated_at,
+        role=role,
+        resolution_confidence=resolution_confidence,
+        evidence_refs=evidence_refs,
+        recorded_at=recorded_at,
+    )
+    return SubjectDocumentBinding.model_validate(
+        {**body.model_dump(), "binding_id": _subject_document_binding_id(body)}
+    )
+
+
 __all__ = [
     "ChainIdentifier",
     "ExternalIdentifier",
     "ResolutionDecision",
+    "SubjectDocumentBinding",
+    "SubjectDocumentRegistrationRequest",
+    "SubjectDocumentRole",
     "SubjectRecord",
     "SubjectRegistrationRequest",
     "SubjectRelationship",
     "SubjectRelationshipRequest",
     "SubjectRelationshipType",
     "SubjectType",
+    "build_subject_document_binding",
     "build_subject_record",
     "build_subject_relationship",
 ]
