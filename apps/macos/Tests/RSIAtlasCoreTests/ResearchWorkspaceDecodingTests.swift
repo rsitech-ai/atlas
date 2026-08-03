@@ -30,6 +30,16 @@ struct ResearchWorkspaceDecodingTests {
         #expect(detail.issues.isEmpty)
     }
 
+    @Test
+    func decodesDurableNumericalValidationCheckpoint() throws {
+        let step = try JSONDecoder().decode(
+            ResearchWorkflowStep.self,
+            from: Data(#""numerically_validated""#.utf8)
+        )
+
+        #expect(step == .numericallyValidated)
+    }
+
     private func decodeFixture<T: Decodable>(
         _ name: String,
         as type: T.Type

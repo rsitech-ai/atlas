@@ -625,7 +625,8 @@ struct ResearchCanvasView: View {
 
 private extension ResearchWorkflowStep {
     static let visibleStages: [ResearchWorkflowStep] = [
-        .planned, .retrieved, .specialistDone, .drafted, .awaitingHuman, .completed,
+        .planned, .retrieved, .specialistDone, .drafted, .numericallyValidated,
+        .awaitingHuman, .completed,
     ]
 
     var displayName: String {
@@ -634,6 +635,7 @@ private extension ResearchWorkflowStep {
         case .retrieved: "Evidence"
         case .specialistDone: "Finding"
         case .drafted: "Report"
+        case .numericallyValidated: "Validate"
         case .awaitingHuman: "Review"
         case .completed: "Done"
         case .aborted: "Stopped"

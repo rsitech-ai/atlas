@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from decimal import Decimal, DivisionByZero, InvalidOperation, localcontext
+from hashlib import sha256
 
 from rsi_atlas_contracts import (
     CalculationInput,
@@ -21,6 +22,9 @@ FORMULAS = {
     CalculationOperation.RATIO: "numerator / denominator",
     CalculationOperation.PERCENT_CHANGE: "((current - previous) / previous) * 100",
 }
+AUTOMATED_DEVELOPMENT_QUALIFICATION_HASH = sha256(
+    b"rsi-atlas-calculations/1.0.0|closed-registry|automated-development-tests-v1"
+).hexdigest()
 
 
 class CalculationError(ValueError):

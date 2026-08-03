@@ -90,6 +90,7 @@ private func detail(step: ResearchWorkflowStep) -> ResearchWorkflowDetail {
             packetID: nil,
             findingTaskID: nil,
             reportID: nil,
+            numericalValidationID: nil,
             detail: "",
             updatedAt: "2026-07-28T10:00:00Z"
         ),

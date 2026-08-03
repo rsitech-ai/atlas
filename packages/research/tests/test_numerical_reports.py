@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from uuid import UUID
 
 import pytest
@@ -18,6 +19,7 @@ from rsi_atlas_contracts import (
     ReportPublicationOutcome,
     ReportSection,
     ResearchAssertion,
+    ReviewAction,
     calculation_input_id,
     citation_binding_id,
     report_draft_id,
@@ -27,8 +29,11 @@ from rsi_atlas_contracts import (
 from rsi_atlas_research import (
     CalculationError,
     DeterministicCalculator,
+    ReportGateError,
     ReportNumericalValidator,
     ReportNumericalValidatorError,
+    ResearchOrchestrator,
+    bind_cited_source_numbers,
 )
 
 NOW = datetime(2026, 8, 3, 12, 0, tzinfo=UTC)
@@ -218,20 +223,14 @@ def test_report_edit_invalidates_existing_number_binding() -> None:
 
 def test_cited_source_number_requires_matching_assertion_and_citation() -> None:
     report = _report(prose="Token unlocks begin in 2027.")
-    binding = _binding(
-        report=report,
-        display_text="2027",
-        value="2027",
-        unit="year",
-        source=ReportNumberSource.CITATION,
-        source_id=report.citations[0].citation_id,
-    )
+    bindings = bind_cited_source_numbers(report)
 
     validation = ReportNumericalValidator(
         calculator=DeterministicCalculator(qualification_hash=QUALIFICATION_HASH)
-    ).validate(report=report, bindings=(binding,), calculations=(), validated_at=NOW)
+    ).validate(report=report, bindings=bindings, calculations=(), validated_at=NOW)
 
     assert validation.passed is True
+    assert bindings[0].unit == "source_literal"
 
 
 def test_revalidation_rejects_a_different_calculator_qualification() -> None:
@@ -263,4 +262,78 @@ def test_revalidation_rejects_a_different_calculator_qualification() -> None:
             bindings=(binding,),
             calculations=(calculation,),
             validated_at=NOW,
+        )
+
+
+class _ReviewStore:
+    def __init__(self, stored: object | None) -> None:
+        self.stored = stored
+        self.saved_decisions: list[object] = []
+
+    def get_numerical_validation(self, *, context: object, report_id: str) -> object | None:
+        del context, report_id
+        return self.stored
+
+    def save_review(self, *, context: object, decision: object) -> object:
+        del context
+        self.saved_decisions.append(decision)
+        return decision
+
+
+def test_direct_review_requires_and_revalidates_durable_numerical_gate() -> None:
+    report = _report(prose="Token unlocks begin in 2027.")
+    calculator = DeterministicCalculator(qualification_hash=QUALIFICATION_HASH)
+    validator = ReportNumericalValidator(calculator=calculator)
+    validation = validator.validate(
+        report=report,
+        bindings=bind_cited_source_numbers(report),
+        calculations=(),
+        validated_at=NOW,
+    )
+    store = _ReviewStore((validation, ()))
+    orchestrator = ResearchOrchestrator(  # type: ignore[arg-type]
+        retrieval=object(),
+        store=store,
+        numerical_validator=validator,
+    )
+
+    decision = orchestrator.review_report(
+        query=SimpleNamespace(context=CONTEXT),  # type: ignore[arg-type]
+        report=report,
+        action=ReviewAction.APPROVE,
+        rationale="Numerical and citation lineage revalidated.",
+        now=NOW,
+    )
+
+    assert decision.report_id == report.report_id
+    assert store.saved_decisions == [decision]
+
+    wrong_scope = report.model_copy(
+        update={
+            "context": CONTEXT.model_copy(
+                update={"workspace_id": UUID("00000000-0000-4000-8000-000000000099")}
+            )
+        }
+    )
+    with pytest.raises(ReportGateError, match="context does not match"):
+        orchestrator.review_report(
+            query=SimpleNamespace(context=CONTEXT),  # type: ignore[arg-type]
+            report=wrong_scope,
+            action=ReviewAction.APPROVE,
+            rationale="Must not cross workspace scope.",
+            now=NOW,
+        )
+
+    missing = ResearchOrchestrator(  # type: ignore[arg-type]
+        retrieval=object(),
+        store=_ReviewStore(None),
+        numerical_validator=validator,
+    )
+    with pytest.raises(ReportGateError, match="requires durable numerical validation"):
+        missing.review_report(
+            query=SimpleNamespace(context=CONTEXT),  # type: ignore[arg-type]
+            report=report,
+            action=ReviewAction.APPROVE,
+            rationale="Should remain blocked.",
+            now=NOW,
         )

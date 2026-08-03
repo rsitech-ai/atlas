@@ -53,8 +53,12 @@ from rsi_atlas_contracts import (
 )
 from rsi_atlas_research import (
     DeterministicCalculator,
+    PostgresWorkflowStore,
     ReportGate,
     ReportNumericalValidator,
+    WorkflowAttempt,
+    WorkflowCheckpoint,
+    WorkflowStep,
 )
 from rsi_atlas_storage import (
     ArtifactRepository,
@@ -63,6 +67,7 @@ from rsi_atlas_storage import (
     MigrationIntegrityError,
     MigrationRunner,
     PostgresDatabase,
+    WorkflowRepository,
 )
 from rsi_atlas_storage.retrieval_research_repository import (
     NumericalValidationConflictError,
@@ -1448,6 +1453,33 @@ def test_numerical_validation_is_atomic_replayable_and_workspace_isolated(
         validation=validation,
         calculations=(calculation,),
     )
+
+    workflow_id = uuid4()
+    workflow_checkpoint = WorkflowCheckpoint(
+        workflow_id=workflow_id,
+        query_id=snapshot.result.query_id,
+        step=WorkflowStep.NUMERICALLY_VALIDATED,
+        run_id=snapshot.result.run_id,
+        report_id=report.report_id,
+        numerical_validation_id=validation.validation_id,
+        updated_at=snapshot.result.recorded_at,
+    )
+    workflow_store = PostgresWorkflowStore(
+        repository=WorkflowRepository(postgres_database),
+        context=context,
+    )
+    workflow_store.save(
+        WorkflowAttempt(
+            checkpoint=workflow_checkpoint,
+            title=report.title,
+            report=report,
+            numerical_validation=validation,
+        )
+    )
+    loaded_workflow = workflow_store.get(workflow_id)
+    assert loaded_workflow is not None
+    assert loaded_workflow.checkpoint == workflow_checkpoint
+    assert loaded_workflow.numerical_validation == validation
     repository.save_numerical_validation(
         context=context,
         validation=validation,

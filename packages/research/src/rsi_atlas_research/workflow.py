@@ -13,6 +13,7 @@ from pydantic import Field
 from rsi_atlas_contracts import (
     EvidencePacket,
     ReportDraft,
+    ReportNumericalValidation,
     ResearchQuery,
     RetrievalAbstention,
     ReviewDecision,
@@ -28,6 +29,7 @@ class WorkflowStep(StrEnum):
     RETRIEVED = "retrieved"
     SPECIALIST_DONE = "specialist_done"
     DRAFTED = "drafted"
+    NUMERICALLY_VALIDATED = "numerically_validated"
     AWAITING_HUMAN = "awaiting_human"
     COMPLETED = "completed"
     ABORTED = "aborted"
@@ -38,6 +40,7 @@ _LINEAR: tuple[WorkflowStep, ...] = (
     WorkflowStep.RETRIEVED,
     WorkflowStep.SPECIALIST_DONE,
     WorkflowStep.DRAFTED,
+    WorkflowStep.NUMERICALLY_VALIDATED,
     WorkflowStep.AWAITING_HUMAN,
     WorkflowStep.COMPLETED,
 )
@@ -52,6 +55,10 @@ class WorkflowCheckpoint(DocumentContractModel):
     packet_id: str | None = None
     finding_task_id: str | None = None
     report_id: str | None = None
+    numerical_validation_id: str | None = Field(
+        default=None,
+        pattern=r"^report-numerical-validation:[0-9a-f]{64}$",
+    )
     detail: str = Field(default="", max_length=512)
     updated_at: datetime
 
@@ -68,6 +75,7 @@ class WorkflowAttempt(DocumentContractModel):
     packet: EvidencePacket | None = None
     finding: SpecialistFinding | None = None
     report: ReportDraft | None = None
+    numerical_validation: ReportNumericalValidation | None = None
 
 
 def workflow_id_for_query(*, query_id: UUID, seed: str = "research_linear_v1") -> UUID:
@@ -99,6 +107,9 @@ class InMemoryWorkflowStore:
                     "packet": attempt.packet or existing.packet,
                     "finding": attempt.finding or existing.finding,
                     "report": attempt.report or existing.report,
+                    "numerical_validation": (
+                        attempt.numerical_validation or existing.numerical_validation
+                    ),
                     "title": attempt.title or existing.title,
                 }
             )
@@ -144,6 +155,12 @@ class PostgresWorkflowStore:
             packet_payload=attempt.packet.model_dump(mode="json") if attempt.packet else None,
             finding_payload=attempt.finding.model_dump(mode="json") if attempt.finding else None,
             report_payload=attempt.report.model_dump(mode="json") if attempt.report else None,
+            numerical_validation_id=checkpoint.numerical_validation_id,
+            numerical_validation_payload=(
+                attempt.numerical_validation.model_dump(mode="json")
+                if attempt.numerical_validation
+                else None
+            ),
         )
 
     def get(self, workflow_id: UUID) -> WorkflowAttempt | None:
@@ -170,6 +187,8 @@ class PostgresWorkflowStore:
 
 def _attempt_from_row(row: dict[str, object]) -> WorkflowAttempt:
     checkpoint = WorkflowCheckpoint.model_validate_json(dumps(row["checkpoint"]))
+    if checkpoint.numerical_validation_id != row.get("numerical_validation_id"):
+        raise ValueError("workflow numerical validation metadata mismatch")
     query = (
         ResearchQuery.model_validate_json(dumps(row["query_payload"]))
         if row.get("query_payload") is not None
@@ -190,6 +209,18 @@ def _attempt_from_row(row: dict[str, object]) -> WorkflowAttempt:
         if row.get("report_payload") is not None
         else None
     )
+    numerical_validation = (
+        ReportNumericalValidation.model_validate_json(dumps(row["numerical_validation_payload"]))
+        if row.get("numerical_validation_payload") is not None
+        else None
+    )
+    if (checkpoint.numerical_validation_id is None) != (numerical_validation is None):
+        raise ValueError("workflow numerical validation payload is incomplete")
+    if numerical_validation is not None and (
+        numerical_validation.validation_id != checkpoint.numerical_validation_id
+        or numerical_validation.report_id != checkpoint.report_id
+    ):
+        raise ValueError("workflow numerical validation payload mismatch")
     return WorkflowAttempt(
         checkpoint=checkpoint,
         title=str(row.get("title") or ""),
@@ -197,6 +228,7 @@ def _attempt_from_row(row: dict[str, object]) -> WorkflowAttempt:
         packet=packet,
         finding=finding,
         report=report,
+        numerical_validation=numerical_validation,
     )
 
 
@@ -266,6 +298,7 @@ class ResearchWorkflow:
                 attempt = attempt.model_copy(update={"query": query, "title": title})
 
         if checkpoint.step is WorkflowStep.COMPLETED:
+            self._require_numerical_validation(wf_id, checkpoint)
             return checkpoint
         if checkpoint.step is WorkflowStep.ABORTED:
             raise RuntimeError("workflow aborted")
@@ -332,7 +365,28 @@ class ResearchWorkflow:
                 finding=finding,
                 report=report,
             )
-            if self._should_interrupt(WorkflowStep.DRAFTED):
+
+        if checkpoint.step is WorkflowStep.DRAFTED:
+            report = self._require_report(wf_id, checkpoint)
+            validation = self._orchestrator.validate_report_numbers(
+                report=report,
+                now=recorded,
+            )
+            checkpoint = checkpoint.model_copy(
+                update={
+                    "step": WorkflowStep.NUMERICALLY_VALIDATED,
+                    "numerical_validation_id": validation.validation_id,
+                    "updated_at": recorded,
+                }
+            )
+            self._persist(
+                checkpoint,
+                query=query,
+                title=title,
+                report=report,
+                numerical_validation=validation,
+            )
+            if self._should_interrupt(WorkflowStep.NUMERICALLY_VALIDATED):
                 checkpoint = checkpoint.model_copy(
                     update={"step": WorkflowStep.AWAITING_HUMAN, "updated_at": recorded}
                 )
@@ -340,9 +394,8 @@ class ResearchWorkflow:
                     checkpoint,
                     query=query,
                     title=title,
-                    packet=packet,
-                    finding=finding,
                     report=report,
+                    numerical_validation=validation,
                 )
                 raise WorkflowInterrupted(checkpoint)
 
@@ -352,6 +405,7 @@ class ResearchWorkflow:
             if human_decision.report_id != checkpoint.report_id:
                 raise RuntimeError("review decision report_id mismatch")
             report = self._require_report(wf_id, checkpoint)
+            validation = self._require_numerical_validation(wf_id, checkpoint)
             self._orchestrator.review_report(
                 query=query,
                 report=report,
@@ -363,14 +417,26 @@ class ResearchWorkflow:
             checkpoint = checkpoint.model_copy(
                 update={"step": WorkflowStep.COMPLETED, "updated_at": recorded}
             )
-            self._persist(checkpoint, query=query, title=title, report=report)
+            self._persist(
+                checkpoint,
+                query=query,
+                title=title,
+                report=report,
+                numerical_validation=validation,
+            )
             return checkpoint
 
-        if checkpoint.step is WorkflowStep.DRAFTED:
+        if checkpoint.step is WorkflowStep.NUMERICALLY_VALIDATED:
+            validation = self._require_numerical_validation(wf_id, checkpoint)
             checkpoint = checkpoint.model_copy(
                 update={"step": WorkflowStep.AWAITING_HUMAN, "updated_at": recorded}
             )
-            self._persist(checkpoint, query=query, title=title)
+            self._persist(
+                checkpoint,
+                query=query,
+                title=title,
+                numerical_validation=validation,
+            )
             raise WorkflowInterrupted(checkpoint)
 
         return checkpoint
@@ -390,6 +456,7 @@ class ResearchWorkflow:
         packet: EvidencePacket | None = None,
         finding: SpecialistFinding | None = None,
         report: ReportDraft | None = None,
+        numerical_validation: ReportNumericalValidation | None = None,
     ) -> None:
         self._store.save(
             WorkflowAttempt(
@@ -399,6 +466,7 @@ class ResearchWorkflow:
                 packet=packet,
                 finding=finding,
                 report=report,
+                numerical_validation=numerical_validation,
             )
         )
 
@@ -444,6 +512,20 @@ class ResearchWorkflow:
         ):
             raise RuntimeError("missing report for resume")
         return attempt.report
+
+    def _require_numerical_validation(
+        self, workflow_id: UUID, checkpoint: WorkflowCheckpoint
+    ) -> ReportNumericalValidation:
+        attempt = self._store.get(workflow_id)
+        if (
+            checkpoint.numerical_validation_id is None
+            or attempt is None
+            or attempt.numerical_validation is None
+            or attempt.numerical_validation.validation_id != checkpoint.numerical_validation_id
+            or attempt.numerical_validation.report_id != checkpoint.report_id
+        ):
+            raise RuntimeError("missing numerical validation for resume")
+        return attempt.numerical_validation
 
 
 def checkpoint_fingerprint(checkpoint: WorkflowCheckpoint) -> str:

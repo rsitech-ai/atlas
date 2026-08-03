@@ -26,7 +26,10 @@ from rsi_atlas_ingestion.embedding import OfflineArtifactUnavailable
 from rsi_atlas_ingestion.embedding.resolve import Embedder, resolve_embedder
 from rsi_atlas_recovery import SafeModeBlocked, SafeModeController
 from rsi_atlas_research import (
+    AUTOMATED_DEVELOPMENT_QUALIFICATION_HASH,
+    DeterministicCalculator,
     PostgresWorkflowStore,
+    ReportNumericalValidator,
     ResearchOrchestrator,
     ResearchWorkflow,
     WorkflowAttempt,
@@ -143,6 +146,11 @@ class ResearchServices:
         orchestrator = ResearchOrchestrator(
             retrieval=retrieval,
             store=research_repository,  # type: ignore[arg-type]
+            numerical_validator=ReportNumericalValidator(
+                calculator=DeterministicCalculator(
+                    qualification_hash=AUTOMATED_DEVELOPMENT_QUALIFICATION_HASH
+                )
+            ),
         )
         return cls(
             orchestrator=orchestrator,

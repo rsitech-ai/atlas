@@ -1,12 +1,17 @@
 """Bounded research specialists, cited reports, and durable linear workflows."""
 
 from rsi_atlas_research.assertions import AssertionBuilder, AssertionBuildError
-from rsi_atlas_research.calculations import CalculationError, DeterministicCalculator
+from rsi_atlas_research.calculations import (
+    AUTOMATED_DEVELOPMENT_QUALIFICATION_HASH,
+    CalculationError,
+    DeterministicCalculator,
+)
 from rsi_atlas_research.citations import CitationBinder, CitationError
 from rsi_atlas_research.document_specialist import DocumentEvidenceSpecialist, SpecialistError
 from rsi_atlas_research.numerical_reports import (
     ReportNumericalValidator,
     ReportNumericalValidatorError,
+    bind_cited_source_numbers,
 )
 from rsi_atlas_research.planner import PlanValidationError, validate_retrieval_plan
 from rsi_atlas_research.reports import ReportGate, ReportGateError
@@ -24,6 +29,7 @@ from rsi_atlas_research.workflow import (
 )
 
 __all__ = [
+    "AUTOMATED_DEVELOPMENT_QUALIFICATION_HASH",
     "AssertionBuildError",
     "AssertionBuilder",
     "CalculationError",
@@ -47,5 +53,6 @@ __all__ = [
     "WorkflowInterrupted",
     "WorkflowStep",
     "WorkflowStore",
+    "bind_cited_source_numbers",
     "validate_retrieval_plan",
 ]

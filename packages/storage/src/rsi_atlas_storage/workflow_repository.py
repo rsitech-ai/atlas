@@ -32,10 +32,12 @@ class WorkflowRepository:
         packet_id: str | None = None,
         finding_task_id: str | None = None,
         report_id: str | None = None,
+        numerical_validation_id: str | None = None,
         query_payload: dict[str, Any] | None = None,
         packet_payload: dict[str, Any] | None = None,
         finding_payload: dict[str, Any] | None = None,
         report_payload: dict[str, Any] | None = None,
+        numerical_validation_payload: dict[str, Any] | None = None,
     ) -> None:
         command = ArtifactCommandContext.model_validate(context)
         with self._database.connect() as connection:
@@ -45,9 +47,11 @@ class WorkflowRepository:
                     tenant_id, workspace_id, workflow_id, query_id, step,
                     run_id, packet_id, finding_task_id, report_id, detail, title,
                     checkpoint, query_payload, packet_payload, finding_payload,
-                    report_payload, updated_at
+                    report_payload, numerical_validation_id,
+                    numerical_validation_payload, updated_at
                 ) VALUES (
-                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
+                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                    %s, %s, %s
                 )
                 ON CONFLICT (tenant_id, workspace_id, workflow_id) DO UPDATE SET
                     query_id = EXCLUDED.query_id,
@@ -75,6 +79,14 @@ class WorkflowRepository:
                         EXCLUDED.report_payload,
                         atlas_research.research_workflow_attempts.report_payload
                     ),
+                    numerical_validation_id = COALESCE(
+                        EXCLUDED.numerical_validation_id,
+                        atlas_research.research_workflow_attempts.numerical_validation_id
+                    ),
+                    numerical_validation_payload = COALESCE(
+                        EXCLUDED.numerical_validation_payload,
+                        atlas_research.research_workflow_attempts.numerical_validation_payload
+                    ),
                     updated_at = EXCLUDED.updated_at
                 """,
                 (
@@ -94,6 +106,12 @@ class WorkflowRepository:
                     Jsonb(packet_payload) if packet_payload is not None else None,
                     Jsonb(finding_payload) if finding_payload is not None else None,
                     Jsonb(report_payload) if report_payload is not None else None,
+                    numerical_validation_id,
+                    (
+                        Jsonb(numerical_validation_payload)
+                        if numerical_validation_payload is not None
+                        else None
+                    ),
                     updated_at,
                 ),
             )
@@ -107,7 +125,8 @@ class WorkflowRepository:
             """
             SELECT workflow_id, query_id, step, run_id, packet_id, finding_task_id,
                    report_id, detail, title, checkpoint, query_payload, packet_payload,
-                   finding_payload, report_payload, updated_at
+                   finding_payload, report_payload, numerical_validation_id,
+                   numerical_validation_payload, updated_at
             FROM atlas_research.research_workflow_attempts
             WHERE tenant_id = %s AND workspace_id = %s AND workflow_id = %s
             """,
@@ -130,7 +149,9 @@ class WorkflowRepository:
             "packet_payload": dict(row[11]) if row[11] is not None else None,
             "finding_payload": dict(row[12]) if row[12] is not None else None,
             "report_payload": dict(row[13]) if row[13] is not None else None,
-            "updated_at": row[14],
+            "numerical_validation_id": row[14],
+            "numerical_validation_payload": dict(row[15]) if row[15] is not None else None,
+            "updated_at": row[16],
         }
 
     def list_attempts(
