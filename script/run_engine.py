@@ -13,7 +13,7 @@ from rsi_atlas_security.ipc import (
     IpcTransportMode,
     assert_no_unintended_tcp,
     ensure_ipc_token,
-    prepare_uds_path,
+    owner_private_uds_listener,
     resolve_ipc_bind,
 )
 
@@ -51,14 +51,14 @@ def main(argv: list[str] | None = None) -> int:
 
     if cfg.mode is IpcTransportMode.UNIX_DOMAIN:
         assert cfg.uds_path is not None
-        uds = prepare_uds_path(cfg.uds_path)
-        print(f"ipc_uds={uds}", flush=True)
-        uvicorn.run(
-            "rsi_atlas_engine.api:app",
-            uds=str(uds),
-            factory=False,
-            log_level="info",
-        )
+        with owner_private_uds_listener(cfg.uds_path) as listener:
+            print(f"ipc_uds={cfg.uds_path}", flush=True)
+            uvicorn.run(
+                "rsi_atlas_engine.api:app",
+                fd=listener.fileno(),
+                factory=False,
+                log_level="info",
+            )
     else:
         assert cfg.host is not None and cfg.port is not None
         print(f"ipc_tcp={cfg.host}:{cfg.port}", flush=True)

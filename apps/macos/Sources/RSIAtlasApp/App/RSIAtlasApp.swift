@@ -47,6 +47,11 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         startEmbeddedEngineUnlessDevelopment()
+        if qaOptions.exitAfterLaunch {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                NSApp.terminate(nil)
+            }
+        }
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -65,6 +70,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private var developmentEngineIsExternal: Bool {
+        if QAPresentationOptions.current.useExternalEngine {
+            return true
+        }
         let value = ProcessInfo.processInfo.environment["RSI_ATLAS_ALLOW_LOOPBACK_TCP"]?
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()

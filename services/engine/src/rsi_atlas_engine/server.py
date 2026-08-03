@@ -12,7 +12,7 @@ from rsi_atlas_security.ipc import (
     IpcTransportMode,
     assert_no_unintended_tcp,
     ensure_ipc_token,
-    prepare_uds_path,
+    owner_private_uds_listener,
     resolve_ipc_bind,
 )
 
@@ -53,13 +53,13 @@ def serve_release(
         if config.mode is not IpcTransportMode.UNIX_DOMAIN or config.uds_path is None:
             raise RuntimeError("release engine requires Unix-domain IPC")
         ensure_ipc_token(config.token_path)
-        uds_path = prepare_uds_path(config.uds_path)
-        uvicorn_runner(
-            "rsi_atlas_engine.api:app",
-            uds=str(uds_path),
-            factory=False,
-            log_level="info",
-        )
+        with owner_private_uds_listener(config.uds_path) as listener:
+            uvicorn_runner(
+                "rsi_atlas_engine.api:app",
+                fd=listener.fileno(),
+                factory=False,
+                log_level="info",
+            )
     finally:
         postgres.stop()
     return 0
