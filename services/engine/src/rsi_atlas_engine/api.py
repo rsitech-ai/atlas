@@ -35,6 +35,9 @@ from rsi_atlas_contracts import (
     SafeModeCapability,
     SemanticTriageRequest,
     SpecialistFinding,
+    SubjectDocumentBinding,
+    SubjectDocumentRegistrationRequest,
+    SubjectDocumentRole,
     SubjectRecord,
     SubjectRegistrationRequest,
     SubjectRelationship,
@@ -64,6 +67,7 @@ from rsi_atlas_storage import (
     MigrationRunner,
     PostgresDatabase,
     SubjectConflictError,
+    SubjectDocumentEndpointError,
     SubjectIntegrityError,
     SubjectRelationshipEndpointError,
     SubjectRepository,
@@ -336,6 +340,27 @@ class SubjectPort(Protocol):
         subject_id: str | None,
         limit: int,
     ) -> list[SubjectRelationship]: ...
+
+    def register_active_document(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        subject_id: str,
+        document_version_id: str,
+        chunk_set_id: str,
+        role: SubjectDocumentRole,
+        resolution_confidence: float,
+        evidence_refs: tuple[str, ...],
+        recorded_at: datetime,
+    ) -> SubjectDocumentBinding: ...
+
+    def list_active_documents(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        subject_id: str,
+        limit: int,
+    ) -> list[SubjectDocumentBinding]: ...
 
 
 def create_app(
@@ -618,6 +643,81 @@ def create_app(
         if subject is None:
             raise HTTPException(status_code=404, detail="Subject was not found.")
         return subject
+
+    @application.post(
+        "/v1/workspaces/{workspace_id}/subjects/{subject_id}/documents",
+        response_model=SubjectDocumentBinding,
+        status_code=201,
+    )
+    async def register_subject_document(
+        request: Request,
+        workspace_id: UUID,
+        subject_id: str,
+        registration: SubjectDocumentRegistrationRequest,
+    ) -> SubjectDocumentBinding:
+        if _SUBJECT_ID_PATTERN.fullmatch(subject_id) is None:
+            raise HTTPException(status_code=422, detail="Subject identifier is invalid.")
+        context = _workspace_context(request, workspace_id)
+        try:
+            service = await run_in_threadpool(resolve_subjects)
+            return await run_in_threadpool(
+                service.register_active_document,
+                context=context,
+                subject_id=subject_id,
+                document_version_id=registration.document_version_id,
+                chunk_set_id=registration.chunk_set_id,
+                role=registration.role,
+                resolution_confidence=registration.resolution_confidence,
+                evidence_refs=registration.evidence_refs,
+                recorded_at=registration.recorded_at,
+            )
+        except SubjectDocumentEndpointError as error:
+            raise HTTPException(
+                status_code=422,
+                detail="Subject or active document endpoint is invalid.",
+            ) from error
+        except SubjectConflictError as error:
+            raise HTTPException(
+                status_code=409,
+                detail="Subject document binding conflicts with stored authority.",
+            ) from error
+        except (ValidationError, ValueError) as error:
+            raise HTTPException(
+                status_code=422,
+                detail="Subject document registration is invalid.",
+            ) from error
+        except Exception as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Subject document registration is temporarily unavailable.",
+            ) from error
+
+    @application.get(
+        "/v1/workspaces/{workspace_id}/subjects/{subject_id}/documents",
+        response_model=list[SubjectDocumentBinding],
+    )
+    async def list_subject_documents(
+        request: Request,
+        workspace_id: UUID,
+        subject_id: str,
+        limit: int = Query(default=200, ge=1, le=200),
+    ) -> list[SubjectDocumentBinding]:
+        if _SUBJECT_ID_PATTERN.fullmatch(subject_id) is None:
+            raise HTTPException(status_code=422, detail="Subject identifier is invalid.")
+        context = _workspace_context(request, workspace_id)
+        try:
+            service = await run_in_threadpool(resolve_subjects)
+            return await run_in_threadpool(
+                service.list_active_documents,
+                context=context,
+                subject_id=subject_id,
+                limit=limit,
+            )
+        except Exception as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Subject documents are temporarily unavailable.",
+            ) from error
 
     @application.post(
         "/v1/workspaces/{workspace_id}/subject-relationships",

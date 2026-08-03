@@ -6,10 +6,13 @@ from fastapi.testclient import TestClient
 from rsi_atlas_contracts import (
     ArtifactCommandContext,
     ResolutionDecision,
+    SubjectDocumentBinding,
+    SubjectDocumentRole,
     SubjectRecord,
     SubjectRelationship,
     SubjectRelationshipType,
     SubjectType,
+    build_subject_document_binding,
     build_subject_record,
     build_subject_relationship,
 )
@@ -63,6 +66,7 @@ class SubjectStub:
     def __init__(self) -> None:
         self.subjects: list[SubjectRecord] = []
         self.relationships: list[SubjectRelationship] = []
+        self.documents: list[SubjectDocumentBinding] = []
 
     def save_subject(self, *, subject: SubjectRecord) -> SubjectRecord:
         assert subject.context == _context()
@@ -102,6 +106,49 @@ class SubjectStub:
             or item.source_subject_id == subject_id
             or item.target_subject_id == subject_id
         ]
+
+    def register_active_document(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        subject_id: str,
+        document_version_id: str,
+        chunk_set_id: str,
+        role: SubjectDocumentRole,
+        resolution_confidence: float,
+        evidence_refs: tuple[str, ...],
+        recorded_at: datetime,
+    ) -> SubjectDocumentBinding:
+        assert context == _context()
+        binding = build_subject_document_binding(
+            context=context,
+            subject_id=subject_id,
+            document_version_id=document_version_id,
+            chunk_set_id=chunk_set_id,
+            index_version_id=UUID("30000000-0000-4000-8000-000000000001"),
+            publication_id="publication:" + ("c" * 64),
+            title="Uniswap evidence.pdf",
+            source_filename="Uniswap evidence.pdf",
+            chunk_count=8,
+            activated_at=NOW,
+            role=role,
+            resolution_confidence=resolution_confidence,
+            evidence_refs=evidence_refs,
+            recorded_at=recorded_at,
+        )
+        self.documents.append(binding)
+        return binding
+
+    def list_active_documents(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        subject_id: str,
+        limit: int,
+    ) -> list[SubjectDocumentBinding]:
+        assert context == _context()
+        assert limit == 200
+        return [item for item in self.documents if item.subject_id == subject_id]
 
 
 def _registration_payload() -> dict[str, object]:
@@ -195,6 +242,44 @@ def test_subject_relationship_is_built_server_side_and_listed_by_subject() -> No
     )
     assert listed.status_code == 200
     assert listed.json() == [response.json()]
+
+
+def test_subject_document_registration_binds_exact_active_evidence() -> None:
+    service = SubjectStub()
+    subject = _subject()
+    service.subjects = [subject]
+    client = TestClient(create_app(subject_service=service, require_ipc_auth=False))
+    payload = {
+        "document_version_id": "canonical:" + ("a" * 64),
+        "chunk_set_id": "chunkset:" + ("b" * 64),
+        "role": "primary",
+        "resolution_confidence": 1.0,
+        "evidence_refs": ["sha256:" + ("d" * 64)],
+        "recorded_at": NOW.isoformat().replace("+00:00", "Z"),
+    }
+
+    created = client.post(
+        f"/v1/workspaces/{WORKSPACE_ID}/subjects/{subject.subject_id}/documents",
+        headers=_headers(),
+        json=payload,
+    )
+    listed = client.get(
+        f"/v1/workspaces/{WORKSPACE_ID}/subjects/{subject.subject_id}/documents",
+        headers=_headers(),
+    )
+
+    assert created.status_code == 201
+    assert created.json()["binding_id"].startswith("subjectdoc:")
+    assert created.json()["title"] == "Uniswap evidence.pdf"
+    assert listed.status_code == 200
+    assert listed.json() == [created.json()]
+
+    coercion = client.post(
+        f"/v1/workspaces/{WORKSPACE_ID}/subjects/{subject.subject_id}/documents",
+        headers=_headers(),
+        json={**payload, "resolution_confidence": "1.0"},
+    )
+    assert coercion.status_code == 422
 
 
 def test_subject_conflicts_and_integrity_failures_are_sanitized() -> None:
