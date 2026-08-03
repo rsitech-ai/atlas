@@ -86,6 +86,19 @@ class FakeCollectorService:
             ]
         return items
 
+    def list_recent_observations(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        limit: int = 201,
+    ) -> list[Observation]:
+        del context
+        return sorted(
+            self._observations.values(),
+            key=lambda item: item.header.collected_time,
+            reverse=True,
+        )[: max(1, min(limit, 201))]
+
     def get_observation(
         self, *, context: ArtifactCommandContext, observation_id: str
     ) -> Observation | None:

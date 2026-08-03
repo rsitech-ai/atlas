@@ -17,3 +17,9 @@ class DatasetLoadError(EvaluationError):
     def __init__(self, reason: str) -> None:
         self.code = "dataset_load_error"
         super().__init__(reason)
+
+
+class CitationJudgeCalibrationLoadError(EvaluationError):
+    def __init__(self, reason: str) -> None:
+        self.code = "citation_judge_calibration_load_error"
+        super().__init__(reason)

@@ -16,6 +16,9 @@ from rsi_atlas_contracts import (
     MaterialityOutcome,
     MonitoringRule,
     MonitoringRuleType,
+    ResolutionDecision,
+    SubjectType,
+    build_subject_record,
 )
 from rsi_atlas_monitoring import (
     build_alert,
@@ -30,6 +33,7 @@ from rsi_atlas_storage import (
     MigrationRunner,
     MonitoringRepository,
     PostgresDatabase,
+    SubjectRepository,
 )
 
 
@@ -109,6 +113,10 @@ def test_persist_alert_event_and_dedup_lookup(
     assert by_dedup is not None
     assert by_dedup["dedup_key"] == alert.dedup_key
 
+    listed = repo.list_alerts(context=context, limit=10)
+    assert [item["alert_id"] for item in listed] == [alert.alert_id]
+    assert repo.list_alerts(context=_context(), limit=10) == []
+
     events = repo.list_alert_events(context=context, alert_id=alert.alert_id)
     assert len(events) == 1
     assert events[0]["to_status"] == "detected"
@@ -121,6 +129,49 @@ def test_persist_alert_event_and_dedup_lookup(
     repo.update_alert_status(alert=updated)
     repo.save_alert_event(event=event)
     assert len(repo.list_alert_events(context=context, alert_id=alert.alert_id)) == 2
+    assert repo.list_alerts(context=context, limit=1)[0]["status"] == "validated"
+
+
+def test_subject_alert_binding_joins_canonical_and_source_authority(
+    postgres_database: PostgresDatabase,
+) -> None:
+    now = datetime(2026, 8, 3, 20, 0, tzinfo=UTC)
+    context = _context()
+    subjects = SubjectRepository(postgres_database)
+    subject = build_subject_record(
+        context=context,
+        subject_uuid=uuid4(),
+        subject_type=SubjectType.MARKET,
+        canonical_name="Bitcoin spot market",
+        aliases=(),
+        external_identifiers=(),
+        chain_identifiers=(),
+        valid_from=now,
+        resolution_decision=ResolutionDecision.ANALYST_CONFIRMED,
+        resolution_confidence=1.0,
+        resolution_evidence_refs=("sha256:" + ("a" * 64),),
+        recorded_at=now,
+    )
+    subjects.save_subject(subject=subject)
+    alert, _ = _build_alert(context, now)
+    MonitoringRepository(postgres_database).save_alert(alert=alert)
+
+    binding = subjects.register_alert(
+        context=context,
+        subject_id=subject.subject_id,
+        alert_id=alert.alert_id,
+        resolution_confidence=1.0,
+        evidence_refs=(alert.current_observation_id,),
+        recorded_at=now + timedelta(minutes=2),
+    )
+    listed = subjects.list_bound_alerts(
+        context=context,
+        subject_id=subject.subject_id,
+        limit=10,
+    )
+
+    assert binding.source_subject_id == alert.subject_id == "instrument:btc-usd"
+    assert listed == [(binding, alert)]
 
 
 def test_persist_research_invalidation(postgres_database: PostgresDatabase) -> None:

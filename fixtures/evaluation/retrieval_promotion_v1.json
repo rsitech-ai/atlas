@@ -1,0 +1,81 @@
+{
+  "schema_version": "rsi-atlas.retrieval-promotion-dataset.v1",
+  "dataset_id": "retrieval-promotion-v1",
+  "version": "1.0.0",
+  "status": "frozen",
+  "source_snapshot_hash": "e8a831eb99de40a25a33139ce5caa4646b7811da218c7d75c054d5a6e2fbe6cb",
+  "cases": [
+    {
+      "case_id": "lexical_rerank_required",
+      "query_text": "token unlock schedule",
+      "query_family": "narrative_explanation",
+      "relevant_chunk_ids": [
+        "chunk:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      ],
+      "expected_abstain": false,
+      "critical": true,
+      "candidates": [
+        {
+          "chunk_id": "chunk:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "document_version_id": "canonical:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "chunk_set_id": "chunkset:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "publication_id": "publication:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "index_version_id": "00000000-0000-4000-8000-0000000000cc",
+          "data_plane": "lexical",
+          "raw_score": 0.9,
+          "rank": 1,
+          "reliability_score": 0.9,
+          "excerpt_hash": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+          "text_preview": "unrelated governance archive"
+        },
+        {
+          "chunk_id": "chunk:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "document_version_id": "canonical:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "chunk_set_id": "chunkset:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "publication_id": "publication:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "index_version_id": "00000000-0000-4000-8000-0000000000cc",
+          "data_plane": "lexical",
+          "raw_score": 0.8,
+          "rank": 2,
+          "reliability_score": 0.9,
+          "excerpt_hash": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "text_preview": "token unlock schedule"
+        }
+      ]
+    },
+    {
+      "case_id": "exact_identifier_required",
+      "query_text": "0x1111111111111111111111111111111111111111",
+      "query_family": "exact_lookup",
+      "relevant_chunk_ids": [
+        "chunk:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+      ],
+      "expected_abstain": false,
+      "critical": true,
+      "candidates": [
+        {
+          "chunk_id": "chunk:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "document_version_id": "canonical:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "chunk_set_id": "chunkset:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "publication_id": "publication:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "index_version_id": "00000000-0000-4000-8000-0000000000cc",
+          "data_plane": "exact_identifier",
+          "raw_score": 1.0,
+          "rank": 1,
+          "reliability_score": 1.0,
+          "excerpt_hash": "9999999999999999999999999999999999999999999999999999999999999999",
+          "text_preview": "0x1111111111111111111111111111111111111111"
+        }
+      ]
+    },
+    {
+      "case_id": "empty_evidence_abstains",
+      "query_text": "material claim without evidence",
+      "query_family": "narrative_explanation",
+      "relevant_chunk_ids": [],
+      "expected_abstain": true,
+      "critical": true,
+      "candidates": []
+    }
+  ]
+}

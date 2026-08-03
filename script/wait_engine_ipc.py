@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import argparse
-import os
 import socket
 import sys
 import time
@@ -107,5 +106,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    os.environ.setdefault("RSI_ATLAS_DATA_ROOT", str(Path.cwd() / ".local"))
     sys.exit(main())

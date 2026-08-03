@@ -9,7 +9,8 @@ import tempfile
 import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -20,8 +21,69 @@ from psycopg.types.json import Jsonb
 from rsi_atlas_contracts import (
     ArtifactCommandContext,
     ArtifactIntegrityError,
+    CalculationInput,
+    CalculationOperation,
+    ChainIdentifier,
+    CitationBinding,
+    CitationRole,
+    CitationSourceMaterial,
+    ComponentRank,
+    CoverageCell,
+    CoverageStatus,
+    DataCutoffManifest,
+    EvidencePacket,
+    ExternalIdentifier,
+    FusedEvidenceItem,
+    QueryFamily,
+    ReportDraft,
+    ReportNumberBinding,
+    ReportNumberSource,
+    ReportRepairFailureKind,
+    ResearchAssertion,
+    ResearchQuery,
+    ResolutionDecision,
+    RetrievalAbstention,
+    RetrievalDataPlane,
+    RetrievalExecutionSnapshot,
+    RetrievalOutcome,
+    RetrievalPlan,
+    RetrievalReplayRecord,
+    RetrievalStep,
     ReviewAction,
     ReviewDecision,
+    SubjectRecord,
+    SubjectRelationshipType,
+    SubjectType,
+    build_subject_record,
+    build_subject_relationship,
+    calculation_input_id,
+    citation_binding_id,
+    citation_source_material_id,
+    data_cutoff_manifest_hash,
+    evidence_packet_id,
+    report_draft_id,
+    report_number_binding_id,
+    research_assertion_id,
+    research_query_hash,
+    retrieval_plan_hash,
+    retrieval_run_id,
+    retrieval_snapshot_hash,
+)
+from rsi_atlas_research import (
+    CitationDependencyValidator,
+    DeterministicCalculator,
+    PostgresWorkflowStore,
+    ReportGate,
+    ReportLineageValidator,
+    ReportNumericalValidator,
+    WorkflowAttempt,
+    WorkflowCheckpoint,
+    WorkflowStep,
+    assess_report_repair_candidate,
+    bind_exact_assertion_sentences,
+    create_report_repair_retrieval_expansion,
+    create_report_repair_task,
+    record_report_repair_revalidation,
 )
 from rsi_atlas_storage import (
     ArtifactRepository,
@@ -30,9 +92,25 @@ from rsi_atlas_storage import (
     MigrationIntegrityError,
     MigrationRunner,
     PostgresDatabase,
+    SubjectConflictError,
+    SubjectRelationshipEndpointError,
+    SubjectRepository,
+    WorkflowRepository,
 )
 from rsi_atlas_storage.retrieval_research_repository import (
+    CitationValidationConflictError,
+    CitationValidationIntegrityError,
+    LineageValidationConflictError,
+    LineageValidationIntegrityError,
+    NumericalValidationConflictError,
+    NumericalValidationIntegrityError,
+    ReportDraftConflictError,
+    ReportDraftIntegrityError,
+    ReportRepairConflictError,
+    ReportRepairIntegrityError,
     RetrievalResearchRepository,
+    RetrievalRunConflictError,
+    RetrievalRunIntegrityError,
     ReviewDecisionConflictError,
 )
 
@@ -100,6 +178,240 @@ def _context(
         actor_id=uuid4(),
         trace_id=uuid4(),
     )
+
+
+def _subject_record(
+    *,
+    context: ArtifactCommandContext,
+    subject_uuid: UUID,
+    canonical_name: str,
+    aliases: tuple[str, ...] = (),
+    recorded_at: datetime | None = None,
+) -> SubjectRecord:
+    timestamp = recorded_at or datetime(2026, 8, 3, 18, 0, tzinfo=UTC)
+    return build_subject_record(
+        context=context,
+        subject_uuid=subject_uuid,
+        subject_type=SubjectType.PROTOCOL,
+        canonical_name=canonical_name,
+        aliases=aliases,
+        external_identifiers=(
+            ExternalIdentifier(
+                namespace="coingecko", value=canonical_name.casefold().replace(" ", "-")
+            ),
+        ),
+        chain_identifiers=(),
+        valid_from=timestamp,
+        resolution_decision=ResolutionDecision.ANALYST_CONFIRMED,
+        resolution_confidence=1.0,
+        resolution_evidence_refs=("sha256:" + (subject_uuid.hex * 2),),
+        recorded_at=timestamp,
+    )
+
+
+def test_subject_registry_is_append_only_scoped_and_revision_aware(
+    postgres_database: PostgresDatabase,
+) -> None:
+    context = _context()
+    repository = SubjectRepository(postgres_database)
+    subject_uuid = UUID("55555555-5555-4555-8555-555555555555")
+    first = _subject_record(
+        context=context,
+        subject_uuid=subject_uuid,
+        canonical_name="Uniswap",
+        aliases=("UNI Protocol",),
+    )
+    revised = build_subject_record(
+        context=context,
+        subject_uuid=subject_uuid,
+        subject_type=SubjectType.PROTOCOL,
+        canonical_name="Uniswap Protocol",
+        aliases=("Uniswap", "UNI Protocol"),
+        external_identifiers=(ExternalIdentifier(namespace="coingecko", value="uniswap"),),
+        chain_identifiers=(
+            ChainIdentifier(
+                family="evm",
+                network="ethereum-mainnet",
+                identifier="0x1111111111111111111111111111111111111111",
+            ),
+        ),
+        valid_from=first.valid_from,
+        resolution_decision=ResolutionDecision.ANALYST_CONFIRMED,
+        resolution_confidence=1.0,
+        resolution_evidence_refs=("sha256:" + ("a" * 64),),
+        recorded_at=first.recorded_at + timedelta(seconds=1),
+    )
+
+    assert repository.save_subject(subject=first) == first
+    assert repository.save_subject(subject=first) == first
+    assert repository.save_subject(subject=revised) == revised
+    assert repository.get_subject(context=context, subject_id=first.subject_id) == revised
+    assert repository.list_subjects(context=context) == [revised]
+    assert (
+        repository.get_subject(
+            context=context.model_copy(update={"workspace_id": uuid4()}),
+            subject_id=first.subject_id,
+        )
+        is None
+    )
+    assert (
+        postgres_database.fetch_value(
+            """
+        SELECT count(*) FROM atlas_domain.subject_records
+        WHERE tenant_id = %s AND workspace_id = %s AND subject_id = %s
+        """,
+            (context.tenant_id, context.workspace_id, first.subject_id),
+        )
+        == 2
+    )
+
+
+def test_subject_registry_rejects_identity_collisions_and_type_rebinding(
+    postgres_database: PostgresDatabase,
+) -> None:
+    context = _context()
+    repository = SubjectRepository(postgres_database)
+    first = _subject_record(
+        context=context,
+        subject_uuid=UUID("66666666-6666-4666-8666-666666666666"),
+        canonical_name="Aave",
+        aliases=("AAVE Protocol",),
+    )
+    colliding = _subject_record(
+        context=context,
+        subject_uuid=UUID("77777777-7777-4777-8777-777777777777"),
+        canonical_name="aave protocol",
+    )
+    repository.save_subject(subject=first)
+
+    with pytest.raises(SubjectConflictError, match="identity"):
+        repository.save_subject(subject=colliding)
+
+    rebound = build_subject_record(
+        context=context,
+        subject_uuid=UUID("66666666-6666-4666-8666-666666666666"),
+        subject_type=SubjectType.ORGANIZATION,
+        canonical_name="Aave Labs",
+        aliases=(),
+        external_identifiers=(),
+        chain_identifiers=(),
+        valid_from=first.valid_from,
+        resolution_decision=ResolutionDecision.ANALYST_CONFIRMED,
+        resolution_confidence=1.0,
+        resolution_evidence_refs=("sha256:" + ("b" * 64),),
+        recorded_at=first.recorded_at + timedelta(seconds=1),
+    )
+    with pytest.raises(SubjectConflictError, match="type"):
+        repository.save_subject(subject=rebound)
+
+    with (
+        postgres_database.connect() as connection,
+        pytest.raises(psycopg.errors.ForeignKeyViolation),
+    ):
+        connection.execute(
+            """
+            INSERT INTO atlas_domain.subject_records (
+                tenant_id, workspace_id, record_hash, subject_id, subject_type,
+                canonical_name, resolution_decision, valid_from, valid_to,
+                recorded_by_actor_id, registration_trace_id, recorded_at, payload
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            (
+                context.tenant_id,
+                context.workspace_id,
+                rebound.record_hash,
+                rebound.subject_id,
+                rebound.subject_type.value,
+                rebound.canonical_name,
+                rebound.resolution_decision.value,
+                rebound.valid_from,
+                rebound.valid_to,
+                context.actor_id,
+                context.trace_id,
+                rebound.recorded_at,
+                Jsonb(rebound.model_dump(mode="json")),
+            ),
+        )
+
+
+def test_subject_relationship_requires_scoped_endpoints_and_is_replayable(
+    postgres_database: PostgresDatabase,
+) -> None:
+    context = _context()
+    repository = SubjectRepository(postgres_database)
+    source = _subject_record(
+        context=context,
+        subject_uuid=UUID("88888888-8888-4888-8888-888888888888"),
+        canonical_name="Maker",
+    )
+    target = _subject_record(
+        context=context,
+        subject_uuid=UUID("99999999-9999-4999-8999-999999999999"),
+        canonical_name="Maker Governance",
+    )
+    repository.save_subject(subject=source)
+    repository.save_subject(subject=target)
+    relationship = build_subject_relationship(
+        context=context,
+        source_subject_id=source.subject_id,
+        target_subject_id=target.subject_id,
+        relationship_type=SubjectRelationshipType.GOVERNED_BY,
+        valid_from=source.valid_from,
+        resolution_confidence=0.9,
+        evidence_refs=("observation:" + ("c" * 64),),
+        recorded_at=source.recorded_at,
+    )
+
+    assert repository.save_relationship(relationship=relationship) == relationship
+    assert repository.save_relationship(relationship=relationship) == relationship
+    assert repository.list_relationships(context=context, subject_id=source.subject_id) == [
+        relationship
+    ]
+
+    missing = build_subject_relationship(
+        context=context,
+        source_subject_id=source.subject_id,
+        target_subject_id="subject:" + ("f" * 32),
+        relationship_type=SubjectRelationshipType.OPERATES_ON,
+        valid_from=source.valid_from,
+        resolution_confidence=0.8,
+        evidence_refs=("observation:" + ("d" * 64),),
+        recorded_at=source.recorded_at,
+    )
+    with pytest.raises(SubjectRelationshipEndpointError, match="endpoint"):
+        repository.save_relationship(relationship=missing)
+
+
+def test_subject_registry_tables_reject_update_delete_and_truncate(
+    postgres_database: PostgresDatabase,
+) -> None:
+    context = _context()
+    subject = _subject_record(
+        context=context,
+        subject_uuid=UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"),
+        canonical_name="Compound",
+    )
+    SubjectRepository(postgres_database).save_subject(subject=subject)
+
+    statements = (
+        (
+            "UPDATE atlas_domain.subject_records SET canonical_name = 'tampered' "
+            "WHERE tenant_id = %s AND workspace_id = %s AND record_hash = %s",
+            (context.tenant_id, context.workspace_id, subject.record_hash),
+        ),
+        (
+            "DELETE FROM atlas_domain.subject_entities "
+            "WHERE tenant_id = %s AND workspace_id = %s AND subject_id = %s",
+            (context.tenant_id, context.workspace_id, subject.subject_id),
+        ),
+        ("TRUNCATE atlas_domain.subject_identity_keys", ()),
+    )
+    for statement, parameters in statements:
+        with (
+            postgres_database.connect() as connection,
+            pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState, match="append-only"),
+        ):
+            connection.execute(statement, parameters)
 
 
 def test_migrations_enable_vector_and_are_idempotent(
@@ -1021,6 +1333,1194 @@ def test_registration_round_trip(postgres_database: PostgresDatabase, tmp_path: 
     repository.register(context=context, descriptor=descriptor)
 
     assert repository.find(context=context, artifact_id=descriptor.artifact_id) == descriptor
+
+
+def _retrieval_abstention(*, query_id: UUID) -> RetrievalAbstention:
+    recorded_at = datetime(2026, 8, 3, 12, 0, tzinfo=UTC)
+    publication_id = "publication:" + ("6" * 64)
+    index_version_id = UUID("00000000-0000-4000-8000-000000000006")
+    plan_hash = "7" * 64
+    cutoff_hash = data_cutoff_manifest_hash(
+        effective_as_of=recorded_at,
+        document_cutoff=recorded_at,
+        publication_ids=(publication_id,),
+        index_version_ids=(index_version_id,),
+        staleness_findings=(),
+    )
+    return RetrievalAbstention(
+        run_id=retrieval_run_id(
+            query_id=query_id,
+            plan_hash=plan_hash,
+            cutoff_hash=cutoff_hash,
+        ),
+        query_id=query_id,
+        plan_hash=plan_hash,
+        cutoff=DataCutoffManifest(
+            effective_as_of=recorded_at,
+            document_cutoff=recorded_at,
+            publication_ids=(publication_id,),
+            index_version_ids=(index_version_id,),
+            staleness_findings=(),
+            manifest_hash=cutoff_hash,
+        ),
+        coverage=(
+            CoverageCell(
+                requirement_id="primary_document_evidence",
+                status=CoverageStatus.MISSING,
+                detail="no matching evidence",
+            ),
+        ),
+        reason="insufficient evidence for material question",
+        recorded_at=recorded_at,
+    )
+
+
+def _retrieval_snapshot(
+    *,
+    context: ArtifactCommandContext,
+    query_text: str = "missing evidence question",
+) -> RetrievalExecutionSnapshot:
+    result = _retrieval_abstention(query_id=uuid4())
+    query = ResearchQuery(
+        context=context,
+        query_id=result.query_id,
+        text=query_text,
+        document_version_ids=("canonical:" + ("1" * 64),),
+        chunk_set_ids=("chunkset:" + ("2" * 64),),
+        as_of=result.cutoff.effective_as_of,
+        query_family=QueryFamily.NARRATIVE_EXPLANATION,
+        latency_budget_ms=5_000,
+        context_budget_tokens=2_048,
+    )
+    step = RetrievalStep(
+        step_id="lexical_primary",
+        data_plane=RetrievalDataPlane.LEXICAL,
+        retriever="pg_fts_v1",
+        query_text=query.text,
+        top_k=40,
+        required=True,
+        expected_evidence="source passages",
+    )
+    plan = RetrievalPlan(
+        plan_id=uuid4(),
+        query_id=query.query_id,
+        query_family=query.query_family,
+        steps=(step,),
+        plan_hash=retrieval_plan_hash(
+            query_id=query.query_id,
+            query_family=query.query_family,
+            steps=(step,),
+        ),
+    )
+    result = result.model_copy(
+        update={
+            "run_id": retrieval_run_id(
+                query_id=query.query_id,
+                plan_hash=plan.plan_hash,
+                cutoff_hash=result.cutoff.manifest_hash,
+            ),
+            "plan_hash": plan.plan_hash,
+        }
+    )
+    replay = RetrievalReplayRecord(
+        run_id=result.run_id,
+        query_hash=research_query_hash(query),
+        plan_hash=plan.plan_hash,
+        cutoff_hash=result.cutoff.manifest_hash,
+        fusion_configuration_hash="3" * 64,
+        rerank_configuration_hash="4" * 64,
+        context_policy_hash="5" * 64,
+        component_versions=("fusion:test_v1",),
+        packet_id=None,
+        outcome=RetrievalOutcome.ABSTAIN,
+        code_version="test-v1",
+    )
+    snapshot_hash = retrieval_snapshot_hash(
+        query=query,
+        plan=plan,
+        replay=replay,
+        candidate_batches=(),
+        unavailable_planes=(),
+        result=result,
+    )
+    return RetrievalExecutionSnapshot(
+        query=query,
+        plan=plan,
+        replay=replay,
+        candidate_batches=(),
+        unavailable_planes=(),
+        result=result,
+        snapshot_hash=snapshot_hash,
+    )
+
+
+def _citation_snapshot(
+    *, context: ArtifactCommandContext
+) -> tuple[RetrievalExecutionSnapshot, CitationSourceMaterial]:
+    recorded_at = datetime(2026, 8, 3, 12, 0, tzinfo=UTC)
+    document_version_id = "canonical:" + ("a" * 64)
+    chunk_set_id = "chunkset:" + ("b" * 64)
+    chunk_id = "chunk:" + ("c" * 64)
+    publication_id = "publication:" + ("d" * 64)
+    index_version_id = uuid4()
+    statement = "Token unlocks begin in 2027."
+    excerpt_hash = sha256(statement.encode()).hexdigest()
+    query = ResearchQuery(
+        context=context,
+        query_id=uuid4(),
+        text="When do token unlocks begin?",
+        subject_ids=("evm:protocol:atlas",),
+        document_version_ids=(document_version_id,),
+        chunk_set_ids=(chunk_set_id,),
+        as_of=recorded_at,
+        query_family=QueryFamily.NARRATIVE_EXPLANATION,
+        latency_budget_ms=5_000,
+        context_budget_tokens=2_048,
+    )
+    step = RetrievalStep(
+        step_id="lexical_primary",
+        data_plane=RetrievalDataPlane.LEXICAL,
+        retriever="pg_fts_v1",
+        query_text=query.text,
+        top_k=40,
+        expected_evidence="source passage",
+    )
+    plan = RetrievalPlan(
+        plan_id=uuid4(),
+        query_id=query.query_id,
+        query_family=query.query_family,
+        steps=(step,),
+        plan_hash=retrieval_plan_hash(
+            query_id=query.query_id,
+            query_family=query.query_family,
+            steps=(step,),
+        ),
+    )
+    cutoff_hash = data_cutoff_manifest_hash(
+        effective_as_of=recorded_at,
+        document_cutoff=recorded_at,
+        publication_ids=(publication_id,),
+        index_version_ids=(index_version_id,),
+        staleness_findings=(),
+    )
+    cutoff = DataCutoffManifest(
+        effective_as_of=recorded_at,
+        document_cutoff=recorded_at,
+        publication_ids=(publication_id,),
+        index_version_ids=(index_version_id,),
+        staleness_findings=(),
+        manifest_hash=cutoff_hash,
+    )
+    run_id = retrieval_run_id(
+        query_id=query.query_id,
+        plan_hash=plan.plan_hash,
+        cutoff_hash=cutoff_hash,
+    )
+    item = FusedEvidenceItem(
+        chunk_id=chunk_id,
+        document_version_id=document_version_id,
+        chunk_set_id=chunk_set_id,
+        publication_id=publication_id,
+        index_version_id=index_version_id,
+        fusion_score=0.5,
+        fusion_rank=1,
+        reliability_score=0.9,
+        component_ranks=(
+            ComponentRank(
+                data_plane=RetrievalDataPlane.LEXICAL,
+                rank=1,
+                raw_score=1.0,
+            ),
+        ),
+        excerpt_hash=excerpt_hash,
+        text_preview=statement,
+    )
+    packet = EvidencePacket(
+        packet_id=evidence_packet_id(
+            run_id=run_id,
+            plan_hash=plan.plan_hash,
+            cutoff_hash=cutoff_hash,
+            items=(item,),
+        ),
+        run_id=run_id,
+        query_id=query.query_id,
+        plan_hash=plan.plan_hash,
+        cutoff=cutoff,
+        items=(item,),
+        coverage=(
+            CoverageCell(
+                requirement_id="primary_document_evidence",
+                status=CoverageStatus.SATISFIED,
+                detail="resolved",
+            ),
+        ),
+        recorded_at=recorded_at,
+    )
+    replay = RetrievalReplayRecord(
+        run_id=run_id,
+        query_hash=research_query_hash(query),
+        plan_hash=plan.plan_hash,
+        cutoff_hash=cutoff_hash,
+        fusion_configuration_hash="7" * 64,
+        rerank_configuration_hash="8" * 64,
+        context_policy_hash="9" * 64,
+        component_versions=("fusion:test_v1",),
+        packet_id=packet.packet_id,
+        outcome=RetrievalOutcome.PACKET,
+        code_version="test-v1",
+    )
+    snapshot_hash = retrieval_snapshot_hash(
+        query=query,
+        plan=plan,
+        replay=replay,
+        candidate_batches=(),
+        unavailable_planes=(),
+        result=packet,
+    )
+    snapshot = RetrievalExecutionSnapshot(
+        query=query,
+        plan=plan,
+        replay=replay,
+        candidate_batches=(),
+        unavailable_planes=(),
+        result=packet,
+        snapshot_hash=snapshot_hash,
+    )
+    content_hash = "e" * 64
+    artifact_id = f"sha256:{content_hash}"
+    source_element_ids = ("element:" + ("f" * 64),)
+    chunk_set_recorded_at = recorded_at - timedelta(minutes=2)
+    publication_recorded_at = recorded_at - timedelta(minutes=1)
+    material_id = citation_source_material_id(
+        chunk_id=chunk_id,
+        chunk_text_hash=excerpt_hash,
+        source_element_ids=source_element_ids,
+        page_numbers=(1,),
+        document_version_id=document_version_id,
+        chunk_set_id=chunk_set_id,
+        chunk_set_content_hash=content_hash,
+        chunk_set_artifact_id=artifact_id,
+        chunk_set_artifact_digest=content_hash,
+        chunk_set_recorded_at=chunk_set_recorded_at,
+        publication_id=publication_id,
+        index_version_id=index_version_id,
+        publication_recorded_at=publication_recorded_at,
+    )
+    return snapshot, CitationSourceMaterial(
+        material_id=material_id,
+        chunk_id=chunk_id,
+        chunk_text_hash=excerpt_hash,
+        source_element_ids=source_element_ids,
+        page_numbers=(1,),
+        document_version_id=document_version_id,
+        chunk_set_id=chunk_set_id,
+        chunk_set_content_hash=content_hash,
+        chunk_set_artifact_id=artifact_id,
+        chunk_set_artifact_digest=content_hash,
+        chunk_set_recorded_at=chunk_set_recorded_at,
+        publication_id=publication_id,
+        index_version_id=index_version_id,
+        publication_recorded_at=publication_recorded_at,
+    )
+
+
+def test_frozen_retrieval_snapshot_round_trips_with_workspace_isolation(
+    postgres_database: PostgresDatabase,
+) -> None:
+    context = _context()
+    snapshot = _retrieval_snapshot(context=context)
+    repository = RetrievalResearchRepository(postgres_database)
+
+    repository.save_run(context=context, snapshot=snapshot)
+
+    assert repository.replay_snapshot(context=context, run_id=snapshot.result.run_id) == snapshot
+    assert (
+        repository.replay_exact(context=context, run_id=snapshot.result.run_id) == snapshot.result
+    )
+    other_workspace = context.model_copy(update={"workspace_id": uuid4()})
+    assert (
+        repository.replay_snapshot(
+            context=other_workspace,
+            run_id=snapshot.result.run_id,
+        )
+        is None
+    )
+
+
+def test_retrieval_repository_revalidates_copied_snapshot_instances(
+    postgres_database: PostgresDatabase,
+) -> None:
+    context = _context()
+    snapshot = _retrieval_snapshot(context=context)
+    tampered = snapshot.model_copy(update={"snapshot_hash": "0" * 64})
+
+    with pytest.raises(RetrievalRunIntegrityError, match="snapshot is invalid"):
+        RetrievalResearchRepository(postgres_database).save_run(
+            context=context,
+            snapshot=tampered,
+        )
+
+
+def test_research_run_rejects_partial_frozen_snapshot_columns(
+    postgres_database: PostgresDatabase,
+) -> None:
+    context = _context()
+    with (
+        pytest.raises(psycopg.errors.CheckViolation),
+        postgres_database.connect() as connection,
+    ):
+        connection.execute(
+            """
+            INSERT INTO atlas_research.research_runs (
+                tenant_id, workspace_id, run_id, query_id, outcome,
+                plan_hash, cutoff_hash, payload, recorded_at, snapshot_hash
+            ) VALUES (%s, %s, %s, %s, 'abstain', %s, %s, %s, %s, %s)
+            """,
+            (
+                context.tenant_id,
+                context.workspace_id,
+                "retrievalrun:" + ("f" * 64),
+                uuid4(),
+                "1" * 64,
+                "2" * 64,
+                Jsonb({}),
+                datetime(2026, 8, 3, 12, 0, tzinfo=UTC),
+                "3" * 64,
+            ),
+        )
+
+
+def test_research_run_payload_is_database_immutable(
+    postgres_database: PostgresDatabase,
+) -> None:
+    context = _context()
+    snapshot = _retrieval_snapshot(context=context)
+    result = snapshot.result
+    RetrievalResearchRepository(postgres_database).save_run(
+        context=context,
+        snapshot=snapshot,
+    )
+
+    with (
+        pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState, match="append-only"),
+        postgres_database.connect() as connection,
+    ):
+        connection.execute(
+            """
+            UPDATE atlas_research.research_runs
+            SET payload = %s
+            WHERE tenant_id = %s AND workspace_id = %s AND run_id = %s
+            """,
+            (
+                Jsonb({"outcome": "tampered"}),
+                context.tenant_id,
+                context.workspace_id,
+                result.run_id,
+            ),
+        )
+
+
+def test_research_artifact_tables_install_append_only_triggers(
+    postgres_database: PostgresDatabase,
+) -> None:
+    with postgres_database.connect(autocommit=True) as connection:
+        rows = connection.execute(
+            """
+            SELECT relation.relname, trigger.tgname
+            FROM pg_trigger AS trigger
+            JOIN pg_class AS relation ON relation.oid = trigger.tgrelid
+            JOIN pg_namespace AS namespace ON namespace.oid = relation.relnamespace
+            WHERE namespace.nspname = 'atlas_research'
+              AND relation.relname IN (
+                  'research_runs',
+                  'report_drafts',
+                  'review_decisions',
+                  'calculation_manifests',
+                  'report_numerical_validations',
+                  'report_numerical_calculations',
+                  'report_citation_validations',
+                  'report_citation_dependencies',
+                  'report_repair_tasks',
+                  'report_repair_assessments',
+                  'report_repair_revalidations',
+                  'report_repair_retrieval_expansions',
+                  'report_lineage_validations',
+                  'report_lineage_sentences'
+              )
+              AND NOT trigger.tgisinternal
+            """
+        ).fetchall()
+
+    expected = {
+        ("research_runs", "research_runs_are_append_only"),
+        ("research_runs", "research_runs_reject_truncate"),
+        ("report_drafts", "report_drafts_are_append_only"),
+        ("report_drafts", "report_drafts_reject_truncate"),
+        ("review_decisions", "review_decisions_are_append_only"),
+        ("review_decisions", "review_decisions_reject_truncate"),
+        ("calculation_manifests", "calculation_manifests_are_append_only"),
+        ("calculation_manifests", "calculation_manifests_reject_truncate"),
+        (
+            "report_numerical_validations",
+            "report_numerical_validations_are_append_only",
+        ),
+        (
+            "report_numerical_validations",
+            "report_numerical_validations_reject_truncate",
+        ),
+        (
+            "report_numerical_calculations",
+            "report_numerical_calculations_are_append_only",
+        ),
+        (
+            "report_numerical_calculations",
+            "report_numerical_calculations_reject_truncate",
+        ),
+        (
+            "report_citation_validations",
+            "report_citation_validations_are_append_only",
+        ),
+        (
+            "report_citation_validations",
+            "report_citation_validations_reject_truncate",
+        ),
+        (
+            "report_citation_dependencies",
+            "report_citation_dependencies_are_append_only",
+        ),
+        (
+            "report_citation_dependencies",
+            "report_citation_dependencies_reject_truncate",
+        ),
+        ("report_repair_tasks", "report_repair_tasks_are_append_only"),
+        ("report_repair_tasks", "report_repair_tasks_reject_truncate"),
+        ("report_repair_assessments", "report_repair_assessments_are_append_only"),
+        ("report_repair_assessments", "report_repair_assessments_reject_truncate"),
+        ("report_repair_revalidations", "report_repair_revalidations_are_append_only"),
+        ("report_repair_revalidations", "report_repair_revalidations_reject_truncate"),
+        (
+            "report_repair_retrieval_expansions",
+            "report_repair_retrieval_expansions_are_append_only",
+        ),
+        (
+            "report_repair_retrieval_expansions",
+            "report_repair_retrieval_expansions_reject_truncate",
+        ),
+        (
+            "report_lineage_validations",
+            "report_lineage_validations_are_append_only",
+        ),
+        (
+            "report_lineage_validations",
+            "report_lineage_validations_reject_truncate",
+        ),
+        (
+            "report_lineage_sentences",
+            "report_lineage_sentences_are_append_only",
+        ),
+        (
+            "report_lineage_sentences",
+            "report_lineage_sentences_reject_truncate",
+        ),
+    }
+    assert expected <= {(str(row[0]), str(row[1])) for row in rows}
+
+
+def test_exact_replay_returns_typed_stored_result_with_workspace_isolation(
+    postgres_database: PostgresDatabase,
+) -> None:
+    context = _context()
+    snapshot = _retrieval_snapshot(context=context)
+    result = snapshot.result
+    repository = RetrievalResearchRepository(postgres_database)
+    repository.save_run(context=context, snapshot=snapshot)
+
+    assert repository.replay_exact(context=context, run_id=result.run_id) == result
+
+    other_workspace = context.model_copy(update={"workspace_id": uuid4()})
+    assert repository.replay_exact(context=other_workspace, run_id=result.run_id) is None
+
+
+def test_citation_validation_is_replayable_append_only_and_workspace_isolated(
+    postgres_database: PostgresDatabase,
+) -> None:
+    context = _context()
+    snapshot, source = _citation_snapshot(context=context)
+    packet = snapshot.result
+    assert isinstance(packet, EvidencePacket)
+    item = packet.items[0]
+    repository = RetrievalResearchRepository(postgres_database)
+    repository.save_run(context=context, snapshot=snapshot)
+    statement = item.text_preview
+    finding_id = "finding:" + ("1" * 64)
+    assertion_id = research_assertion_id(
+        run_id=packet.run_id,
+        finding_id=finding_id,
+        statement=statement,
+        supporting_chunk_ids=(item.chunk_id,),
+    )
+    assertion = ResearchAssertion(
+        assertion_id=assertion_id,
+        run_id=packet.run_id,
+        finding_id=finding_id,
+        statement=statement,
+        subject_ids=snapshot.query.subject_ids,
+        supporting_chunk_ids=(item.chunk_id,),
+        confidence=0.9,
+    )
+    citation = CitationBinding(
+        citation_id=citation_binding_id(
+            assertion_id=assertion_id,
+            chunk_id=item.chunk_id,
+            role=CitationRole.DIRECT_SUPPORT,
+            excerpt_hash=item.excerpt_hash,
+        ),
+        assertion_id=assertion_id,
+        chunk_id=item.chunk_id,
+        role=CitationRole.DIRECT_SUPPORT,
+        excerpt_hash=item.excerpt_hash,
+        locator=f"chunk:{item.chunk_id}:fusion_rank:{item.fusion_rank}",
+    )
+    report = ReportGate().draft(
+        context=context,
+        run_id=packet.run_id,
+        title="Citation report",
+        assertions=(assertion,),
+        citations=(citation,),
+        prose=statement,
+        now=packet.recorded_at,
+    )
+    repository.save_report(context=context, report=report)
+    validation = CitationDependencyValidator().validate(
+        report=report,
+        snapshot=snapshot,
+        sources=(source,),
+        validated_at=packet.recorded_at,
+    )
+
+    repository.save_citation_validation(context=context, validation=validation)
+    repository.save_citation_validation(context=context, validation=validation)
+
+    assert (
+        repository.get_citation_validation(context=context, report_id=report.report_id)
+        == validation
+    )
+    other_workspace = context.model_copy(update={"workspace_id": uuid4()})
+    assert (
+        repository.get_citation_validation(
+            context=other_workspace,
+            report_id=report.report_id,
+        )
+        is None
+    )
+    with pytest.raises(CitationValidationIntegrityError, match="not stored"):
+        repository.save_citation_validation(
+            context=other_workspace,
+            validation=validation,
+        )
+    conflicting = validation.model_copy(
+        update={"validated_at": validation.validated_at + timedelta(seconds=1)}
+    )
+    with pytest.raises(CitationValidationConflictError, match="different immutable"):
+        repository.save_citation_validation(context=context, validation=conflicting)
+
+
+def test_report_repair_artifacts_are_append_only_replayable_and_workspace_isolated(
+    postgres_database: PostgresDatabase,
+) -> None:
+    context = _context()
+    snapshot, _ = _citation_snapshot(context=context)
+    packet = snapshot.result
+    assert isinstance(packet, EvidencePacket)
+    item = packet.items[0]
+    repository = RetrievalResearchRepository(postgres_database)
+    repository.save_run(context=context, snapshot=snapshot)
+    assertion_id = research_assertion_id(
+        run_id=packet.run_id,
+        finding_id="finding:" + ("6" * 64),
+        statement=item.text_preview,
+        supporting_chunk_ids=(item.chunk_id,),
+    )
+    assertion = ResearchAssertion(
+        assertion_id=assertion_id,
+        run_id=packet.run_id,
+        finding_id="finding:" + ("6" * 64),
+        statement=item.text_preview,
+        supporting_chunk_ids=(item.chunk_id,),
+        confidence=0.9,
+    )
+    citation = CitationBinding(
+        citation_id=citation_binding_id(
+            assertion_id=assertion_id,
+            chunk_id=item.chunk_id,
+            role=CitationRole.DIRECT_SUPPORT,
+            excerpt_hash=item.excerpt_hash,
+        ),
+        assertion_id=assertion_id,
+        chunk_id=item.chunk_id,
+        role=CitationRole.DIRECT_SUPPORT,
+        excerpt_hash=item.excerpt_hash,
+        locator=f"chunk:{item.chunk_id}:fusion_rank:{item.fusion_rank}",
+    )
+    report = ReportGate().draft(
+        context=context,
+        run_id=packet.run_id,
+        title="Repair persistence report",
+        assertions=(assertion,),
+        citations=(citation,),
+        prose=item.text_preview,
+        now=packet.recorded_at,
+    )
+    repository.save_report(context=context, report=report)
+    repository.save_report(context=context, report=report)
+    changed_section = report.sections[0].model_copy(
+        update={"prose": report.sections[0].prose + " Corrected."}
+    )
+    conflicting_report = ReportDraft.model_validate(
+        report.model_copy(update={"sections": (changed_section,)}).model_dump(mode="python")
+    )
+    with pytest.raises(ReportDraftConflictError, match="different immutable"):
+        repository.save_report(context=context, report=conflicting_report)
+    with pytest.raises(ReportDraftIntegrityError, match="command context"):
+        repository.save_report(
+            context=context.model_copy(update={"workspace_id": uuid4()}),
+            report=report,
+        )
+    task = create_report_repair_task(
+        report=report,
+        round_number=1,
+        failure_kind=ReportRepairFailureKind.MISSING_CITATION,
+        affected_section_ids=(report.sections[0].section_id,),
+        numerical_bindings=(),
+        deterministic_failure_codes=("unsupported_claim",),
+        created_at=packet.recorded_at,
+    )
+
+    repository.save_repair_task(context=context, task=task)
+    repository.save_repair_task(context=context, task=task)
+    assert repository.get_repair_task(context=context, task_id=task.task_id) == task
+
+    expanded_snapshot, _ = _citation_snapshot(context=context)
+    expanded_query = expanded_snapshot.query.model_copy(
+        update={"text": "Find exact primary support for the cited statement"}
+    )
+    expanded_plan = expanded_snapshot.plan.model_copy(
+        update={
+            "query_id": expanded_query.query_id,
+            "steps": tuple(
+                step.model_copy(update={"query_text": expanded_query.text})
+                for step in expanded_snapshot.plan.steps
+            ),
+        }
+    )
+    expanded_plan = expanded_plan.model_copy(
+        update={
+            "plan_hash": retrieval_plan_hash(
+                query_id=expanded_plan.query_id,
+                query_family=expanded_plan.query_family,
+                steps=expanded_plan.steps,
+            )
+        }
+    )
+    expanded_result = expanded_snapshot.result.model_copy(
+        update={
+            "run_id": retrieval_run_id(
+                query_id=expanded_query.query_id,
+                plan_hash=expanded_plan.plan_hash,
+                cutoff_hash=expanded_snapshot.result.cutoff.manifest_hash,
+            ),
+            "plan_hash": expanded_plan.plan_hash,
+        }
+    )
+    expanded_result = expanded_result.model_copy(
+        update={
+            "packet_id": evidence_packet_id(
+                run_id=expanded_result.run_id,
+                plan_hash=expanded_result.plan_hash,
+                cutoff_hash=expanded_result.cutoff.manifest_hash,
+                items=expanded_result.items,
+            )
+        }
+    )
+    expanded_replay = expanded_snapshot.replay.model_copy(
+        update={
+            "run_id": expanded_result.run_id,
+            "query_hash": research_query_hash(expanded_query),
+            "plan_hash": expanded_plan.plan_hash,
+            "packet_id": expanded_result.packet_id,
+        }
+    )
+    expanded_snapshot = RetrievalExecutionSnapshot(
+        query=expanded_query,
+        plan=expanded_plan,
+        replay=expanded_replay,
+        candidate_batches=expanded_snapshot.candidate_batches,
+        unavailable_planes=expanded_snapshot.unavailable_planes,
+        result=expanded_result,
+        snapshot_hash=retrieval_snapshot_hash(
+            query=expanded_query,
+            plan=expanded_plan,
+            replay=expanded_replay,
+            candidate_batches=expanded_snapshot.candidate_batches,
+            unavailable_planes=expanded_snapshot.unavailable_planes,
+            result=expanded_result,
+        ),
+    )
+    repository.save_run(context=context, snapshot=expanded_snapshot)
+    expansion = create_report_repair_retrieval_expansion(
+        task=task,
+        original_report=report,
+        original_snapshot=snapshot,
+        expanded_snapshot=expanded_snapshot,
+        created_at=packet.recorded_at,
+    )
+    repository.save_repair_retrieval_expansion(context=context, expansion=expansion)
+    repository.save_repair_retrieval_expansion(context=context, expansion=expansion)
+    assert repository.list_repair_retrieval_expansions_for_task(
+        context=context,
+        task_id=task.task_id,
+    ) == (expansion,)
+
+    candidate = ReportDraft.model_validate(
+        report.model_copy(
+            update={
+                "report_id": report_draft_id(
+                    run_id=expanded_snapshot.result.run_id,
+                    title=report.title,
+                    version=2,
+                    assertions=report.assertions,
+                    citations=report.citations,
+                ),
+                "run_id": expanded_snapshot.result.run_id,
+                "sections": (report.sections[0].model_copy(update={"title": "Repaired findings"}),),
+                "version": 2,
+            }
+        )
+    )
+    repository.save_report(context=context, report=candidate)
+    assessment = assess_report_repair_candidate(
+        task=task,
+        original=report,
+        candidate=candidate,
+        original_numerical_bindings=(),
+        candidate_numerical_bindings=(),
+        authorized_candidate_run_id=expanded_snapshot.result.run_id,
+        evaluated_at=packet.recorded_at,
+    )
+    repository.save_repair_assessment(context=context, assessment=assessment)
+    repository.save_repair_assessment(context=context, assessment=assessment)
+    assert (
+        repository.get_repair_assessment(
+            context=context,
+            assessment_id=assessment.assessment_id,
+        )
+        == assessment
+    )
+
+    first_failed = record_report_repair_revalidation(
+        task=task,
+        assessment=assessment,
+        numerical_validation_id=None,
+        citation_validation_id=None,
+        lineage_validation_id=None,
+        deterministic_failure_codes=("unsupported_claim",),
+        evaluated_at=packet.recorded_at,
+    )
+    repository.save_repair_revalidation(context=context, revalidation=first_failed)
+    repository.save_repair_revalidation(context=context, revalidation=first_failed)
+    assert (
+        repository.get_repair_revalidation(
+            context=context,
+            revalidation_id=first_failed.revalidation_id,
+        )
+        == first_failed
+    )
+    second_task = create_report_repair_task(
+        report=candidate,
+        round_number=2,
+        failure_kind=ReportRepairFailureKind.UNSUPPORTED_CLAIM,
+        affected_section_ids=(candidate.sections[0].section_id,),
+        numerical_bindings=(),
+        deterministic_failure_codes=("unsupported_claim",),
+        created_at=packet.recorded_at,
+        prior_revalidation=first_failed,
+    )
+    repository.save_repair_task(context=context, task=second_task)
+    assert repository.get_repair_task(context=context, task_id=second_task.task_id) == second_task
+    assert repository.list_report_versions(context=context, run_id=report.run_id) == (
+        report,
+        candidate,
+    )
+    assert repository.list_repair_tasks_for_run(context=context, run_id=report.run_id) == (
+        task,
+        second_task,
+    )
+    assert (
+        repository.get_repair_assessment_for_task(
+            context=context,
+            task_id=task.task_id,
+        )
+        == assessment
+    )
+    assert (
+        repository.get_repair_revalidation_for_task(
+            context=context,
+            task_id=task.task_id,
+        )
+        == first_failed
+    )
+    assert (
+        repository.get_repair_assessment_for_task(
+            context=context,
+            task_id=second_task.task_id,
+        )
+        is None
+    )
+
+    other_workspace = context.model_copy(update={"workspace_id": uuid4()})
+    assert repository.get_repair_task(context=other_workspace, task_id=task.task_id) is None
+    assert (
+        repository.get_repair_revalidation(
+            context=other_workspace,
+            revalidation_id=first_failed.revalidation_id,
+        )
+        is None
+    )
+    with pytest.raises(ReportRepairIntegrityError, match="not stored"):
+        repository.save_repair_task(context=other_workspace, task=task)
+    conflicting = assessment.model_copy(
+        update={"evaluated_at": assessment.evaluated_at + timedelta(seconds=1)}
+    )
+    with pytest.raises(ReportRepairConflictError, match="different immutable"):
+        repository.save_repair_assessment(context=context, assessment=conflicting)
+    conflicting_revalidation = first_failed.model_copy(
+        update={"evaluated_at": first_failed.evaluated_at + timedelta(seconds=1)}
+    )
+    with pytest.raises(ReportRepairConflictError, match="different immutable"):
+        repository.save_repair_revalidation(
+            context=context,
+            revalidation=conflicting_revalidation,
+        )
+
+
+def test_numerical_validation_is_atomic_replayable_and_workspace_isolated(
+    postgres_database: PostgresDatabase,
+) -> None:
+    context = _context()
+    snapshot = _retrieval_snapshot(context=context)
+    repository = RetrievalResearchRepository(postgres_database)
+    repository.save_run(context=context, snapshot=snapshot)
+
+    statement = "Treasury increased 25% at the frozen cutoff."
+    chunk_id = "chunk:" + ("3" * 64)
+    finding_id = "finding:" + ("4" * 64)
+    assertion_id = research_assertion_id(
+        run_id=snapshot.result.run_id,
+        finding_id=finding_id,
+        statement=statement,
+        supporting_chunk_ids=(chunk_id,),
+    )
+    assertion = ResearchAssertion(
+        assertion_id=assertion_id,
+        run_id=snapshot.result.run_id,
+        finding_id=finding_id,
+        statement=statement,
+        supporting_chunk_ids=(chunk_id,),
+        confidence=0.9,
+    )
+    excerpt_hash = "5" * 64
+    citation = CitationBinding(
+        citation_id=citation_binding_id(
+            assertion_id=assertion_id,
+            chunk_id=chunk_id,
+            role=CitationRole.DIRECT_SUPPORT,
+            excerpt_hash=excerpt_hash,
+        ),
+        assertion_id=assertion_id,
+        chunk_id=chunk_id,
+        role=CitationRole.DIRECT_SUPPORT,
+        excerpt_hash=excerpt_hash,
+        locator="page:1",
+    )
+    report = ReportGate().draft(
+        context=context,
+        run_id=snapshot.result.run_id,
+        title="Numerical report",
+        assertions=(assertion,),
+        citations=(citation,),
+        prose=statement,
+        now=snapshot.result.recorded_at,
+    )
+    repository.save_report(context=context, report=report)
+
+    def calculation_input(*, source_ref: str, value: str) -> CalculationInput:
+        input_id = calculation_input_id(
+            source_ref=source_ref,
+            source_hash=excerpt_hash,
+            value=value,
+            unit="usd",
+            observed_at=snapshot.result.recorded_at,
+        )
+        return CalculationInput(
+            input_id=input_id,
+            source_ref=source_ref,
+            source_hash=excerpt_hash,
+            value=value,
+            unit="usd",
+            observed_at=snapshot.result.recorded_at,
+        )
+
+    calculator = DeterministicCalculator(qualification_hash="6" * 64)
+    calculation = calculator.execute(
+        operation=CalculationOperation.PERCENT_CHANGE,
+        inputs=(
+            calculation_input(source_ref="observation:previous", value="80"),
+            calculation_input(source_ref="observation:current", value="100"),
+        ),
+        as_of=snapshot.result.recorded_at,
+        recorded_at=snapshot.result.recorded_at,
+    )
+    start = statement.index("25%")
+    binding = ReportNumberBinding(
+        binding_id=report_number_binding_id(
+            section_id="findings",
+            character_start=start,
+            character_end=start + 3,
+            display_text="25%",
+            value="25",
+            unit="percent",
+            source=ReportNumberSource.CALCULATION,
+            source_id=calculation.calculation_id,
+        ),
+        section_id="findings",
+        character_start=start,
+        character_end=start + 3,
+        display_text="25%",
+        value="25",
+        unit="percent",
+        source=ReportNumberSource.CALCULATION,
+        source_id=calculation.calculation_id,
+    )
+    validation = ReportNumericalValidator(calculator=calculator).validate(
+        report=report,
+        bindings=(binding,),
+        calculations=(calculation,),
+        validated_at=snapshot.result.recorded_at,
+    )
+
+    repository.save_numerical_validation(
+        context=context,
+        validation=validation,
+        calculations=(calculation,),
+    )
+    lineage = ReportLineageValidator().validate(
+        report=report,
+        numerical=validation,
+        bindings=bind_exact_assertion_sentences(report=report, numerical=validation),
+        validated_at=snapshot.result.recorded_at,
+    )
+    repository.save_lineage_validation(context=context, validation=lineage)
+    repository.save_lineage_validation(context=context, validation=lineage)
+
+    workflow_id = uuid4()
+    workflow_checkpoint = WorkflowCheckpoint(
+        workflow_id=workflow_id,
+        query_id=snapshot.result.query_id,
+        step=WorkflowStep.NUMERICALLY_VALIDATED,
+        run_id=snapshot.result.run_id,
+        report_id=report.report_id,
+        numerical_validation_id=validation.validation_id,
+        updated_at=snapshot.result.recorded_at,
+    )
+    workflow_store = PostgresWorkflowStore(
+        repository=WorkflowRepository(postgres_database),
+        context=context,
+    )
+    workflow_store.save(
+        WorkflowAttempt(
+            checkpoint=workflow_checkpoint,
+            title=report.title,
+            report=report,
+            numerical_validation=validation,
+        )
+    )
+    loaded_workflow = workflow_store.get(workflow_id)
+    assert loaded_workflow is not None
+    assert loaded_workflow.checkpoint == workflow_checkpoint
+    assert loaded_workflow.numerical_validation == validation
+    assert loaded_workflow.lineage_validation is None
+    repository.save_numerical_validation(
+        context=context,
+        validation=validation,
+        calculations=(calculation,),
+    )
+
+    assert repository.get_numerical_validation(context=context, report_id=report.report_id) == (
+        validation,
+        (calculation,),
+    )
+    assert repository.get_lineage_validation(context=context, report_id=report.report_id) == lineage
+    other_workspace = context.model_copy(update={"workspace_id": uuid4()})
+    assert (
+        repository.get_numerical_validation(
+            context=other_workspace,
+            report_id=report.report_id,
+        )
+        is None
+    )
+    assert (
+        repository.get_lineage_validation(
+            context=other_workspace,
+            report_id=report.report_id,
+        )
+        is None
+    )
+    with pytest.raises(NumericalValidationIntegrityError, match="not stored"):
+        repository.save_numerical_validation(
+            context=other_workspace,
+            validation=validation,
+            calculations=(calculation,),
+        )
+    with pytest.raises(LineageValidationIntegrityError, match="not stored"):
+        repository.save_lineage_validation(
+            context=other_workspace,
+            validation=lineage,
+        )
+    conflicting_lineage = lineage.model_copy(
+        update={"validated_at": lineage.validated_at + timedelta(seconds=1)}
+    )
+    with pytest.raises(LineageValidationConflictError, match="different immutable"):
+        repository.save_lineage_validation(
+            context=context,
+            validation=conflicting_lineage,
+        )
+
+    cited_binding = binding.model_copy(
+        update={
+            "source": ReportNumberSource.CITATION,
+            "source_id": citation.citation_id,
+            "binding_id": report_number_binding_id(
+                section_id="findings",
+                character_start=start,
+                character_end=start + 3,
+                display_text="25%",
+                value="25",
+                unit="percent",
+                source=ReportNumberSource.CITATION,
+                source_id=citation.citation_id,
+            ),
+        }
+    )
+    conflicting = ReportNumericalValidator(calculator=calculator).validate(
+        report=report,
+        bindings=(cited_binding,),
+        calculations=(),
+        validated_at=snapshot.result.recorded_at,
+    )
+    with pytest.raises(NumericalValidationConflictError, match="different immutable"):
+        repository.save_numerical_validation(
+            context=context,
+            validation=conflicting,
+            calculations=(),
+        )
+
+
+def test_exact_replay_rejects_invalid_legacy_payload(
+    postgres_database: PostgresDatabase,
+) -> None:
+    context = _context()
+    run_id = "retrievalrun:" + ("8" * 64)
+    with postgres_database.connect() as connection:
+        connection.execute(
+            """
+            INSERT INTO atlas_research.research_runs (
+                tenant_id, workspace_id, run_id, query_id, outcome,
+                plan_hash, cutoff_hash, payload, recorded_at
+            ) VALUES (%s, %s, %s, %s, 'abstain', %s, %s, %s, %s)
+            """,
+            (
+                context.tenant_id,
+                context.workspace_id,
+                run_id,
+                uuid4(),
+                "9" * 64,
+                "a" * 64,
+                Jsonb({"outcome": "abstain", "run_id": "retrievalrun:" + ("0" * 64)}),
+                datetime(2026, 8, 3, 12, 0, tzinfo=UTC),
+            ),
+        )
+        connection.commit()
+
+    with pytest.raises(RetrievalRunIntegrityError, match="invalid"):
+        RetrievalResearchRepository(postgres_database).replay_exact(
+            context=context,
+            run_id=run_id,
+        )
+
+
+def test_exact_replay_rejects_relational_metadata_mismatch(
+    postgres_database: PostgresDatabase,
+) -> None:
+    context = _context()
+    result = _retrieval_abstention(query_id=uuid4())
+    with postgres_database.connect() as connection:
+        connection.execute(
+            """
+            INSERT INTO atlas_research.research_runs (
+                tenant_id, workspace_id, run_id, query_id, outcome,
+                plan_hash, cutoff_hash, payload, recorded_at
+            ) VALUES (%s, %s, %s, %s, 'abstain', %s, %s, %s, %s)
+            """,
+            (
+                context.tenant_id,
+                context.workspace_id,
+                result.run_id,
+                result.query_id,
+                "0" * 64,
+                result.cutoff.manifest_hash,
+                Jsonb(result.model_dump(mode="json")),
+                result.recorded_at,
+            ),
+        )
+        connection.commit()
+
+    with pytest.raises(RetrievalRunIntegrityError, match="metadata mismatch"):
+        RetrievalResearchRepository(postgres_database).replay_exact(
+            context=context,
+            run_id=result.run_id,
+        )
+
+
+def test_retrieval_run_save_is_idempotent_but_rejects_divergent_payload(
+    postgres_database: PostgresDatabase,
+) -> None:
+    context = _context()
+    snapshot = _retrieval_snapshot(context=context)
+    repository = RetrievalResearchRepository(postgres_database)
+
+    repository.save_run(context=context, snapshot=snapshot)
+    repository.save_run(context=context, snapshot=snapshot)
+
+    divergent_result = snapshot.result.model_copy(update={"reason": "different abstention reason"})
+    divergent_hash = retrieval_snapshot_hash(
+        query=snapshot.query,
+        plan=snapshot.plan,
+        replay=snapshot.replay,
+        candidate_batches=snapshot.candidate_batches,
+        unavailable_planes=snapshot.unavailable_planes,
+        result=divergent_result,
+    )
+    divergent = RetrievalExecutionSnapshot(
+        query=snapshot.query,
+        plan=snapshot.plan,
+        replay=snapshot.replay,
+        candidate_batches=snapshot.candidate_batches,
+        unavailable_planes=snapshot.unavailable_planes,
+        result=divergent_result,
+        snapshot_hash=divergent_hash,
+    )
+    with pytest.raises(RetrievalRunConflictError, match="different immutable snapshot"):
+        repository.save_run(context=context, snapshot=divergent)
 
 
 def test_review_decision_is_idempotent_and_conflicting_intent_is_rejected(

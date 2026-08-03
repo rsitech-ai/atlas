@@ -10,9 +10,16 @@ enum ResearchAccessibility {
     static let start = "research.workflow.start"
     static let status = "research.workflow.status"
     static let report = "research.report.detail"
+    static let reportVersions = "research.report.versions"
+    static let repairHistory = "research.report.repair-history"
+    static let repairEditor = "research.report.repair-editor"
+    static let repairQuery = "research.report.repair-query"
+    static let repairExpand = "research.report.repair-expand"
+    static let repairSubmit = "research.report.repair-submit"
     static let rationale = "research.report.rationale"
     static let approve = "research.report.approve"
     static let reject = "research.report.reject"
+    static let markUnresolved = "research.report.mark-unresolved"
 }
 
 enum ResearchCanvasCopy {
@@ -36,6 +43,9 @@ enum ResearchCanvasCopy {
         }
         if detail.checkpoint.step == .awaitingHuman {
             return "Awaiting analyst review"
+        }
+        if detail.checkpoint.step == .repairReviewRequired {
+            return "Second repair failed; disposition required"
         }
         if detail.abstention != nil {
             return "Research abstained"
@@ -202,6 +212,8 @@ struct ResearchCanvasView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
                         reportSummary(detail)
+                        reportHistory(detail)
+                        scopedRepairEditor(detail)
                         workflowIssues(detail)
                         reportAssertions(detail)
                         citationInspector
@@ -419,6 +431,204 @@ struct ResearchCanvasView: View {
     }
 
     @ViewBuilder
+    private func reportHistory(_ detail: ResearchWorkflowDetail) -> some View {
+        if !detail.reportVersions.isEmpty {
+            GroupBox("Report Versions") {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(detail.reportVersions) { version in
+                        DisclosureGroup {
+                            VStack(alignment: .leading, spacing: 10) {
+                                ForEach(version.sections) { section in
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(section.title)
+                                            .font(.caption.weight(.semibold))
+                                        Text(section.prose)
+                                            .textSelection(.enabled)
+                                    }
+                                }
+                            }
+                            .padding(.top, 6)
+                        } label: {
+                            HStack {
+                                Text("Version \(version.version)")
+                                Spacer()
+                                if version.reportID == detail.report?.reportID {
+                                    Text("Workflow")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier(ResearchAccessibility.reportVersions)
+            }
+        }
+        if !detail.repairCycles.isEmpty {
+            GroupBox("Repair History") {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(detail.repairCycles) { cycle in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Label(
+                                "Round \(cycle.task.roundNumber) · \(cycle.task.failureKind.replacingOccurrences(of: "_", with: " ").capitalized)",
+                                systemImage: cycle.revalidation?.outcome == .passed
+                                    ? "checkmark.shield"
+                                    : "exclamationmark.arrow.triangle.2.circlepath"
+                            )
+                            if let revalidation = cycle.revalidation {
+                                Text(revalidation.nextAction.displayName)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            } else if cycle.assessment != nil {
+                                Text("Candidate awaits complete deterministic revalidation.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            } else {
+                                Text("Repair task awaits a candidate report version.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            ForEach(cycle.retrievalExpansions) { expansion in
+                                Label(
+                                    "\(expansion.strategy.displayName) · \(expansion.outcome.displayName)",
+                                    systemImage: expansion.outcome == .packet
+                                        ? "checkmark.circle"
+                                        : "minus.circle"
+                                )
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier(ResearchAccessibility.repairHistory)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func scopedRepairEditor(_ detail: ResearchWorkflowDetail) -> some View {
+        if let cycle = store.pendingRepairCycle, !store.repairSections.isEmpty {
+            GroupBox("Scoped Repair") {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(
+                        "Only the affected sections below can change. RSI Atlas preserves frozen sections, assertion and citation bindings, and authoritative calculation scope on the server."
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                    ForEach(store.repairSections) { section in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(
+                                section.sectionID.replacingOccurrences(of: "_", with: " ")
+                                    .capitalized
+                            )
+                            .font(.caption.weight(.semibold))
+                            if store.repairRequiresRetrieval {
+                                Text(section.title)
+                                    .font(.headline)
+                                Text(section.prose)
+                                    .textSelection(.enabled)
+                                Text(
+                                    "This section will be regenerated from the authorized evidence packet; its current text is shown for comparison."
+                                )
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            } else {
+                                TextField(
+                                    "Section title",
+                                    text: Binding(
+                                        get: {
+                                            store.repairTitles[section.sectionID] ?? section.title
+                                        },
+                                        set: {
+                                            store.updateRepairTitle(
+                                                sectionID: section.sectionID,
+                                                value: $0
+                                            )
+                                        }
+                                    )
+                                )
+                                .accessibilityIdentifier(
+                                    "research.report.repair-title.\(section.sectionID)"
+                                )
+                                TextEditor(
+                                    text: Binding(
+                                        get: {
+                                            store.repairProse[section.sectionID] ?? section.prose
+                                        },
+                                        set: {
+                                            store.updateRepairProse(
+                                                sectionID: section.sectionID,
+                                                value: $0
+                                            )
+                                        }
+                                    )
+                                )
+                                .frame(minHeight: 100)
+                                .accessibilityIdentifier(
+                                    "research.report.repair-prose.\(section.sectionID)"
+                                )
+                            }
+                        }
+                    }
+
+                    if store.repairRequiresRetrieval {
+                        Divider()
+                        if let expansion = store.repairPacketExpansion {
+                            Label(
+                                "Frozen evidence packet ready via \(expansion.strategy.displayName.lowercased()).",
+                                systemImage: "checkmark.shield"
+                            )
+                            .font(.caption)
+                        } else {
+                            TextField(
+                                "Targeted evidence query",
+                                text: Binding(
+                                    get: { store.repairQueryText },
+                                    set: { store.updateRepairQueryText($0) }
+                                ),
+                                axis: .vertical
+                            )
+                            .lineLimit(2...4)
+                            .accessibilityIdentifier(ResearchAccessibility.repairQuery)
+                            Button("Run Evidence Search") {
+                                Task { await store.expandRepairEvidence() }
+                            }
+                            .disabled(!store.canExpandRepairEvidence)
+                            .accessibilityIdentifier(ResearchAccessibility.repairExpand)
+                            if !cycle.retrievalExpansions.isEmpty {
+                                Text(
+                                    "\(cycle.retrievalExpansions.count) of 4 evidence query variants used. Abstentions do not authorize submission."
+                                )
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+
+                    Button(store.repairRequiresRetrieval ? "Regenerate & Submit" : "Submit Repair") {
+                        Task { await store.submitRepair() }
+                    }
+                    .disabled(!store.canSubmitRepair)
+                    .accessibilityIdentifier(ResearchAccessibility.repairSubmit)
+                    Text(
+                        store.repairRequiresRetrieval
+                            ? "Regeneration replaces only the affected sections and their assertion/citation lineage from the exact frozen packet. Frozen sections remain unchanged, then every validator reruns before review."
+                            : "Submission creates a new immutable report version and reruns numerical, citation, and sentence-lineage validation before review."
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier(ResearchAccessibility.repairEditor)
+            }
+        }
+    }
+
+    @ViewBuilder
     private func workflowIssues(_ detail: ResearchWorkflowDetail) -> some View {
         if !detail.issues.isEmpty {
             GroupBox("Citation Issues") {
@@ -454,9 +664,11 @@ struct ResearchCanvasView: View {
                             )
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                            ForEach(detail.citations.filter {
+                            ForEach(
+                                detail.citations.filter {
                                 $0.assertionID == assertion.assertionID
-                            }) { citation in
+                                }
+                            ) { citation in
                                 Button {
                                     store.selectCitation(citation)
                                 } label: {
@@ -539,9 +751,41 @@ struct ResearchCanvasView: View {
                         .disabled(!store.canDecide)
                         .accessibilityIdentifier(ResearchAccessibility.reject)
                     }
-                    Text("Approval requires complete citation lineage. Rejection remains available when evidence is unresolved.")
+                    Text(
+                        "Approval requires complete citation lineage. Rejection remains available when evidence is unresolved."
+                    )
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        } else if detail.checkpoint.step == .repairReviewRequired {
+            GroupBox("Failed Repair Review") {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(
+                        "The second bounded repair still failed deterministic validation. This candidate cannot be approved."
+                    )
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                    TextField(
+                        "Required disposition rationale",
+                        text: Binding(
+                            get: { store.rationale },
+                            set: { store.updateRationale($0) }
+                        ),
+                        axis: .vertical
+                    )
+                    .lineLimit(2 ... 5)
+                    .accessibilityIdentifier(ResearchAccessibility.rationale)
+
+                    HStack {
+                        Button("Mark Unresolved", role: .destructive) {
+                            Task { await store.decide(.markUnresolved) }
+                        }
+                        .disabled(!store.canDecide)
+                        .accessibilityIdentifier(ResearchAccessibility.markUnresolved)
+
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -550,9 +794,11 @@ struct ResearchCanvasView: View {
 
     private func evidenceRow(_ document: ResearchEvidenceOption) -> some View {
         HStack(spacing: 8) {
-            Image(systemName: store.selectedDocument?.id == document.id
+            Image(
+                systemName: store.selectedDocument?.id == document.id
                 ? "checkmark.circle.fill"
-                : "doc.text")
+                    : "doc.text"
+            )
                 .foregroundStyle(
                     store.selectedDocument?.id == document.id
                         ? Color.accentColor
@@ -572,9 +818,11 @@ struct ResearchCanvasView: View {
 
     private func chunkSetRow(_ chunkSet: ResearchChunkSetOption) -> some View {
         HStack(spacing: 8) {
-            Image(systemName: store.selectedChunkSet?.id == chunkSet.id
+            Image(
+                systemName: store.selectedChunkSet?.id == chunkSet.id
                 ? "checkmark.circle.fill"
-                : "square.stack.3d.up")
+                    : "square.stack.3d.up"
+            )
                 .foregroundStyle(
                     store.selectedChunkSet?.id == chunkSet.id
                         ? Color.accentColor
@@ -602,7 +850,7 @@ struct ResearchCanvasView: View {
         switch store.phase {
         case .completed:
             "checkmark.seal.fill"
-        case .awaitingReview, .interrupted:
+        case .awaitingReview, .repairReviewRequired, .interrupted:
             "person.crop.circle.badge.questionmark"
         case .abstained:
             "minus.circle.fill"
@@ -623,45 +871,79 @@ struct ResearchCanvasView: View {
     }
 }
 
-private extension ResearchWorkflowStep {
-    static let visibleStages: [ResearchWorkflowStep] = [
-        .planned, .retrieved, .specialistDone, .drafted, .awaitingHuman, .completed,
+extension ResearchWorkflowStep {
+    fileprivate static let visibleStages: [ResearchWorkflowStep] = [
+        .planned, .retrieved, .specialistDone, .drafted, .numericallyValidated,
+        .citationsValidated, .lineageValidated, .awaitingHuman, .completed,
     ]
 
-    var displayName: String {
+    fileprivate var displayName: String {
         switch self {
         case .planned: "Plan"
         case .retrieved: "Evidence"
         case .specialistDone: "Finding"
         case .drafted: "Report"
+        case .numericallyValidated: "Validate"
+        case .citationsValidated: "Sources"
+        case .lineageValidated: "Support"
         case .awaitingHuman: "Review"
+        case .repairReviewRequired: "Resolve"
         case .completed: "Done"
         case .aborted: "Stopped"
         }
     }
 
-    func hasReached(_ other: ResearchWorkflowStep) -> Bool {
-        guard let current = Self.visibleStages.firstIndex(of: self),
+    fileprivate func hasReached(_ other: ResearchWorkflowStep) -> Bool {
+        let normalizedCurrent = self == .repairReviewRequired ? .awaitingHuman : self
+        guard let current = Self.visibleStages.firstIndex(of: normalizedCurrent),
               let candidate = Self.visibleStages.firstIndex(of: other)
         else { return self == other }
         return candidate <= current
     }
 }
 
-private extension ResearchCoverageStatus {
-    var displayName: String {
+extension ResearchCoverageStatus {
+    fileprivate var displayName: String {
         rawValue.replacingOccurrences(of: "_", with: " ").capitalized
     }
 }
 
-private extension ResearchFindingCompletionStatus {
-    var displayName: String {
+extension ResearchFindingCompletionStatus {
+    fileprivate var displayName: String {
         rawValue.replacingOccurrences(of: "_", with: " ").capitalized
     }
 }
 
-private extension ResearchReviewAction {
-    var displayName: String {
-        rawValue.capitalized
+extension ResearchReviewAction {
+    fileprivate var displayName: String {
+        rawValue.replacingOccurrences(of: "_", with: " ").capitalized
+    }
+}
+
+extension ResearchRepairNextAction {
+    fileprivate var displayName: String {
+        switch self {
+        case .startSecondRepair:
+            "The first repair failed. One final automatic repair is allowed."
+        case .reviewRepairedReport:
+            "The repaired report passed revalidation and requires analyst review."
+        case .reviewRepeatedFailure:
+            "The second repair failed. Analyst review is required."
+        }
+    }
+}
+
+extension ResearchRepairRetrievalStrategy {
+    fileprivate var displayName: String {
+        rawValue.replacingOccurrences(of: "_", with: " ").capitalized
+    }
+}
+
+extension ResearchRetrievalOutcome {
+    fileprivate var displayName: String {
+        switch self {
+        case .packet: "Evidence packet"
+        case .abstain: "Abstained"
+        }
     }
 }
