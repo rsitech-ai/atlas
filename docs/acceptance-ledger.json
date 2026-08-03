@@ -872,11 +872,11 @@
         "docs/verification/2026-08-03-citation-judge-shadow-audit.md"
       ],
       "automated_evidence": [
-        "A shadow-only citation-entailment harness freezes adjudicated human labels and model/prompt identities, reports agreement, false acceptance/rejection, stability, Wilson intervals, and per-label precision/recall, and rejects weak or incomplete inputs without enabling the operational judge."
+        "A shadow-only citation-entailment harness freezes adjudicated human labels and model/prompt identities, reports agreement, false acceptance/rejection, stability, Wilson intervals, per-label precision/recall, and paired bias disagreement, and rejects weak or incomplete inputs without enabling the operational judge."
       ],
       "runtime_evidence": [],
       "artifact_evidence": [],
-      "next_action": "Supply an owner-sealed calibration/adversarial/holdout corpus and governed local judge artifact; add paired bias slices; then run zero-egress/reference-hardware qualification without unblocking report review prematurely.",
+      "next_action": "Supply an owner-sealed calibration/adversarial/holdout corpus with paired bias cases and a governed local judge artifact, then use the read-only runner for zero-egress/reference-hardware qualification without unblocking report review prematurely.",
       "owner_gate": "Owner-sealed human labels and a governed local judge artifact are required for qualification."
     },
     {

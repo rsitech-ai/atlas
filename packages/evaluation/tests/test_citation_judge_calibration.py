@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 from rsi_atlas_contracts import (
     CitationEntailmentLabel,
+    CitationJudgeBiasAxis,
     CitationJudgeCalibrationDataset,
     CitationJudgeCalibrationExample,
     CitationJudgeCalibrationOutcome,
@@ -22,6 +23,7 @@ from rsi_atlas_evaluation import (
     load_citation_judge_calibration_dataset,
     load_citation_judge_predictions,
 )
+from rsi_atlas_evaluation.citation_judge_cli import main as citation_judge_main
 
 NOW = datetime(2026, 8, 3, 14, 0, tzinfo=UTC)
 
@@ -31,6 +33,8 @@ def _example(
     example_id: str,
     expected: CitationEntailmentLabel,
     split: DatasetSplit = DatasetSplit.CALIBRATION,
+    bias_pair_id: str | None = None,
+    bias_axis: CitationJudgeBiasAxis | None = None,
 ) -> CitationJudgeCalibrationExample:
     return CitationJudgeCalibrationExample(
         example_id=example_id,
@@ -41,6 +45,8 @@ def _example(
         human_labeler_count=2,
         adjudicated=True,
         source_snapshot_hash="1" * 64,
+        bias_pair_id=bias_pair_id,
+        bias_axis=bias_axis,
     )
 
 
@@ -193,6 +199,13 @@ def test_missing_owner_seal_or_prediction_fails_closed() -> None:
             deterministic_failure_count=0,
             evaluated_at=NOW,
         )
+    with pytest.raises(ValueError, match="missing prediction"):
+        evaluate_citation_judge_calibration(
+            dataset=_dataset((example,)),
+            predictions=(),
+            deterministic_failure_count=0,
+            evaluated_at=NOW,
+        )
 
 
 def test_read_only_file_loaders_validate_frozen_wire_contracts(tmp_path: Path) -> None:
@@ -234,10 +247,94 @@ def test_dataset_loader_rejects_unsealed_or_malformed_files(tmp_path: Path) -> N
     dataset_path.write_text("not-json", encoding="utf-8")
     with pytest.raises(CitationJudgeCalibrationLoadError, match="invalid dataset"):
         load_citation_judge_calibration_dataset(dataset_path)
-    with pytest.raises(ValueError, match="missing prediction"):
-        evaluate_citation_judge_calibration(
-            dataset=_dataset((example,)),
-            predictions=(),
-            deterministic_failure_count=0,
-            evaluated_at=NOW,
-        )
+
+
+def test_paired_bias_disagreement_rejects_candidate() -> None:
+    examples = (
+        _example(
+            example_id="position_a",
+            expected=CitationEntailmentLabel.FULLY_SUPPORTED,
+            bias_pair_id="position_pair",
+            bias_axis=CitationJudgeBiasAxis.POSITION,
+        ),
+        _example(
+            example_id="position_b",
+            expected=CitationEntailmentLabel.FULLY_SUPPORTED,
+            bias_pair_id="position_pair",
+            bias_axis=CitationJudgeBiasAxis.POSITION,
+        ),
+    )
+    predictions = (
+        _prediction("position_a", CitationEntailmentLabel.FULLY_SUPPORTED),
+        _prediction("position_b", CitationEntailmentLabel.CANNOT_ASSESS),
+    )
+
+    result = evaluate_citation_judge_calibration(
+        dataset=_dataset(examples),
+        predictions=predictions,
+        deterministic_failure_count=0,
+        evaluated_at=NOW,
+    )
+
+    position = next(
+        item for item in result.bias_metrics if item.axis is CitationJudgeBiasAxis.POSITION
+    )
+    assert position.pair_count == 1
+    assert position.disagreement_rate == "1"
+    assert result.outcome is CitationJudgeCalibrationOutcome.REJECT
+    assert "position_bias_above_shadow_policy" in result.reasons
+
+
+def test_bias_pairs_must_be_complete_and_label_preserving() -> None:
+    incomplete = _example(
+        example_id="position_a",
+        expected=CitationEntailmentLabel.FULLY_SUPPORTED,
+        bias_pair_id="position_pair",
+        bias_axis=CitationJudgeBiasAxis.POSITION,
+    )
+    with pytest.raises(ValueError, match="exactly two"):
+        _dataset((incomplete,))
+
+    changed_label = _example(
+        example_id="position_b",
+        expected=CitationEntailmentLabel.CONTRADICTED,
+        bias_pair_id="position_pair",
+        bias_axis=CitationJudgeBiasAxis.POSITION,
+    )
+    with pytest.raises(ValueError, match="preserve label"):
+        _dataset((incomplete, changed_label))
+
+
+def test_read_only_command_emits_result_without_mutating_inputs(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    example = _example(
+        example_id="supported",
+        expected=CitationEntailmentLabel.FULLY_SUPPORTED,
+    )
+    dataset = _dataset((example,))
+    prediction = _prediction("supported", CitationEntailmentLabel.FULLY_SUPPORTED)
+    dataset_path = tmp_path / "dataset.json"
+    predictions_path = tmp_path / "predictions.json"
+    dataset_path.write_text(dataset.model_dump_json(indent=2), encoding="utf-8")
+    predictions_path.write_text(
+        dumps([prediction.model_dump(mode="json")], indent=2),
+        encoding="utf-8",
+    )
+    before = (dataset_path.read_bytes(), predictions_path.read_bytes())
+
+    exit_code = citation_judge_main(
+        [
+            "--dataset",
+            str(dataset_path),
+            "--predictions",
+            str(predictions_path),
+            "--evaluated-at",
+            "2026-08-03T14:00:00Z",
+        ]
+    )
+
+    assert exit_code == 0
+    assert '"shadow_only": true' in capsys.readouterr().out
+    assert (dataset_path.read_bytes(), predictions_path.read_bytes()) == before

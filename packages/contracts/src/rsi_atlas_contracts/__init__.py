@@ -58,6 +58,8 @@ from rsi_atlas_contracts.citation_dependencies import (
 )
 from rsi_atlas_contracts.citation_judge_calibration import (
     CitationEntailmentLabel,
+    CitationJudgeBiasAxis,
+    CitationJudgeBiasMetrics,
     CitationJudgeCalibrationDataset,
     CitationJudgeCalibrationExample,
     CitationJudgeCalibrationOutcome,
@@ -425,6 +427,8 @@ __all__ = [
     "CitationDependency",
     "CitationDependencyValidation",
     "CitationEntailmentLabel",
+    "CitationJudgeBiasAxis",
+    "CitationJudgeBiasMetrics",
     "CitationJudgeCalibrationDataset",
     "CitationJudgeCalibrationExample",
     "CitationJudgeCalibrationOutcome",
