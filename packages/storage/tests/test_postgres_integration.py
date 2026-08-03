@@ -1751,6 +1751,7 @@ def test_report_repair_artifacts_are_append_only_replayable_and_workspace_isolat
                     assertions=report.assertions,
                     citations=report.citations,
                 ),
+                "sections": (report.sections[0].model_copy(update={"title": "Repaired findings"}),),
                 "version": 2,
             }
         )
