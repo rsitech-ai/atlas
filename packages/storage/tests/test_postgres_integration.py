@@ -1804,6 +1804,35 @@ def test_report_repair_artifacts_are_append_only_replayable_and_workspace_isolat
     )
     repository.save_repair_task(context=context, task=second_task)
     assert repository.get_repair_task(context=context, task_id=second_task.task_id) == second_task
+    assert repository.list_report_versions(context=context, run_id=report.run_id) == (
+        report,
+        candidate,
+    )
+    assert repository.list_repair_tasks_for_run(context=context, run_id=report.run_id) == (
+        task,
+        second_task,
+    )
+    assert (
+        repository.get_repair_assessment_for_task(
+            context=context,
+            task_id=task.task_id,
+        )
+        == assessment
+    )
+    assert (
+        repository.get_repair_revalidation_for_task(
+            context=context,
+            task_id=task.task_id,
+        )
+        == first_failed
+    )
+    assert (
+        repository.get_repair_assessment_for_task(
+            context=context,
+            task_id=second_task.task_id,
+        )
+        is None
+    )
 
     other_workspace = context.model_copy(update={"workspace_id": uuid4()})
     assert repository.get_repair_task(context=other_workspace, task_id=task.task_id) is None

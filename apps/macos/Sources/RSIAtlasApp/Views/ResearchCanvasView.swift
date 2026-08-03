@@ -10,6 +10,8 @@ enum ResearchAccessibility {
     static let start = "research.workflow.start"
     static let status = "research.workflow.status"
     static let report = "research.report.detail"
+    static let reportVersions = "research.report.versions"
+    static let repairHistory = "research.report.repair-history"
     static let rationale = "research.report.rationale"
     static let approve = "research.report.approve"
     static let reject = "research.report.reject"
@@ -202,6 +204,7 @@ struct ResearchCanvasView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
                         reportSummary(detail)
+                        reportHistory(detail)
                         workflowIssues(detail)
                         reportAssertions(detail)
                         citationInspector
@@ -414,6 +417,74 @@ struct ResearchCanvasView: View {
                         ? "checkmark.seal.fill"
                         : "xmark.seal.fill"
                 )
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func reportHistory(_ detail: ResearchWorkflowDetail) -> some View {
+        if !detail.reportVersions.isEmpty {
+            GroupBox("Report Versions") {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(detail.reportVersions) { version in
+                        DisclosureGroup {
+                            VStack(alignment: .leading, spacing: 10) {
+                                ForEach(version.sections) { section in
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(section.title)
+                                            .font(.caption.weight(.semibold))
+                                        Text(section.prose)
+                                            .textSelection(.enabled)
+                                    }
+                                }
+                            }
+                            .padding(.top, 6)
+                        } label: {
+                            HStack {
+                                Text("Version \(version.version)")
+                                Spacer()
+                                if version.reportID == detail.report?.reportID {
+                                    Text("Workflow")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier(ResearchAccessibility.reportVersions)
+            }
+        }
+        if !detail.repairCycles.isEmpty {
+            GroupBox("Repair History") {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(detail.repairCycles) { cycle in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Label(
+                                "Round \(cycle.task.roundNumber) · \(cycle.task.failureKind.replacingOccurrences(of: "_", with: " ").capitalized)",
+                                systemImage: cycle.revalidation?.outcome == .passed
+                                    ? "checkmark.shield"
+                                    : "exclamationmark.arrow.triangle.2.circlepath"
+                            )
+                            if let revalidation = cycle.revalidation {
+                                Text(revalidation.nextAction.displayName)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            } else if cycle.assessment != nil {
+                                Text("Candidate awaits complete deterministic revalidation.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            } else {
+                                Text("Repair task awaits a candidate report version.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier(ResearchAccessibility.repairHistory)
             }
         }
     }
@@ -667,5 +738,18 @@ private extension ResearchFindingCompletionStatus {
 private extension ResearchReviewAction {
     var displayName: String {
         rawValue.capitalized
+    }
+}
+
+private extension ResearchRepairNextAction {
+    var displayName: String {
+        switch self {
+        case .startSecondRepair:
+            "The first repair failed. One final automatic repair is allowed."
+        case .reviewRepairedReport:
+            "The repaired report passed revalidation and requires analyst review."
+        case .reviewRepeatedFailure:
+            "The second repair failed. Analyst review is required."
+        }
     }
 }

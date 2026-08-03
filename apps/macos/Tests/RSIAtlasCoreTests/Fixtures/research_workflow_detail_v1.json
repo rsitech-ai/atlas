@@ -18,6 +18,7 @@
   "report": {
     "report_id": "report:4444444444444444444444444444444444444444444444444444444444444444",
     "title": "Unlock note",
+    "version": 1,
     "sections": [
       {
         "section_id": "findings",
@@ -43,6 +44,62 @@
       }
     ]
   },
+  "report_versions": [
+    {
+      "report_id": "report:4444444444444444444444444444444444444444444444444444444444444444",
+      "title": "Unlock note",
+      "version": 1,
+      "sections": [
+        {
+          "section_id": "findings",
+          "title": "Findings",
+          "prose": "Token unlocks begin in 2027.",
+          "assertion_ids": ["assertion:5555555555555555555555555555555555555555555555555555555555555555"]
+        }
+      ],
+      "assertions": [
+        {
+          "assertion_id": "assertion:5555555555555555555555555555555555555555555555555555555555555555",
+          "statement": "Token unlocks begin in 2027.",
+          "confidence": 0.9
+        }
+      ],
+      "citations": [
+        {
+          "citation_id": "citation:6666666666666666666666666666666666666666666666666666666666666666",
+          "assertion_id": "assertion:5555555555555555555555555555555555555555555555555555555555555555",
+          "chunk_id": "chunk:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "role": "direct_support",
+          "locator": "chunk:test"
+        }
+      ]
+    }
+  ],
+  "repair_cycles": [
+    {
+      "task": {
+        "task_id": "report-repair:7777777777777777777777777777777777777777777777777777777777777777",
+        "round_number": 1,
+        "failure_kind": "overstrong_wording",
+        "affected_section_ids": ["findings"],
+        "deterministic_failure_codes": ["unsupported_claim"],
+        "prior_revalidation_id": null
+      },
+      "assessment": {
+        "assessment_id": "report-repair-assessment:8888888888888888888888888888888888888888888888888888888888888888",
+        "candidate_report_id": "report:9999999999999999999999999999999999999999999999999999999999999999",
+        "next_round_allowed": true,
+        "evaluated_at": "2026-07-28T10:05:00Z"
+      },
+      "revalidation": {
+        "revalidation_id": "report-repair-revalidation:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "outcome": "failed",
+        "next_action": "start_second_repair",
+        "deterministic_failure_codes": ["unsupported_claim"],
+        "evaluated_at": "2026-07-28T10:05:00Z"
+      }
+    }
+  ],
   "citations": [
     {
       "citation_id": "citation:6666666666666666666666666666666666666666666666666666666666666666",

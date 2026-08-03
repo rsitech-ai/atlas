@@ -25,6 +25,7 @@ from rsi_atlas_contracts import (
     QueryFamily,
     ReportDraft,
     ReportPublicationOutcome,
+    ReportRepairFailureKind,
     ReportSection,
     ResearchAssertion,
     ResearchQuery,
@@ -54,6 +55,11 @@ from rsi_atlas_engine.research_projection import (
 )
 from rsi_atlas_ingestion.embedding import EmbeddingError
 from rsi_atlas_recovery import SafeModeBlocked, SafeModeController, SafeModeStore
+from rsi_atlas_research import (
+    assess_report_repair_candidate,
+    create_report_repair_task,
+    record_report_repair_revalidation,
+)
 from rsi_atlas_research.workflow import (
     WorkflowAttempt,
     WorkflowCheckpoint,
@@ -558,6 +564,46 @@ def test_workflow_detail_resolves_report_citations_to_persisted_chunks() -> None
         finding=finding,
         title="Unlock note",
     )
+    repaired = ReportDraft.model_validate(
+        report.model_copy(
+            update={
+                "report_id": report_draft_id(
+                    run_id=report.run_id,
+                    title=report.title,
+                    version=2,
+                    assertions=report.assertions,
+                    citations=report.citations,
+                ),
+                "version": 2,
+            }
+        )
+    )
+    repair_task = create_report_repair_task(
+        report=report,
+        round_number=1,
+        failure_kind=ReportRepairFailureKind.OVERSTRONG_WORDING,
+        affected_section_ids=(report.sections[0].section_id,),
+        numerical_bindings=(),
+        deterministic_failure_codes=("unsupported_claim",),
+        created_at=NOW,
+    )
+    repair_assessment = assess_report_repair_candidate(
+        task=repair_task,
+        original=report,
+        candidate=repaired,
+        original_numerical_bindings=(),
+        candidate_numerical_bindings=(),
+        evaluated_at=NOW,
+    )
+    repair_revalidation = record_report_repair_revalidation(
+        task=repair_task,
+        assessment=repair_assessment,
+        numerical_validation_id=None,
+        citation_validation_id=None,
+        lineage_validation_id=None,
+        deterministic_failure_codes=("unsupported_claim",),
+        evaluated_at=NOW,
+    )
     workflow_id = workflow_id_for_query(query_id=query.query_id)
     checkpoint = WorkflowCheckpoint(
         workflow_id=workflow_id,
@@ -624,10 +670,36 @@ def test_workflow_detail_resolves_report_citations_to_persisted_chunks() -> None
             assert report_id == report.report_id
             return []
 
+    class FakeRepairRepository:
+        def list_report_versions(
+            self, *, context: ArtifactCommandContext, run_id: str
+        ) -> tuple[ReportDraft, ...]:
+            assert context == _context()
+            assert run_id == report.run_id
+            return report, repaired
+
+        def list_repair_tasks_for_run(self, *, context: ArtifactCommandContext, run_id: str):
+            assert context == _context()
+            assert run_id == report.run_id
+            return (repair_task,)
+
+        def get_repair_assessment_for_task(self, *, context: ArtifactCommandContext, task_id: str):
+            assert context == _context()
+            assert task_id == repair_task.task_id
+            return repair_assessment
+
+        def get_repair_revalidation_for_task(
+            self, *, context: ArtifactCommandContext, task_id: str
+        ):
+            assert context == _context()
+            assert task_id == repair_task.task_id
+            return repair_revalidation
+
     service = ResearchProjectionService(
         FakeProcessingRepository(),
         workflow_repository=FakeWorkflowRepository(),
         research_repository=FakeResearchRepository(),
+        repair_repository=FakeRepairRepository(),
     )
 
     detail = service.workflow_detail(context=_context(), workflow_id=workflow_id)
@@ -639,6 +711,10 @@ def test_workflow_detail_resolves_report_citations_to_persisted_chunks() -> None
     assert detail.abstention is None
     assert detail.finding == finding
     assert detail.report == report
+    assert detail.report_versions == (report, repaired)
+    assert detail.repair_cycles[0].task == repair_task
+    assert detail.repair_cycles[0].assessment == repair_assessment
+    assert detail.repair_cycles[0].revalidation == repair_revalidation
     assert detail.citations[0].chunk_id == report.citations[0].chunk_id
     assert detail.citations[0].text_preview == packet.items[0].text_preview
     assert detail.citations[0].page_numbers == (1,)
@@ -1431,6 +1507,26 @@ def test_research_facade_resumes_from_persisted_inputs_and_exact_decision_intent
             del context
             assert report_id == report.report_id
             return workflow.decision
+
+        def list_report_versions(
+            self, *, context: ArtifactCommandContext, run_id: str
+        ) -> tuple[ReportDraft, ...]:
+            del context
+            assert run_id == report.run_id
+            return (report,)
+
+        def list_repair_tasks_for_run(
+            self, *, context: ArtifactCommandContext, run_id: str
+        ) -> tuple[object, ...]:
+            del context
+            assert run_id == report.run_id
+            return ()
+
+        def get_repair_assessment_for_task(self, **kwargs: object) -> None:
+            raise AssertionError(kwargs)
+
+        def get_repair_revalidation_for_task(self, **kwargs: object) -> None:
+            raise AssertionError(kwargs)
 
     controller = SafeModeController(SafeModeStore(tmp_path / "runtime"))
 
