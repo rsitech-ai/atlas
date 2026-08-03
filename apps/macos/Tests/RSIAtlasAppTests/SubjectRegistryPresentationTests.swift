@@ -108,6 +108,27 @@ struct SubjectRegistryPresentationTests {
         )
         #expect(SubjectChainPresentation.value(for: .unavailable) == "Unavailable")
     }
+
+    @Test
+    func dynamicDossierAuthoritiesPlaceAvailableRecordsBeforeEmptyAndUnavailable() throws {
+        let alerts = try SubjectRecord.decoder.decode(
+            [SubjectAlertRecord].self,
+            from: presentationSubjectAlertData()
+        )
+        let market = try SubjectRecord.decoder.decode(
+            [SubjectMarketRecord].self,
+            from: presentationSubjectMarketData()
+        )
+
+        let order = SubjectDynamicAuthorityPresentation.ordered(
+            alerts: .available(alerts),
+            research: .empty,
+            market: .available(market),
+            chain: .unavailable
+        )
+
+        #expect(order == [.alerts, .market, .research, .chain])
+    }
 }
 
 private func presentationSubjectDocumentData() -> Data {
@@ -130,6 +151,14 @@ private func presentationSubjectAlertData() -> Data {
     Data(
         """
         [{"schema_version":"1.0.0","context":{"tenant_id":"11111111-1111-4111-8111-111111111111","workspace_id":"22222222-2222-4222-8222-222222222222","actor_id":"33333333-3333-4333-8333-333333333333","trace_id":"44444444-4444-4444-8444-444444444444"},"subject_id":"subject:55555555555545558555555555555555","source_subject_id":"instrument:btc-usd","alert_id":"alert:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","rule_id":"rule:price_threshold","severity":"high","status":"validated","detected_at":"2026-08-03T18:00:00Z","event_time":"2026-08-03T17:59:00Z","change_summary":"Price crossed the configured threshold.","affected_report_ids":[]}]
+        """.utf8
+    )
+}
+
+private func presentationSubjectMarketData() -> Data {
+    Data(
+        """
+        [{"schema_version":"1.0.0","context":{"tenant_id":"11111111-1111-4111-8111-111111111111","workspace_id":"22222222-2222-4222-8222-222222222222","actor_id":"33333333-3333-4333-8333-333333333333","trace_id":"44444444-4444-4444-8444-444444444444"},"subject_id":"subject:55555555555545558555555555555555","source_subject_id":"instrument:btc-usd","observation_id":"observation:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","observation_type":"market_tick","source_family":"market","quality":"valid","provider_quality":"single_source","event_time":"2026-08-03T17:59:00Z","available_time":"2026-08-03T18:00:00Z","venue":"fixture","venue_symbol":"BTC-USD","base":"BTC","quote":"USD","instrument_type":"spot","sequence":42,"bid":"64000.00","ask":"64001.00","last":"64000.50"}]
         """.utf8
     )
 }

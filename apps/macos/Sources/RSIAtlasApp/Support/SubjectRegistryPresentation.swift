@@ -39,6 +39,56 @@ struct SubjectDossierCategoryPresentation: Equatable {
     }
 }
 
+enum SubjectDynamicAuthorityPresentation: String, CaseIterable, Equatable {
+    case alerts
+    case research
+    case market
+    case chain
+
+    static func ordered(
+        alerts: SubjectAlertEvidence,
+        research: SubjectResearchEvidence,
+        market: SubjectMarketEvidence,
+        chain: SubjectChainEvidence
+    ) -> [Self] {
+        let entries: [(Self, Bool)] = [
+            (.alerts, alerts.hasAvailableRecords),
+            (.research, research.hasAvailableRecords),
+            (.market, market.hasAvailableRecords),
+            (.chain, chain.hasAvailableRecords),
+        ]
+        return entries.filter(\.1).map(\.0) + entries.filter { !$0.1 }.map(\.0)
+    }
+}
+
+private extension SubjectAlertEvidence {
+    var hasAvailableRecords: Bool {
+        guard case let .available(records) = self else { return false }
+        return !records.isEmpty
+    }
+}
+
+private extension SubjectResearchEvidence {
+    var hasAvailableRecords: Bool {
+        guard case let .available(records) = self else { return false }
+        return !records.isEmpty
+    }
+}
+
+private extension SubjectMarketEvidence {
+    var hasAvailableRecords: Bool {
+        guard case let .available(records) = self else { return false }
+        return !records.isEmpty
+    }
+}
+
+private extension SubjectChainEvidence {
+    var hasAvailableRecords: Bool {
+        guard case let .available(records) = self else { return false }
+        return !records.isEmpty
+    }
+}
+
 enum SubjectRelationshipPresentation {
     static func value(for evidence: SubjectRelationshipEvidence) -> String {
         switch evidence {
