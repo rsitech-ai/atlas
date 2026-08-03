@@ -1,0 +1,58 @@
+import RSIAtlasCore
+
+enum SubjectRegistryAccessibility {
+    static let loading = "subjects.loading"
+    static let empty = "subjects.empty"
+    static let failure = "subjects.failure"
+    static let stale = "subjects.stale"
+    static let retry = "subjects.retry"
+    static let list = "subjects.list"
+    static let detail = "subjects.detail"
+    static let relationships = "subjects.relationships"
+}
+
+struct SubjectDossierCategoryPresentation: Equatable {
+    let title: String
+    let value: String
+    let detail: String
+    let systemImage: String
+    let accessibilityIdentifier: String
+
+    static let cards: [Self] = [
+        card("Documents", "doc.text.magnifyingglass", "documents"),
+        card("Tokenomics", "chart.pie", "tokenomics"),
+        card("Security", "lock.shield", "security"),
+        card("Governance", "person.3.sequence", "governance"),
+        card("Treasury", "building.columns", "treasury"),
+        card("Development", "hammer", "development"),
+        card("Chain", "link", "chain"),
+        card("Market", "chart.xyaxis.line", "market"),
+        card("Claims", "quote.bubble", "claims"),
+        card("Contradictions", "arrow.left.arrow.right", "contradictions"),
+        card("Alerts", "bell", "alerts"),
+        card("Research", "text.book.closed", "research"),
+    ]
+
+    private static func card(_ title: String, _ systemImage: String, _ identifier: String) -> Self {
+        Self(
+            title: title,
+            value: "Unavailable",
+            detail: "Subject-linked authority is not connected in this build.",
+            systemImage: systemImage,
+            accessibilityIdentifier: "subjects.category.\(identifier)"
+        )
+    }
+}
+
+enum SubjectRelationshipPresentation {
+    static func value(for evidence: SubjectRelationshipEvidence) -> String {
+        switch evidence {
+        case .empty:
+            "No relationships"
+        case let .available(relationships):
+            "\(relationships.count) evidenced"
+        case .unavailable:
+            "Unavailable"
+        }
+    }
+}

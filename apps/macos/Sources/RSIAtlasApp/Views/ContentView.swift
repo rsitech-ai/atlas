@@ -7,6 +7,7 @@ struct ContentView: View {
         VisibilityPreset.analyst.rawValue
     @State private var store: CommandCenterStore
     @State private var overviewStore: WorkspaceOverviewStore
+    @State private var subjectStore: SubjectRegistryStore
     @State private var documentImportStore: DocumentImportStore
     @State private var documentProcessingStore: DocumentProcessingStore
     @State private var researchStore: ResearchCanvasStore
@@ -18,6 +19,9 @@ struct ContentView: View {
         store = CommandCenterStore(loader: EngineClient())
         overviewStore = WorkspaceOverviewStore(
             loader: WorkspaceOverviewClient(identity: identity)
+        )
+        subjectStore = SubjectRegistryStore(
+            loader: SubjectRegistryClient(identity: identity)
         )
         documentImportStore = DocumentImportStore(
             client: DocumentImportClient(identity: identity)
@@ -47,6 +51,8 @@ struct ContentView: View {
             switch selection {
             case .commandCenter:
                 CommandCenterView(store: store, overviewStore: overviewStore)
+            case .protocolsAssets:
+                SubjectRegistryView(store: subjectStore)
             case .evidence:
                 EvidenceImportView(
                     store: documentImportStore,
@@ -82,7 +88,8 @@ struct ContentView: View {
             Task {
                 async let statusReload: Void = store.reload()
                 async let overviewReload: Void = overviewStore.reload()
-                _ = await (statusReload, overviewReload)
+                async let subjectReload: Void = subjectStore.reload()
+                _ = await (statusReload, overviewReload, subjectReload)
             }
         }
     }

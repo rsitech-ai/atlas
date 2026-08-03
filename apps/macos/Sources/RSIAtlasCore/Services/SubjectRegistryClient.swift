@@ -1,0 +1,174 @@
+import Foundation
+
+public enum SubjectRelationshipEvidence: Sendable, Equatable {
+    case empty
+    case available([SubjectRelationship])
+    case unavailable
+}
+
+public struct SubjectRegistrySnapshot: Sendable, Equatable {
+    public let subjects: [SubjectRecord]
+    public let selectedSubjectID: String?
+    public let relationships: SubjectRelationshipEvidence
+
+    public init(
+        subjects: [SubjectRecord],
+        selectedSubjectID: String?,
+        relationships: SubjectRelationshipEvidence
+    ) {
+        self.subjects = subjects
+        self.selectedSubjectID = selectedSubjectID
+        self.relationships = relationships
+    }
+
+    public var selectedSubject: SubjectRecord? {
+        guard let selectedSubjectID else { return nil }
+        return subjects.first { $0.subjectID == selectedSubjectID }
+    }
+}
+
+public protocol SubjectRegistryLoading: Sendable {
+    func loadRegistry(preferredSubjectID: String?) async throws -> SubjectRegistrySnapshot
+}
+
+public struct SubjectRegistryClient: SubjectRegistryLoading {
+    public typealias DataLoader = @Sendable (URLRequest) async throws -> (Data, URLResponse)
+
+    public static let maximumResponseBytes = 2_097_152
+    private let configuration: LocalEngineConfiguration
+    private let identity: LocalWorkspaceIdentity
+    private let dataLoader: DataLoader?
+
+    public init(
+        identity: LocalWorkspaceIdentity,
+        configuration: LocalEngineConfiguration = .resolve(),
+        dataLoader: DataLoader? = nil
+    ) {
+        self.identity = identity
+        self.configuration = configuration
+        self.dataLoader = dataLoader
+    }
+
+    public init(identity: LocalWorkspaceIdentity, dataLoader: @escaping DataLoader) {
+        self.init(
+            identity: identity,
+            configuration: .resolve(environment: ["RSI_ATLAS_ALLOW_LOOPBACK_TCP": "1"]),
+            dataLoader: dataLoader
+        )
+    }
+
+    public func loadRegistry(preferredSubjectID: String?) async throws -> SubjectRegistrySnapshot {
+        let subjects: [SubjectRecord] = try await load(
+            path: "v1/workspaces/\(workspacePath)/subjects"
+        )
+        guard subjects.count <= 200,
+              Set(subjects.map(\.subjectID)).count == subjects.count
+        else {
+            throw EngineClientError.incompatibleContract
+        }
+        guard !subjects.isEmpty else {
+            return SubjectRegistrySnapshot(
+                subjects: [],
+                selectedSubjectID: nil,
+                relationships: .empty
+            )
+        }
+        guard subjects.allSatisfy({ scoped($0.context) }) else {
+            throw EngineClientError.incompatibleContract
+        }
+        let selectedID = preferredSubjectID.flatMap { preferred in
+            subjects.contains(where: { $0.subjectID == preferred }) ? preferred : nil
+        } ?? subjects[0].subjectID
+        let relationships: SubjectRelationshipEvidence
+        do {
+            let records: [SubjectRelationship] = try await load(
+                path: "v1/workspaces/\(workspacePath)/subjects/\(selectedID)/relationships"
+            )
+            guard records.allSatisfy({ scoped($0.context) }) else {
+                throw EngineClientError.incompatibleContract
+            }
+            guard records.count <= 200,
+                  Set(records.map(\.relationshipID)).count == records.count,
+                  records.allSatisfy({
+                      $0.sourceSubjectID == selectedID || $0.targetSubjectID == selectedID
+                  })
+            else {
+                throw EngineClientError.incompatibleContract
+            }
+            relationships = records.isEmpty ? .empty : .available(records)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            relationships = .unavailable
+        }
+        return SubjectRegistrySnapshot(
+            subjects: subjects,
+            selectedSubjectID: selectedID,
+            relationships: relationships
+        )
+    }
+
+    private var workspacePath: String { identity.workspaceID.uuidString.lowercased() }
+
+    private func scoped(_ context: WorkspaceCommandContext) -> Bool {
+        context.tenantID == identity.tenantID && context.workspaceID == identity.workspaceID
+    }
+
+    private func load<Value: Decodable>(path: String) async throws -> Value {
+        var request = URLRequest(
+            url: configuration.httpBaseURL.appending(path: path),
+            cachePolicy: .reloadIgnoringLocalAndRemoteCacheData,
+            timeoutInterval: 5
+        )
+        request.httpMethod = "GET"
+        request.setValue(
+            identity.tenantID.uuidString.lowercased(),
+            forHTTPHeaderField: "x-rsi-tenant-id"
+        )
+        request.setValue(
+            identity.actorID.uuidString.lowercased(),
+            forHTTPHeaderField: "x-rsi-actor-id"
+        )
+        request.setValue(
+            UUID().uuidString.lowercased(),
+            forHTTPHeaderField: "x-rsi-trace-id"
+        )
+        let data: Data
+        let response: URLResponse
+        do {
+            if let dataLoader {
+                (data, response) = try await dataLoader(request)
+            } else {
+                (data, response) = try await LocalEngineHTTP(configuration: configuration)
+                    .perform(request, maximumResponseBytes: Self.maximumResponseBytes)
+            }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as URLError where error.code == .cancelled {
+            throw CancellationError()
+        } catch let error as LocalEngineHTTPError {
+            throw EngineClientError.from(error)
+        } catch let error as EngineClientError {
+            throw error
+        } catch {
+            throw EngineClientError.transportUnavailable
+        }
+        guard let response = response as? HTTPURLResponse else {
+            throw EngineClientError.invalidResponse
+        }
+        guard 200 ..< 300 ~= response.statusCode else {
+            if response.statusCode == 401 || response.statusCode == 403 {
+                throw EngineClientError.authenticationFailed
+            }
+            throw EngineClientError.httpStatus(response.statusCode)
+        }
+        guard data.count <= Self.maximumResponseBytes else {
+            throw EngineClientError.responseTooLarge
+        }
+        do {
+            return try SubjectRecord.decoder.decode(Value.self, from: data)
+        } catch is DecodingError {
+            throw EngineClientError.incompatibleContract
+        }
+    }
+}

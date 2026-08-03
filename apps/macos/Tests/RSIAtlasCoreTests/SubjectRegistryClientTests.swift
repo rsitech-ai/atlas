@@ -1,0 +1,106 @@
+import Foundation
+import Testing
+
+@testable import RSIAtlasCore
+
+struct SubjectRegistryClientTests {
+    @Test
+    func requestsExactScopedRoutesAndReturnsRelationshipEvidence() async throws {
+        let client = SubjectRegistryClient(identity: subjectIdentity) { request in
+            #expect(request.httpMethod == "GET")
+            #expect(
+                request.value(forHTTPHeaderField: "x-rsi-tenant-id")
+                    == subjectIdentity.tenantID.uuidString.lowercased()
+            )
+            #expect(
+                request.value(forHTTPHeaderField: "x-rsi-actor-id")
+                    == subjectIdentity.actorID.uuidString.lowercased()
+            )
+            if request.url?.path.hasSuffix("/subjects") == true {
+                return (try subjectFixtureData(), try subjectResponse(for: request))
+            }
+            #expect(
+                request.url?.path.hasSuffix(
+                    "/subjects/subject:55555555555545558555555555555555/relationships"
+                ) == true
+            )
+            return (Data("[]".utf8), try subjectResponse(for: request))
+        }
+
+        let snapshot = try await client.loadRegistry(preferredSubjectID: nil)
+
+        #expect(snapshot.subjects.count == 1)
+        #expect(snapshot.selectedSubjectID == "subject:55555555555545558555555555555555")
+        #expect(snapshot.relationships == .empty)
+    }
+
+    @Test
+    func rejectsMismatchedWorkspaceAndBoundsResponses() async {
+        let mismatch = SubjectRegistryClient(identity: subjectIdentity) { request in
+            let data = try subjectFixtureData().replacing(
+                "22222222-2222-4222-8222-222222222222",
+                with: "99999999-9999-4999-8999-999999999999"
+            )
+            return (data, try subjectResponse(for: request))
+        }
+        await #expect(throws: EngineClientError.incompatibleContract) {
+            try await mismatch.loadRegistry(preferredSubjectID: nil)
+        }
+
+        let oversized = SubjectRegistryClient(identity: subjectIdentity) { request in
+            (
+                Data(repeating: 0, count: SubjectRegistryClient.maximumResponseBytes + 1),
+                try subjectResponse(for: request)
+            )
+        }
+        await #expect(throws: EngineClientError.responseTooLarge) {
+            try await oversized.loadRegistry(preferredSubjectID: nil)
+        }
+    }
+
+    @Test
+    func relationshipFailureRemainsExplicitAndCancellationIsPreserved() async throws {
+        let partial = SubjectRegistryClient(identity: subjectIdentity) { request in
+            if request.url?.path.hasSuffix("/subjects") == true {
+                return (try subjectFixtureData(), try subjectResponse(for: request))
+            }
+            return (Data(), try subjectResponse(for: request, statusCode: 503))
+        }
+        let snapshot = try await partial.loadRegistry(preferredSubjectID: nil)
+        #expect(snapshot.relationships == .unavailable)
+
+        let cancelled = SubjectRegistryClient(identity: subjectIdentity) { _ in
+            throw URLError(.cancelled)
+        }
+        await #expect(throws: CancellationError.self) {
+            try await cancelled.loadRegistry(preferredSubjectID: nil)
+        }
+    }
+}
+
+private let subjectIdentity = LocalWorkspaceIdentity(
+    tenantID: UUID(uuidString: "11111111-1111-4111-8111-111111111111")!,
+    workspaceID: UUID(uuidString: "22222222-2222-4222-8222-222222222222")!,
+    actorID: UUID(uuidString: "33333333-3333-4333-8333-333333333333")!
+)
+
+private func subjectResponse(
+    for request: URLRequest,
+    statusCode: Int = 200
+) throws -> HTTPURLResponse {
+    try #require(
+        HTTPURLResponse(
+            url: request.url!,
+            statusCode: statusCode,
+            httpVersion: "HTTP/1.1",
+            headerFields: ["Content-Type": "application/json"]
+        )
+    )
+}
+
+private extension Data {
+    func replacing(_ target: String, with replacement: String) throws -> Data {
+        let source = try #require(String(data: self, encoding: .utf8))
+        return Data(source.replacingOccurrences(of: target, with: replacement).utf8)
+    }
+}

@@ -2,6 +2,7 @@ import Foundation
 
 enum WorkspaceDestination: String, CaseIterable, Identifiable {
     case commandCenter
+    case protocolsAssets
     case evidence
     case research
     case comparison
@@ -13,6 +14,8 @@ enum WorkspaceDestination: String, CaseIterable, Identifiable {
         switch self {
         case .commandCenter:
             "Command Center"
+        case .protocolsAssets:
+            "Protocols & Assets"
         case .evidence:
             "Evidence"
         case .research:
@@ -28,6 +31,8 @@ enum WorkspaceDestination: String, CaseIterable, Identifiable {
         switch self {
         case .commandCenter:
             "gauge.with.dots.needle.67percent"
+        case .protocolsAssets:
+            "shippingbox.and.arrow.backward"
         case .evidence:
             "doc.badge.plus"
         case .research:
