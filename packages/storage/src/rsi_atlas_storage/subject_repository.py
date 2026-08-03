@@ -399,14 +399,13 @@ class SubjectRepository:
                 """
                 SELECT payload FROM atlas_domain.subject_document_bindings
                 WHERE tenant_id = %s AND workspace_id = %s AND subject_id = %s
-                  AND document_version_id = %s AND chunk_set_id = %s
+                  AND document_version_id = %s
                 """,
                 (
                     command.tenant_id,
                     command.workspace_id,
                     subject_id,
                     document_version_id,
-                    chunk_set_id,
                 ),
             )
             stored_row = cursor.fetchone()
