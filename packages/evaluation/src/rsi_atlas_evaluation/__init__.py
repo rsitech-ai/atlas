@@ -1,5 +1,8 @@
 """Offline evaluation harness and promotion gates."""
 
+from rsi_atlas_evaluation.citation_judge_calibration import (
+    evaluate_citation_judge_calibration,
+)
 from rsi_atlas_evaluation.errors import DatasetLoadError, EvaluationError, JudgeCalibrationBlocked
 from rsi_atlas_evaluation.evaluators import run_deterministic_evaluators
 from rsi_atlas_evaluation.harness import default_fixture_path, load_dataset, run_offline_evaluation
@@ -30,6 +33,7 @@ __all__ = [
     "default_retrieval_promotion_fixture_path",
     "default_retrieval_promotion_policy_path",
     "default_sealed_fixture_path",
+    "evaluate_citation_judge_calibration",
     "load_dataset",
     "refuse_uncalibrated_judge",
     "require_production_authorization",
