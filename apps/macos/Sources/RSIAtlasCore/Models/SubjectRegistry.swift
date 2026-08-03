@@ -394,6 +394,150 @@ public struct SubjectDocumentBinding: Codable, Sendable, Equatable, Identifiable
     }
 }
 
+public struct SubjectResearchRecord: Codable, Sendable, Equatable, Identifiable {
+    public let schemaVersion: String
+    public let context: WorkspaceCommandContext
+    public let subjectID: String
+    public let workflowID: UUID
+    public let queryID: UUID
+    public let title: String
+    public let step: ResearchWorkflowStep
+    public let reportID: String?
+    public let updatedAt: Date
+    public let documentVersionIDs: [String]
+
+    public var id: UUID { workflowID }
+
+    private enum CodingKeys: String, CodingKey, CaseIterable {
+        case schemaVersion = "schema_version"
+        case context
+        case subjectID = "subject_id"
+        case workflowID = "workflow_id"
+        case queryID = "query_id"
+        case title, step
+        case reportID = "report_id"
+        case updatedAt = "updated_at"
+        case documentVersionIDs = "document_version_ids"
+    }
+
+    public init(from decoder: Decoder) throws {
+        try decoder.rejectUnknownKeys(allowed: CodingKeys.self)
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try container.decode(String.self, forKey: .schemaVersion)
+        context = try container.decode(WorkspaceCommandContext.self, forKey: .context)
+        subjectID = try container.decode(String.self, forKey: .subjectID)
+        workflowID = try container.decode(UUID.self, forKey: .workflowID)
+        queryID = try container.decode(UUID.self, forKey: .queryID)
+        title = try container.decode(String.self, forKey: .title)
+        step = try container.decode(ResearchWorkflowStep.self, forKey: .step)
+        reportID = try container.decodeIfPresent(String.self, forKey: .reportID)
+        updatedAt = try decodeSubjectUTCDate(container, forKey: .updatedAt)
+        documentVersionIDs = try container.decode([String].self, forKey: .documentVersionIDs)
+        guard schemaVersion == "1.0.0",
+              subjectMatches(subjectID, #"^subject:[0-9a-f]{32}$"#),
+              subjectSafeText(title, maximumLength: 256),
+              reportID.map({ subjectMatches($0, #"^report:[0-9a-f]{64}$"#) }) ?? true,
+              documentVersionIDs.count <= 32,
+              Set(documentVersionIDs).count == documentVersionIDs.count,
+              documentVersionIDs.allSatisfy({
+                  subjectMatches($0, #"^canonical:[0-9a-f]{64}$"#)
+              })
+        else {
+            throw subjectContractError(decoder, "Subject research record violates its contract")
+        }
+    }
+}
+
+public enum SubjectAlertSeverity: String, Codable, Sendable, Equatable {
+    case recordOnly = "record_only"
+    case low
+    case medium
+    case high
+    case critical
+    case requiresMoreEvidence = "requires_more_evidence"
+
+    public var displayName: String {
+        rawValue.replacingOccurrences(of: "_", with: " ").capitalized
+    }
+}
+
+public enum SubjectAlertStatus: String, Codable, Sendable, Equatable {
+    case detected
+    case triaging
+    case validated
+    case awaitingReview = "awaiting_review"
+    case published
+    case acknowledged
+    case investigating
+    case resolved
+    case dismissed
+    case superseded
+
+    public var displayName: String {
+        rawValue.replacingOccurrences(of: "_", with: " ").capitalized
+    }
+}
+
+public struct SubjectAlertRecord: Codable, Sendable, Equatable, Identifiable {
+    public let schemaVersion: String
+    public let context: WorkspaceCommandContext
+    public let subjectID: String
+    public let sourceSubjectID: String
+    public let alertID: String
+    public let ruleID: String
+    public let severity: SubjectAlertSeverity
+    public let status: SubjectAlertStatus
+    public let detectedAt: Date
+    public let eventTime: Date
+    public let changeSummary: String
+    public let affectedReportIDs: [String]
+
+    public var id: String { alertID }
+
+    private enum CodingKeys: String, CodingKey, CaseIterable {
+        case schemaVersion = "schema_version"
+        case context
+        case subjectID = "subject_id"
+        case sourceSubjectID = "source_subject_id"
+        case alertID = "alert_id"
+        case ruleID = "rule_id"
+        case severity, status
+        case detectedAt = "detected_at"
+        case eventTime = "event_time"
+        case changeSummary = "change_summary"
+        case affectedReportIDs = "affected_report_ids"
+    }
+
+    public init(from decoder: Decoder) throws {
+        try decoder.rejectUnknownKeys(allowed: CodingKeys.self)
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try container.decode(String.self, forKey: .schemaVersion)
+        context = try container.decode(WorkspaceCommandContext.self, forKey: .context)
+        subjectID = try container.decode(String.self, forKey: .subjectID)
+        sourceSubjectID = try container.decode(String.self, forKey: .sourceSubjectID)
+        alertID = try container.decode(String.self, forKey: .alertID)
+        ruleID = try container.decode(String.self, forKey: .ruleID)
+        severity = try container.decode(SubjectAlertSeverity.self, forKey: .severity)
+        status = try container.decode(SubjectAlertStatus.self, forKey: .status)
+        detectedAt = try decodeSubjectUTCDate(container, forKey: .detectedAt)
+        eventTime = try decodeSubjectUTCDate(container, forKey: .eventTime)
+        changeSummary = try container.decode(String.self, forKey: .changeSummary)
+        affectedReportIDs = try container.decode([String].self, forKey: .affectedReportIDs)
+        guard schemaVersion == "1.0.0",
+              subjectMatches(subjectID, #"^subject:[0-9a-f]{32}$"#),
+              subjectMatches(sourceSubjectID, #"^[a-z0-9][a-z0-9:_./-]{0,127}$"#),
+              subjectMatches(alertID, #"^alert:[0-9a-f]{64}$"#),
+              subjectMatches(ruleID, #"^rule:[a-z0-9][a-z0-9._-]{0,63}$"#),
+              subjectSafeText(changeSummary, maximumLength: 512),
+              affectedReportIDs.count <= 64,
+              Set(affectedReportIDs).count == affectedReportIDs.count,
+              affectedReportIDs.allSatisfy({ subjectMatches($0, #"^report:[0-9a-f]{64}$"#) })
+        else {
+            throw subjectContractError(decoder, "Subject alert record violates its contract")
+        }
+    }
+}
+
 private func subjectMatches(_ value: String, _ pattern: String) -> Bool {
     value.range(of: pattern, options: .regularExpression) != nil
 }

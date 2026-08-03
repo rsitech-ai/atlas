@@ -19,7 +19,6 @@ struct SubjectDossierCategoryPresentation: Equatable {
     let accessibilityIdentifier: String
 
     static let cards: [Self] = [
-        card("Documents", "doc.text.magnifyingglass", "documents"),
         card("Tokenomics", "chart.pie", "tokenomics"),
         card("Security", "lock.shield", "security"),
         card("Governance", "person.3.sequence", "governance"),
@@ -29,8 +28,6 @@ struct SubjectDossierCategoryPresentation: Equatable {
         card("Market", "chart.xyaxis.line", "market"),
         card("Claims", "quote.bubble", "claims"),
         card("Contradictions", "arrow.left.arrow.right", "contradictions"),
-        card("Alerts", "bell", "alerts"),
-        card("Research", "text.book.closed", "research"),
     ]
 
     private static func card(_ title: String, _ systemImage: String, _ identifier: String) -> Self {
@@ -106,6 +103,58 @@ enum SubjectDocumentPresentation {
             "Exact active publications confirmed for this subject."
         case .unavailable:
             "Subject-linked document authority could not be loaded."
+        }
+    }
+}
+
+enum SubjectResearchPresentation {
+    static func value(for evidence: SubjectResearchEvidence) -> String {
+        switch evidence {
+        case .empty:
+            "No linked research"
+        case let .available(records):
+            records.count == 1 ? "1 workflow" : "\(records.count) workflows"
+        case .unavailable:
+            "Unavailable"
+        }
+    }
+
+    static func detail(for evidence: SubjectResearchEvidence) -> String {
+        switch evidence {
+        case .empty:
+            "No durable workflow query names this canonical subject."
+        case .available:
+            "Durable workflows with an exact canonical subject scope."
+        case .unavailable:
+            "Subject-linked research authority could not be loaded."
+        }
+    }
+
+    static func step(_ value: ResearchWorkflowStep) -> String {
+        value.rawValue.replacingOccurrences(of: "_", with: " ").capitalized
+    }
+}
+
+enum SubjectAlertPresentation {
+    static func value(for evidence: SubjectAlertEvidence) -> String {
+        switch evidence {
+        case .empty:
+            "No linked alerts"
+        case let .available(records):
+            records.count == 1 ? "1 alert" : "\(records.count) alerts"
+        case .unavailable:
+            "Unavailable"
+        }
+    }
+
+    static func detail(for evidence: SubjectAlertEvidence) -> String {
+        switch evidence {
+        case .empty:
+            "No durable alert names this canonical subject."
+        case .available:
+            "Durable monitoring alerts with an exact canonical subject scope."
+        case .unavailable:
+            "Subject-linked alert authority could not be loaded."
         }
     }
 }

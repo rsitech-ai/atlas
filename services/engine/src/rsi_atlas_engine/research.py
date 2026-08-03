@@ -943,9 +943,13 @@ class ResearchFacade:
         )
 
     def list_workflows(
-        self, *, context: ArtifactCommandContext, limit: int = 50
+        self,
+        *,
+        context: ArtifactCommandContext,
+        limit: int = 50,
+        subject_id: str | None = None,
     ) -> list[WorkflowAttempt]:
-        return self._services.workflow_for(context).list(limit=limit)
+        return self._services.workflow_for(context).list(limit=limit, subject_id=subject_id)
 
 
 def _workflow_response(*, checkpoint: WorkflowCheckpoint, interrupted: bool) -> dict[str, Any]:

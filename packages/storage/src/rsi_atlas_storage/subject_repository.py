@@ -11,11 +11,14 @@ from psycopg import Cursor
 from psycopg.errors import ForeignKeyViolation
 from psycopg.types.json import Jsonb
 from rsi_atlas_contracts import (
+    Alert,
     ArtifactCommandContext,
+    SubjectAlertBinding,
     SubjectDocumentBinding,
     SubjectDocumentRole,
     SubjectRecord,
     SubjectRelationship,
+    build_subject_alert_binding,
     build_subject_document_binding,
 )
 
@@ -36,6 +39,10 @@ class SubjectRelationshipEndpointError(SubjectIntegrityError):
 
 class SubjectDocumentEndpointError(SubjectIntegrityError):
     """Raised when a subject or active document endpoint is unavailable."""
+
+
+class SubjectAlertEndpointError(SubjectIntegrityError):
+    """Raised when a subject or durable alert endpoint is unavailable."""
 
 
 class SubjectRepository:
@@ -451,6 +458,124 @@ class SubjectRepository:
             ).fetchall()
         return [self._decode_document_binding(row[0]) for row in rows]
 
+    def register_alert(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        subject_id: str,
+        alert_id: str,
+        resolution_confidence: float,
+        evidence_refs: tuple[str, ...],
+        recorded_at: datetime,
+    ) -> SubjectAlertBinding:
+        command = ArtifactCommandContext.model_validate(context)
+        with self._database.connect() as connection, connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT 1 FROM atlas_domain.subject_entities
+                WHERE tenant_id = %s AND workspace_id = %s AND subject_id = %s
+                """,
+                (command.tenant_id, command.workspace_id, subject_id),
+            )
+            if cursor.fetchone() is None:
+                raise SubjectAlertEndpointError("subject alert endpoint is missing")
+            cursor.execute(
+                """
+                SELECT payload FROM atlas_monitoring.alerts
+                WHERE tenant_id = %s AND workspace_id = %s AND alert_id = %s
+                """,
+                (command.tenant_id, command.workspace_id, alert_id),
+            )
+            alert_row = cursor.fetchone()
+            if alert_row is None:
+                raise SubjectAlertEndpointError("subject alert endpoint is missing")
+            alert = self._decode_alert(alert_row[0])
+            binding = build_subject_alert_binding(
+                context=command,
+                subject_id=subject_id,
+                alert_id=alert.alert_id,
+                source_subject_id=alert.subject_id,
+                resolution_confidence=resolution_confidence,
+                evidence_refs=evidence_refs,
+                recorded_at=recorded_at,
+            )
+            cursor.execute(
+                """
+                INSERT INTO atlas_domain.subject_alert_bindings (
+                    tenant_id, workspace_id, binding_id, subject_id, alert_id,
+                    source_subject_id, recorded_by_actor_id, registration_trace_id,
+                    recorded_at, payload
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT DO NOTHING
+                """,
+                (
+                    command.tenant_id,
+                    command.workspace_id,
+                    binding.binding_id,
+                    binding.subject_id,
+                    binding.alert_id,
+                    binding.source_subject_id,
+                    command.actor_id,
+                    command.trace_id,
+                    binding.recorded_at,
+                    Jsonb(binding.model_dump(mode="json")),
+                ),
+            )
+            cursor.execute(
+                """
+                SELECT payload FROM atlas_domain.subject_alert_bindings
+                WHERE tenant_id = %s AND workspace_id = %s
+                  AND subject_id = %s AND alert_id = %s
+                """,
+                (command.tenant_id, command.workspace_id, subject_id, alert_id),
+            )
+            stored_row = cursor.fetchone()
+            if stored_row is None:
+                raise SubjectIntegrityError("subject alert binding was not persisted")
+            stored = self._decode_alert_binding(stored_row[0])
+            if stored != binding:
+                raise SubjectConflictError("stored subject alert binding conflicts")
+        return binding
+
+    def list_bound_alerts(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        subject_id: str,
+        limit: int = 200,
+    ) -> list[tuple[SubjectAlertBinding, Alert]]:
+        command = ArtifactCommandContext.model_validate(context)
+        bound = max(1, min(limit, 200))
+        with self._database.connect(autocommit=True) as connection:
+            rows = connection.execute(
+                """
+                SELECT binding.payload, alert.payload
+                FROM atlas_domain.subject_alert_bindings AS binding
+                JOIN atlas_monitoring.alerts AS alert
+                  ON alert.tenant_id = binding.tenant_id
+                 AND alert.workspace_id = binding.workspace_id
+                 AND alert.alert_id = binding.alert_id
+                WHERE binding.tenant_id = %s AND binding.workspace_id = %s
+                  AND binding.subject_id = %s
+                ORDER BY alert.detected_at DESC, binding.binding_id ASC
+                LIMIT %s
+                """,
+                (command.tenant_id, command.workspace_id, subject_id, bound),
+            ).fetchall()
+        records: list[tuple[SubjectAlertBinding, Alert]] = []
+        for row in rows:
+            binding = self._decode_alert_binding(row[0])
+            alert = self._decode_alert(row[1])
+            if (
+                binding.alert_id != alert.alert_id
+                or binding.source_subject_id != alert.subject_id
+                or alert.context.tenant_id != command.tenant_id
+                or alert.context.workspace_id != command.workspace_id
+            ):
+                raise SubjectIntegrityError("subject alert authority is inconsistent")
+            records.append((binding, alert))
+        return records
+
     @staticmethod
     def _decode_subject(payload: object) -> SubjectRecord:
         return SubjectRecord.model_validate_json(dumps(payload, separators=(",", ":")))
@@ -462,6 +587,14 @@ class SubjectRepository:
     @staticmethod
     def _decode_document_binding(payload: object) -> SubjectDocumentBinding:
         return SubjectDocumentBinding.model_validate_json(dumps(payload, separators=(",", ":")))
+
+    @staticmethod
+    def _decode_alert_binding(payload: object) -> SubjectAlertBinding:
+        return SubjectAlertBinding.model_validate_json(dumps(payload, separators=(",", ":")))
+
+    @staticmethod
+    def _decode_alert(payload: object) -> Alert:
+        return Alert.model_validate_json(dumps(payload, separators=(",", ":")))
 
     @staticmethod
     def _identity_keys(record: SubjectRecord) -> Iterable[tuple[str, str, str]]:

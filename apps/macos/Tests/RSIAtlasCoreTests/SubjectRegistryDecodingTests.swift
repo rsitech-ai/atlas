@@ -60,6 +60,29 @@ struct SubjectRegistryDecodingTests {
             )
         }
     }
+
+    @Test
+    func decodesStrictSubjectResearchAndAlertProjections() throws {
+        let research = try SubjectRecord.decoder.decode(
+            [SubjectResearchRecord].self,
+            from: subjectResearchFixtureData()
+        )
+        let alert = try SubjectRecord.decoder.decode(
+            [SubjectAlertRecord].self,
+            from: subjectAlertFixtureData()
+        )
+
+        #expect(research.first?.title == "Protocol risk review")
+        #expect(research.first?.step == .awaitingHuman)
+        #expect(alert.first?.severity == .high)
+        #expect(alert.first?.status == .validated)
+
+        let unknown = String(decoding: subjectAlertFixtureData(), as: UTF8.self)
+            .replacingOccurrences(of: "\"alert_id\":", with: "\"unexpected\":true,\"alert_id\":")
+        #expect(throws: DecodingError.self) {
+            try SubjectRecord.decoder.decode([SubjectAlertRecord].self, from: Data(unknown.utf8))
+        }
+    }
 }
 
 func subjectFixtureData() throws -> Data {
@@ -97,6 +120,56 @@ func subjectDocumentFixtureData() -> Data {
           "resolution_confidence":1.0,
           "evidence_refs":["sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"],
           "recorded_at":"2026-08-03T18:00:00Z"
+        }]
+        """.utf8
+    )
+}
+
+func subjectResearchFixtureData() -> Data {
+    Data(
+        """
+        [{
+          "schema_version":"1.0.0",
+          "context":{
+            "tenant_id":"11111111-1111-4111-8111-111111111111",
+            "workspace_id":"22222222-2222-4222-8222-222222222222",
+            "actor_id":"33333333-3333-4333-8333-333333333333",
+            "trace_id":"44444444-4444-4444-8444-444444444444"
+          },
+          "subject_id":"subject:55555555555545558555555555555555",
+          "workflow_id":"77777777-7777-4777-8777-777777777777",
+          "query_id":"88888888-8888-4888-8888-888888888888",
+          "title":"Protocol risk review",
+          "step":"awaiting_human",
+          "report_id":"report:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "updated_at":"2026-08-03T18:00:00Z",
+          "document_version_ids":["canonical:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]
+        }]
+        """.utf8
+    )
+}
+
+func subjectAlertFixtureData() -> Data {
+    Data(
+        """
+        [{
+          "schema_version":"1.0.0",
+          "context":{
+            "tenant_id":"11111111-1111-4111-8111-111111111111",
+            "workspace_id":"22222222-2222-4222-8222-222222222222",
+            "actor_id":"33333333-3333-4333-8333-333333333333",
+            "trace_id":"44444444-4444-4444-8444-444444444444"
+          },
+          "subject_id":"subject:55555555555545558555555555555555",
+          "source_subject_id":"instrument:btc-usd",
+          "alert_id":"alert:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "rule_id":"rule:price_threshold",
+          "severity":"high",
+          "status":"validated",
+          "detected_at":"2026-08-03T18:00:00Z",
+          "event_time":"2026-08-03T17:59:00Z",
+          "change_summary":"Price crossed the configured threshold.",
+          "affected_report_ids":["report:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"]
         }]
         """.utf8
     )

@@ -497,6 +497,35 @@ def test_workflow_store_roundtrip() -> None:
     assert loaded.title == "Fees"
 
 
+def test_workflow_store_lists_exact_canonical_subject_scope() -> None:
+    store = InMemoryWorkflowStore()
+    subject_id = "subject:10000000000040008000000000000001"
+    matching = _query().model_copy(update={"subject_ids": (subject_id,)})
+    other = _query().model_copy(
+        update={
+            "query_id": uuid4(),
+            "subject_ids": ("subject:10000000000040008000000000000002",),
+        }
+    )
+    for query in (matching, other):
+        store.save(
+            WorkflowAttempt(
+                checkpoint=WorkflowCheckpoint(
+                    workflow_id=workflow_id_for_query(query_id=query.query_id),
+                    query_id=query.query_id,
+                    step=WorkflowStep.PLANNED,
+                    updated_at=NOW,
+                ),
+                title="Scoped research",
+                query=query,
+            )
+        )
+
+    listed = store.list(limit=50, subject_id=subject_id)
+
+    assert [item.query for item in listed] == [matching]
+
+
 def test_failed_repair_checkpoint_requires_exact_nonvalidated_binding() -> None:
     workflow_id = workflow_id_for_query(query_id=QUERY_ID)
     with pytest.raises(ValueError, match="repair review binding is incomplete"):

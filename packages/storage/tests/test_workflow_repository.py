@@ -9,7 +9,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
-from rsi_atlas_contracts import ArtifactCommandContext
+from rsi_atlas_contracts import ArtifactCommandContext, QueryFamily, ResearchQuery
 from rsi_atlas_research.workflow import (
     PostgresWorkflowStore,
     WorkflowAttempt,
@@ -61,13 +61,36 @@ def test_workflow_repository_roundtrip(postgres_database: PostgresDatabase) -> N
         detail="awaiting review",
         updated_at=NOW,
     )
-    store.save(WorkflowAttempt(checkpoint=checkpoint, title="Fees"))
+    subject_id = "subject:10000000000040008000000000000001"
+    query = ResearchQuery(
+        context=context,
+        query_id=query_id,
+        text="Protocol fee review",
+        subject_ids=(subject_id,),
+        document_version_ids=("canonical:" + ("b" * 64),),
+        chunk_set_ids=("chunkset:" + ("c" * 64),),
+        as_of=NOW,
+        query_family=QueryFamily.NARRATIVE_EXPLANATION,
+        latency_budget_ms=5_000,
+        context_budget_tokens=2_048,
+    )
+    store.save(WorkflowAttempt(checkpoint=checkpoint, title="Fees", query=query))
     loaded = store.get(workflow_id)
     assert loaded is not None
     assert loaded.checkpoint == checkpoint
     assert loaded.title == "Fees"
     listed = store.list(limit=10)
     assert any(item.checkpoint.workflow_id == workflow_id for item in listed)
+    scoped = store.list(limit=10, subject_id=subject_id)
+    assert [item.checkpoint.workflow_id for item in scoped] == [workflow_id]
+    assert scoped[0].query == query
+    assert (
+        store.list(
+            limit=10,
+            subject_id="subject:10000000000040008000000000000002",
+        )
+        == []
+    )
 
 
 def test_workflow_repository_persists_failed_repair_review_checkpoint(

@@ -1,22 +1,30 @@
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
 from rsi_atlas_contracts import (
+    AlertLifecycle,
     ArtifactCommandContext,
+    MaterialityOutcome,
+    QueryFamily,
+    ResearchQuery,
     ResolutionDecision,
+    SubjectAlertBinding,
     SubjectDocumentBinding,
     SubjectDocumentRole,
     SubjectRecord,
     SubjectRelationship,
     SubjectRelationshipType,
     SubjectType,
+    build_subject_alert_binding,
     build_subject_document_binding,
     build_subject_record,
     build_subject_relationship,
 )
 from rsi_atlas_engine.api import create_app
+from rsi_atlas_research import WorkflowStep
 from rsi_atlas_storage import SubjectConflictError, SubjectRelationshipEndpointError
 
 TENANT_ID = UUID("10000000-0000-4000-8000-000000000001")
@@ -67,6 +75,8 @@ class SubjectStub:
         self.subjects: list[SubjectRecord] = []
         self.relationships: list[SubjectRelationship] = []
         self.documents: list[SubjectDocumentBinding] = []
+        self.alerts: dict[str, object] = {}
+        self.alert_bindings: list[tuple[SubjectAlertBinding, object]] = []
 
     def save_subject(self, *, subject: SubjectRecord) -> SubjectRecord:
         assert subject.context == _context()
@@ -149,6 +159,40 @@ class SubjectStub:
         assert context == _context()
         assert limit == 200
         return [item for item in self.documents if item.subject_id == subject_id]
+
+    def register_alert(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        subject_id: str,
+        alert_id: str,
+        resolution_confidence: float,
+        evidence_refs: tuple[str, ...],
+        recorded_at: datetime,
+    ) -> SubjectAlertBinding:
+        alert = self.alerts[alert_id]
+        binding = build_subject_alert_binding(
+            context=context,
+            subject_id=subject_id,
+            alert_id=alert_id,
+            source_subject_id=alert.subject_id,  # type: ignore[attr-defined]
+            resolution_confidence=resolution_confidence,
+            evidence_refs=evidence_refs,
+            recorded_at=recorded_at,
+        )
+        self.alert_bindings.append((binding, alert))
+        return binding
+
+    def list_bound_alerts(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        subject_id: str,
+        limit: int,
+    ) -> list[tuple[SubjectAlertBinding, object]]:
+        assert context == _context()
+        assert limit == 200
+        return [item for item in self.alert_bindings if item[0].subject_id == subject_id]
 
 
 def _registration_payload() -> dict[str, object]:
@@ -280,6 +324,169 @@ def test_subject_document_registration_binds_exact_active_evidence() -> None:
         json={**payload, "resolution_confidence": "1.0"},
     )
     assert coercion.status_code == 422
+
+
+def test_subject_dossier_lists_only_exact_research_and_alert_authority() -> None:
+    service = SubjectStub()
+    subject = _subject()
+    service.subjects = [subject]
+    workflow_id = UUID("40000000-0000-4000-8000-000000000001")
+    query = ResearchQuery(
+        context=_context(),
+        query_id=UUID("40000000-0000-4000-8000-000000000002"),
+        text="Review protocol risk",
+        subject_ids=(subject.subject_id,),
+        document_version_ids=("canonical:" + ("a" * 64),),
+        chunk_set_ids=("chunkset:" + ("b" * 64),),
+        as_of=NOW,
+        query_family=QueryFamily.NARRATIVE_EXPLANATION,
+        latency_budget_ms=5_000,
+        context_budget_tokens=2_048,
+    )
+
+    class ResearchStub:
+        def list_workflows(
+            self,
+            *,
+            context: ArtifactCommandContext,
+            limit: int,
+            subject_id: str | None = None,
+        ) -> list[object]:
+            assert context == _context()
+            assert limit == 200
+            assert subject_id == subject.subject_id
+            return [
+                SimpleNamespace(
+                    checkpoint=SimpleNamespace(
+                        workflow_id=workflow_id,
+                        query_id=query.query_id,
+                        step=WorkflowStep.AWAITING_HUMAN,
+                        report_id="report:" + ("c" * 64),
+                        updated_at=NOW,
+                    ),
+                    title="Protocol risk review",
+                    query=query,
+                ),
+                SimpleNamespace(query=query.model_copy(update={"subject_ids": ()})),
+            ]
+
+    alert_id = "alert:" + ("d" * 64)
+
+    service.alerts[alert_id] = SimpleNamespace(
+        context=_context(),
+        subject_id="instrument:btc-usd",
+        alert_id=alert_id,
+        rule_id="rule:price_threshold",
+        severity=MaterialityOutcome.HIGH,
+        status=AlertLifecycle.VALIDATED,
+        detected_at=NOW,
+        event_time=NOW,
+        change_summary="Price crossed the configured threshold.",
+        affected_report_ids=("report:" + ("e" * 64),),
+    )
+
+    client = TestClient(
+        create_app(
+            subject_service=service,
+            research_service=ResearchStub(),  # type: ignore[arg-type]
+            require_ipc_auth=False,
+        )
+    )
+    registered_alert = client.post(
+        f"/v1/workspaces/{WORKSPACE_ID}/subjects/{subject.subject_id}/alerts",
+        headers=_headers(),
+        json={
+            "alert_id": alert_id,
+            "resolution_confidence": 1.0,
+            "evidence_refs": ["observation:" + ("f" * 64)],
+            "recorded_at": NOW.isoformat().replace("+00:00", "Z"),
+        },
+    )
+    research = client.get(
+        f"/v1/workspaces/{WORKSPACE_ID}/subjects/{subject.subject_id}/research",
+        headers=_headers(),
+    )
+    alerts = client.get(
+        f"/v1/workspaces/{WORKSPACE_ID}/subjects/{subject.subject_id}/alerts",
+        headers=_headers(),
+    )
+
+    assert research.status_code == 200
+    assert research.json()[0]["workflow_id"] == str(workflow_id)
+    assert research.json()[0]["subject_id"] == subject.subject_id
+    assert research.json()[0]["step"] == "awaiting_human"
+    assert alerts.status_code == 200
+    assert registered_alert.status_code == 201
+    assert registered_alert.json()["source_subject_id"] == "instrument:btc-usd"
+    assert alerts.json()[0]["alert_id"] == alert_id
+    assert alerts.json()[0]["subject_id"] == subject.subject_id
+    assert alerts.json()[0]["source_subject_id"] == "instrument:btc-usd"
+    assert alerts.json()[0]["status"] == "validated"
+
+
+def test_subject_dossier_authority_requires_registered_subject_and_sanitizes_failure() -> None:
+    class FailingResearch:
+        def list_workflows(self, **_kwargs: object) -> list[object]:
+            raise RuntimeError("private database path")
+
+    service = SubjectStub()
+    subject = _subject()
+    service.subjects = [subject]
+    client = TestClient(
+        create_app(
+            subject_service=service,
+            research_service=FailingResearch(),  # type: ignore[arg-type]
+            require_ipc_auth=False,
+        )
+    )
+    missing = client.get(
+        f"/v1/workspaces/{WORKSPACE_ID}/subjects/subject:{'f' * 32}/research",
+        headers=_headers(),
+    )
+    failed = client.get(
+        f"/v1/workspaces/{WORKSPACE_ID}/subjects/{subject.subject_id}/research",
+        headers=_headers(),
+    )
+
+    assert missing.status_code == 404
+    assert missing.json() == {"detail": "Subject was not found."}
+    assert failed.status_code == 503
+    assert failed.json() == {"detail": "Subject research authority is temporarily unavailable."}
+
+
+def test_workflow_start_rejects_unregistered_canonical_subject_scope() -> None:
+    class NeverStarts:
+        def start_workflow(self, **_kwargs: object) -> dict[str, object]:
+            raise AssertionError("workflow must not start without subject authority")
+
+    query = ResearchQuery(
+        context=_context(),
+        query_id=UUID("40000000-0000-4000-8000-000000000003"),
+        text="Review missing subject authority",
+        subject_ids=("subject:" + ("f" * 32),),
+        document_version_ids=("canonical:" + ("a" * 64),),
+        chunk_set_ids=("chunkset:" + ("b" * 64),),
+        as_of=NOW,
+        query_family=QueryFamily.NARRATIVE_EXPLANATION,
+        latency_budget_ms=5_000,
+        context_budget_tokens=2_048,
+    )
+    client = TestClient(
+        create_app(
+            subject_service=SubjectStub(),
+            research_service=NeverStarts(),  # type: ignore[arg-type]
+            require_ipc_auth=False,
+        )
+    )
+
+    response = client.post(
+        f"/v1/workspaces/{WORKSPACE_ID}/research/workflows:start",
+        headers=_headers(),
+        json={"query": query.model_dump(mode="json"), "title": "Missing authority"},
+    )
+
+    assert response.status_code == 422
+    assert response.json() == {"detail": "Canonical subject authority is missing."}
 
 
 def test_subject_conflicts_and_integrity_failures_are_sanitized() -> None:
