@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 from datetime import UTC, datetime
 from json import dumps
 from pathlib import Path
@@ -17,6 +18,7 @@ from rsi_atlas_contracts import (
     NetworkProfile,
     QueryFamily,
     ReportDraft,
+    ReportRepairFailureKind,
     ResearchQuery,
     citation_binding_id,
     report_draft_id,
@@ -25,9 +27,52 @@ from rsi_atlas_engine.api import create_app
 from rsi_atlas_engine.ingestion import DocumentIngestionServices
 from rsi_atlas_engine.research import ResearchFacade, ResearchServices
 from rsi_atlas_engine.safe_mode import runtime_safe_mode
-from rsi_atlas_research.workflow import workflow_id_for_query
+from rsi_atlas_research.workflow import ReportValidationFailure, workflow_id_for_query
 
 RECORDED_AT = datetime(2026, 7, 28, 12, 0, tzinfo=UTC)
+
+
+class _InjectedInitialValidationFailures:
+    def __init__(
+        self,
+        wrapped: object,
+        *,
+        citation_titles: tuple[str, ...] = (),
+        lineage_titles: tuple[str, ...] = (),
+    ) -> None:
+        self._wrapped = wrapped
+        self._citation_titles = set(citation_titles)
+        self._lineage_titles = set(lineage_titles)
+        self._failed: set[tuple[str, str]] = set()
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._wrapped, name)
+
+    def validate_report_citations(self, **kwargs: object) -> object:
+        report = kwargs["report"]
+        title = str(report.title)
+        key = ("citation", title)
+        if title in self._citation_titles and key not in self._failed:
+            self._failed.add(key)
+            raise ReportValidationFailure(
+                failure_kind=ReportRepairFailureKind.MISSING_CITATION,
+                affected_section_ids=("findings",),
+                deterministic_failure_codes=("citation_validation_failed",),
+            )
+        return self._wrapped.validate_report_citations(**kwargs)
+
+    def validate_report_lineage(self, **kwargs: object) -> object:
+        report = kwargs["report"]
+        title = str(report.title)
+        key = ("lineage", title)
+        if title in self._lineage_titles and key not in self._failed:
+            self._failed.add(key)
+            raise ReportValidationFailure(
+                failure_kind=ReportRepairFailureKind.UNSUPPORTED_CLAIM,
+                affected_section_ids=("findings",),
+                deterministic_failure_codes=("lineage_validation_failed",),
+            )
+        return self._wrapped.validate_report_lineage(**kwargs)
 
 
 @pytest.mark.skipif(
@@ -117,6 +162,13 @@ def test_evidence_to_cited_report_survives_facade_restart_and_one_review(
         database_conninfo=conninfo,
         safe_mode=safe_mode,
     )
+    first_services = replace(
+        first_services,
+        orchestrator=_InjectedInitialValidationFailures(
+            first_services.orchestrator,
+            lineage_titles=("Protocol evidence review",),
+        ),  # type: ignore[arg-type]
+    )
     first_client = TestClient(
         create_app(
             research_service=ResearchFacade(first_services),
@@ -154,7 +206,8 @@ def test_evidence_to_cited_report_survives_facade_restart_and_one_review(
         },
     )
     assert started.status_code == 200, started.text
-    assert started.json()["checkpoint"]["step"] == "awaiting_human"
+    assert started.json()["checkpoint"]["step"] == "citations_validated"
+    assert started.json()["interrupted"] is True
     workflow_id = workflow_id_for_query(query_id=query.query_id)
 
     before_restart = first_client.get(
@@ -163,7 +216,7 @@ def test_evidence_to_cited_report_survives_facade_restart_and_one_review(
     )
     assert before_restart.status_code == 200, before_restart.text
     waiting = before_restart.json()["workflow"]
-    assert waiting["checkpoint"]["step"] == "awaiting_human"
+    assert waiting["checkpoint"]["step"] == "citations_validated"
     assert waiting["report"]["assertions"]
     assert waiting["citations"]
     assert waiting["citations"][0]["page_numbers"]
@@ -199,17 +252,12 @@ def test_evidence_to_cited_report_survives_facade_restart_and_one_review(
             }
         )
     )
-    repair_started = first_client.post(
-        f"/v1/workspaces/{context.workspace_id}/research/workflows/{workflow_id}/repairs:start",
-        headers=headers,
-        json={
-            "failure_kind": "overstrong_wording",
-            "affected_section_ids": [original_report.sections[0].section_id],
-            "deterministic_failure_codes": ["unsupported_claim"],
-        },
-    )
-    assert repair_started.status_code == 200, repair_started.text
-    repair_task_id = repair_started.json()["task"]["task_id"]
+    initial_task = waiting["repair_cycles"][-1]["task"]
+    assert initial_task["round_number"] == 1
+    assert initial_task["failure_kind"] == "unsupported_claim"
+    assert initial_task["affected_section_ids"] == [original_report.sections[0].section_id]
+    assert initial_task["deterministic_failure_codes"] == ["lineage_validation_failed"]
+    repair_task_id = initial_task["task_id"]
     premature_approval = first_client.post(
         f"/v1/workspaces/{context.workspace_id}/research/workflows/{workflow_id}:resume",
         headers=headers,
@@ -234,7 +282,7 @@ def test_evidence_to_cited_report_survives_facade_restart_and_one_review(
     assert automatically_advanced.status_code == 200, automatically_advanced.text
     second_task = automatically_advanced.json()["workflow"]["repair_cycles"][-1]["task"]
     assert second_task["round_number"] == 2
-    assert second_task["failure_kind"] == "overstrong_wording"
+    assert second_task["failure_kind"] == "unsupported_claim"
     assert second_task["deterministic_failure_codes"] == ["citation_validation_failed"]
     second_task_id = second_task["task_id"]
     repaired_report = ReportDraft.model_validate(
@@ -266,6 +314,14 @@ def test_evidence_to_cited_report_survives_facade_restart_and_one_review(
         environ=environment,
         database_conninfo=conninfo,
         safe_mode=safe_mode,
+    )
+    restarted_services = replace(
+        restarted_services,
+        orchestrator=_InjectedInitialValidationFailures(
+            restarted_services.orchestrator,
+            citation_titles=("Evidence-changing repair",),
+            lineage_titles=("Repeated repair failure",),
+        ),  # type: ignore[arg-type]
     )
     restarted_client = TestClient(
         create_app(
@@ -345,18 +401,10 @@ def test_evidence_to_cited_report_survives_facade_restart_and_one_review(
     evidence_original = ReportDraft.model_validate_json(
         dumps(evidence_waiting.json()["workflow"]["report"])
     )
-    evidence_task_response = restarted_client.post(
-        f"/v1/workspaces/{context.workspace_id}/research/workflows/"
-        f"{evidence_workflow_id}/repairs:start",
-        headers=headers,
-        json={
-            "failure_kind": "missing_citation",
-            "affected_section_ids": [evidence_original.sections[0].section_id],
-            "deterministic_failure_codes": ["missing_citation"],
-        },
-    )
-    assert evidence_task_response.status_code == 200, evidence_task_response.text
-    evidence_task_id = evidence_task_response.json()["task"]["task_id"]
+    evidence_cycle = evidence_waiting.json()["workflow"]["repair_cycles"][-1]
+    assert evidence_cycle["task"]["failure_kind"] == "missing_citation"
+    assert evidence_cycle["task"]["deterministic_failure_codes"] == ["citation_validation_failed"]
+    evidence_task_id = evidence_cycle["task"]["task_id"]
     blocked_same_run = restarted_client.post(
         f"/v1/workspaces/{context.workspace_id}/research/workflows/"
         f"{evidence_workflow_id}/repairs/{evidence_task_id}:regenerate",
@@ -530,17 +578,10 @@ def test_evidence_to_cited_report_survives_facade_restart_and_one_review(
             }
         )
     )
-    repeated_round_one = restarted_client.post(
-        f"/v1/workspaces/{context.workspace_id}/research/workflows/{repeated_workflow_id}/repairs:start",
-        headers=headers,
-        json={
-            "failure_kind": "overstrong_wording",
-            "affected_section_ids": [repeated_original.sections[0].section_id],
-            "deterministic_failure_codes": ["unsupported_claim"],
-        },
-    )
-    assert repeated_round_one.status_code == 200, repeated_round_one.text
-    repeated_round_one_id = repeated_round_one.json()["task"]["task_id"]
+    repeated_cycle = repeated_waiting_response.json()["workflow"]["repair_cycles"][-1]
+    assert repeated_cycle["task"]["failure_kind"] == "unsupported_claim"
+    assert repeated_cycle["task"]["deterministic_failure_codes"] == ["lineage_validation_failed"]
+    repeated_round_one_id = repeated_cycle["task"]["task_id"]
     repeated_round_one_result = restarted_client.post(
         f"/v1/workspaces/{context.workspace_id}/research/workflows/{repeated_workflow_id}/repairs/{repeated_round_one_id}:submit",
         headers=headers,

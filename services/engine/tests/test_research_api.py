@@ -1349,11 +1349,19 @@ def test_research_workflow_start_and_resume_routes() -> None:
     assert resumed.json()["interrupted"] is False
 
 
-def test_research_workflow_repair_routes_are_typed_and_server_authoritative() -> None:
+def test_research_workflow_repair_submission_is_typed_and_server_authoritative() -> None:
     service = FakeResearchService()
     client = TestClient(create_app(research_service=service))
     workflow_id = workflow_id_for_query(query_id=QUERY_ID)
-    started = client.post(
+    task = service.start_workflow_repair(
+        context=_context(),
+        workflow_id=workflow_id,
+        failure_kind=ReportRepairFailureKind.OVERSTRONG_WORDING,
+        affected_section_ids=("findings",),
+        deterministic_failure_codes=("unsupported_claim",),
+    )
+    task_id = task.task_id
+    caller_authored_start = client.post(
         f"/v1/workspaces/{WORKSPACE_ID}/research/workflows/{workflow_id}/repairs:start",
         headers=_headers(),
         json={
@@ -1362,8 +1370,7 @@ def test_research_workflow_repair_routes_are_typed_and_server_authoritative() ->
             "deterministic_failure_codes": ["unsupported_claim"],
         },
     )
-    assert started.status_code == 200, started.text
-    task_id = started.json()["task"]["task_id"]
+    assert caller_authored_start.status_code == 404
     original = service.repair_original
     candidate = ReportDraft.model_validate(
         original.model_copy(
@@ -1390,29 +1397,19 @@ def test_research_workflow_repair_routes_are_typed_and_server_authoritative() ->
     assert submitted.status_code == 200, submitted.text
     assert submitted.json()["revalidation"]["next_action"] == "review_repaired_report"
 
-    malformed = client.post(
-        f"/v1/workspaces/{WORKSPACE_ID}/research/workflows/{workflow_id}/repairs:start",
-        headers=_headers(),
-        json={"failure_kind": "overstrong_wording"},
-    )
-    assert malformed.status_code == 422
-
 
 def test_research_workflow_scoped_repair_edit_route_derives_candidate_server_side() -> None:
     service = FakeResearchService()
     client = TestClient(create_app(research_service=service))
     workflow_id = workflow_id_for_query(query_id=QUERY_ID)
-    started = client.post(
-        f"/v1/workspaces/{WORKSPACE_ID}/research/workflows/{workflow_id}/repairs:start",
-        headers=_headers(),
-        json={
-            "failure_kind": "overstrong_wording",
-            "affected_section_ids": ["findings"],
-            "deterministic_failure_codes": ["unsupported_claim"],
-        },
+    task = service.start_workflow_repair(
+        context=_context(),
+        workflow_id=workflow_id,
+        failure_kind=ReportRepairFailureKind.OVERSTRONG_WORDING,
+        affected_section_ids=("findings",),
+        deterministic_failure_codes=("unsupported_claim",),
     )
-    assert started.status_code == 200, started.text
-    task_id = started.json()["task"]["task_id"]
+    task_id = task.task_id
     original_section = service.repair_original.sections[0]
 
     submitted = client.post(
@@ -1459,17 +1456,14 @@ def test_research_workflow_repair_retrieval_expansion_route_is_typed() -> None:
     service = FakeResearchService()
     client = TestClient(create_app(research_service=service))
     workflow_id = workflow_id_for_query(query_id=QUERY_ID)
-    started = client.post(
-        f"/v1/workspaces/{WORKSPACE_ID}/research/workflows/{workflow_id}/repairs:start",
-        headers=_headers(),
-        json={
-            "failure_kind": "missing_citation",
-            "affected_section_ids": ["findings"],
-            "deterministic_failure_codes": ["missing_citation"],
-        },
+    task = service.start_workflow_repair(
+        context=_context(),
+        workflow_id=workflow_id,
+        failure_kind=ReportRepairFailureKind.MISSING_CITATION,
+        affected_section_ids=("findings",),
+        deterministic_failure_codes=("missing_citation",),
     )
-    assert started.status_code == 200, started.text
-    task_id = started.json()["task"]["task_id"]
+    task_id = task.task_id
     expanded_query = ResearchQuery(
         context=_context(),
         query_id=UUID("00000000-0000-4000-8000-0000000000ab"),

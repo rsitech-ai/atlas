@@ -199,7 +199,12 @@ class ReportRepairCoordinator:
                 )
                 round_number = 2
                 deterministic_failure_codes = prior.deterministic_failure_codes
-        bindings = self._bindings(context=context, report=original)
+        try:
+            bindings = self._bindings(context=context, report=original)
+        except ReportNumericalValidatorError:
+            if failure_kind is not ReportRepairFailureKind.NUMERICAL_MISMATCH:
+                raise
+            bindings = ()
         proposed = create_report_repair_task(
             report=original,
             round_number=round_number,
