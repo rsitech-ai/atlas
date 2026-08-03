@@ -120,12 +120,16 @@ from rsi_atlas_engine.subject_projection import (
     SubjectChainProjection,
     SubjectClaimProjection,
     SubjectContradictionProjection,
+    SubjectDevelopmentProjection,
+    SubjectGovernanceProjection,
     SubjectMarketProjection,
     SubjectResearchProjection,
     build_subject_alert_projection,
     build_subject_chain_projection,
     build_subject_claim_projection,
     build_subject_contradiction_projection,
+    build_subject_development_projection,
+    build_subject_governance_projection,
     build_subject_market_projection,
     build_subject_research_projection,
 )
@@ -1159,6 +1163,90 @@ def create_app(
             raise HTTPException(
                 status_code=503,
                 detail="Subject chain authority is temporarily unavailable.",
+            ) from error
+
+    @application.get(
+        "/v1/workspaces/{workspace_id}/subjects/{subject_id}/governance",
+        response_model=list[SubjectGovernanceProjection],
+    )
+    async def list_subject_governance(
+        request: Request,
+        workspace_id: UUID,
+        subject_id: str,
+        limit: int = Query(default=200, ge=1, le=200),
+    ) -> tuple[SubjectGovernanceProjection, ...]:
+        if _SUBJECT_ID_PATTERN.fullmatch(subject_id) is None:
+            raise HTTPException(status_code=422, detail="Subject identifier is invalid.")
+        context = _workspace_context(request, workspace_id)
+        try:
+            subjects = await run_in_threadpool(resolve_subjects)
+            subject = await run_in_threadpool(
+                subjects.get_subject,
+                context=context,
+                subject_id=subject_id,
+            )
+            if subject is None:
+                raise HTTPException(status_code=404, detail="Subject was not found.")
+            observations = await run_in_threadpool(
+                subjects.list_bound_observations,
+                context=context,
+                subject_id=subject_id,
+                authority=SubjectObservationAuthority.GOVERNANCE,
+                limit=limit,
+            )
+            return build_subject_governance_projection(
+                context=context,
+                subject_id=subject_id,
+                bound_observations=observations,
+            )
+        except HTTPException:
+            raise
+        except Exception as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Subject governance authority is temporarily unavailable.",
+            ) from error
+
+    @application.get(
+        "/v1/workspaces/{workspace_id}/subjects/{subject_id}/development",
+        response_model=list[SubjectDevelopmentProjection],
+    )
+    async def list_subject_development(
+        request: Request,
+        workspace_id: UUID,
+        subject_id: str,
+        limit: int = Query(default=200, ge=1, le=200),
+    ) -> tuple[SubjectDevelopmentProjection, ...]:
+        if _SUBJECT_ID_PATTERN.fullmatch(subject_id) is None:
+            raise HTTPException(status_code=422, detail="Subject identifier is invalid.")
+        context = _workspace_context(request, workspace_id)
+        try:
+            subjects = await run_in_threadpool(resolve_subjects)
+            subject = await run_in_threadpool(
+                subjects.get_subject,
+                context=context,
+                subject_id=subject_id,
+            )
+            if subject is None:
+                raise HTTPException(status_code=404, detail="Subject was not found.")
+            observations = await run_in_threadpool(
+                subjects.list_bound_observations,
+                context=context,
+                subject_id=subject_id,
+                authority=SubjectObservationAuthority.DEVELOPMENT,
+                limit=limit,
+            )
+            return build_subject_development_projection(
+                context=context,
+                subject_id=subject_id,
+                bound_observations=observations,
+            )
+        except HTTPException:
+            raise
+        except Exception as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Subject development authority is temporarily unavailable.",
             ) from error
 
     @application.post(

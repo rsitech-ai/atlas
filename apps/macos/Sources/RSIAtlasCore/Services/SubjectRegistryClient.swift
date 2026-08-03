@@ -36,6 +36,18 @@ public enum SubjectChainEvidence: Sendable, Equatable {
     case unavailable
 }
 
+public enum SubjectGovernanceEvidence: Sendable, Equatable {
+    case empty
+    case available([SubjectGovernanceRecord])
+    case unavailable
+}
+
+public enum SubjectDevelopmentEvidence: Sendable, Equatable {
+    case empty
+    case available([SubjectDevelopmentRecord])
+    case unavailable
+}
+
 public enum SubjectClaimEvidence: Sendable, Equatable {
     case empty
     case available([SubjectClaimRecord])
@@ -57,6 +69,8 @@ public struct SubjectRegistrySnapshot: Sendable, Equatable {
     public let alerts: SubjectAlertEvidence
     public let market: SubjectMarketEvidence
     public let chain: SubjectChainEvidence
+    public let governance: SubjectGovernanceEvidence
+    public let development: SubjectDevelopmentEvidence
     public let claims: SubjectClaimEvidence
     public let contradictions: SubjectContradictionEvidence
 
@@ -69,6 +83,8 @@ public struct SubjectRegistrySnapshot: Sendable, Equatable {
         alerts: SubjectAlertEvidence,
         market: SubjectMarketEvidence,
         chain: SubjectChainEvidence,
+        governance: SubjectGovernanceEvidence = .unavailable,
+        development: SubjectDevelopmentEvidence = .unavailable,
         claims: SubjectClaimEvidence,
         contradictions: SubjectContradictionEvidence
     ) {
@@ -80,6 +96,8 @@ public struct SubjectRegistrySnapshot: Sendable, Equatable {
         self.alerts = alerts
         self.market = market
         self.chain = chain
+        self.governance = governance
+        self.development = development
         self.claims = claims
         self.contradictions = contradictions
     }
@@ -139,6 +157,8 @@ public struct SubjectRegistryClient: SubjectRegistryLoading {
                 alerts: .empty,
                 market: .empty,
                 chain: .empty,
+                governance: .empty,
+                development: .empty,
                 claims: .empty,
                 contradictions: .empty
             )
@@ -257,6 +277,40 @@ public struct SubjectRegistryClient: SubjectRegistryLoading {
         } catch {
             chain = .unavailable
         }
+        let governance: SubjectGovernanceEvidence
+        do {
+            let records: [SubjectGovernanceRecord] = try await load(
+                path: "v1/workspaces/\(workspacePath)/subjects/\(selectedID)/governance"
+            )
+            guard records.count <= 200,
+                  Set(records.map(\.observationID)).count == records.count,
+                  records.allSatisfy({ scoped($0.context) && $0.subjectID == selectedID })
+            else {
+                throw EngineClientError.incompatibleContract
+            }
+            governance = records.isEmpty ? .empty : .available(records)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            governance = .unavailable
+        }
+        let development: SubjectDevelopmentEvidence
+        do {
+            let records: [SubjectDevelopmentRecord] = try await load(
+                path: "v1/workspaces/\(workspacePath)/subjects/\(selectedID)/development"
+            )
+            guard records.count <= 200,
+                  Set(records.map(\.observationID)).count == records.count,
+                  records.allSatisfy({ scoped($0.context) && $0.subjectID == selectedID })
+            else {
+                throw EngineClientError.incompatibleContract
+            }
+            development = records.isEmpty ? .empty : .available(records)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            development = .unavailable
+        }
         let claims: SubjectClaimEvidence
         do {
             let records: [SubjectClaimRecord] = try await load(
@@ -300,6 +354,8 @@ public struct SubjectRegistryClient: SubjectRegistryLoading {
             alerts: alerts,
             market: market,
             chain: chain,
+            governance: governance,
+            development: development,
             claims: claims,
             contradictions: contradictions
         )

@@ -19,6 +19,8 @@ from rsi_atlas_engine.subject_projection import (
     build_subject_chain_projection,
     build_subject_claim_projection,
     build_subject_contradiction_projection,
+    build_subject_development_projection,
+    build_subject_governance_projection,
     build_subject_market_projection,
     build_subject_research_projection,
 )
@@ -353,6 +355,63 @@ def test_subject_market_projection_preserves_exact_decimal_market_values() -> No
         "64000.50",
         "USD",
     )
+
+
+def test_subject_governance_and_development_projections_preserve_source_authority() -> None:
+    governance_import = import_fixture(
+        context=_context(),
+        fixture_name="governance_proposal.json",
+        now=NOW,
+    )
+    development_import = import_fixture(
+        context=_context(),
+        fixture_name="github_release.json",
+        now=NOW,
+    )
+    assert governance_import.observation is not None
+    assert development_import.observation is not None
+    governance = governance_import.observation
+    development = development_import.observation
+    governance_binding = build_subject_observation_binding(
+        context=_context(),
+        subject_id=SUBJECT_ID,
+        authority=SubjectObservationAuthority.GOVERNANCE,
+        observation_id=governance.header.observation_id,
+        observation_type=governance.header.observation_type,
+        source_subject_id="protocol:uniswap",
+        resolution_confidence=1.0,
+        evidence_refs=(governance.header.observation_id,),
+        recorded_at=NOW,
+    )
+    development_binding = build_subject_observation_binding(
+        context=_context(),
+        subject_id=SUBJECT_ID,
+        authority=SubjectObservationAuthority.DEVELOPMENT,
+        observation_id=development.header.observation_id,
+        observation_type=development.header.observation_type,
+        source_subject_id="repo:rsi/atlas",
+        resolution_confidence=1.0,
+        evidence_refs=(development.header.observation_id,),
+        recorded_at=NOW,
+    )
+
+    governance_projection = build_subject_governance_projection(
+        context=_context(),
+        subject_id=SUBJECT_ID,
+        bound_observations=((governance_binding, governance),),
+    )
+    development_projection = build_subject_development_projection(
+        context=_context(),
+        subject_id=SUBJECT_ID,
+        bound_observations=((development_binding, development),),
+    )
+
+    assert governance_projection[0].proposal_id == "prop-42"
+    assert governance_projection[0].status == "executed"
+    assert governance_projection[0].participation_bps == 4_200
+    assert development_projection[0].repository == "rsi/atlas"
+    assert development_projection[0].event_type == "release"
+    assert development_projection[0].ref == "v0.1.0"
 
 
 @pytest.mark.parametrize(

@@ -213,3 +213,72 @@ def test_subject_observation_binding_preserves_canonical_and_source_authority(
             evidence_refs=(imported.observation.header.observation_id,),
             recorded_at=now,
         )
+
+
+@pytest.mark.parametrize(
+    ("fixture_name", "authority", "source_subject_id"),
+    [
+        (
+            "governance_proposal.json",
+            SubjectObservationAuthority.GOVERNANCE,
+            "protocol:uniswap",
+        ),
+        (
+            "github_release.json",
+            SubjectObservationAuthority.DEVELOPMENT,
+            "repo:rsi/atlas",
+        ),
+    ],
+)
+def test_subject_governance_and_development_bindings_persist_exact_source_authority(
+    postgres_database: PostgresDatabase,
+    fixture_name: str,
+    authority: SubjectObservationAuthority,
+    source_subject_id: str,
+) -> None:
+    now = datetime(2026, 8, 3, 21, 0, tzinfo=UTC)
+    context = _context()
+    subject = build_subject_record(
+        context=context,
+        subject_uuid=uuid4(),
+        subject_type=SubjectType.PROTOCOL,
+        canonical_name="Uniswap",
+        aliases=(),
+        external_identifiers=(),
+        chain_identifiers=(),
+        valid_from=now,
+        resolution_decision=ResolutionDecision.ANALYST_CONFIRMED,
+        resolution_confidence=1.0,
+        resolution_evidence_refs=("sha256:" + ("b" * 64),),
+        recorded_at=now,
+    )
+    imported = import_fixture(context=context, fixture_name=fixture_name, now=now)
+    assert imported.observation is not None
+    observations = ObservationRepository(postgres_database)
+    observations.save_envelope(
+        envelope=imported.envelope,
+        payload=loads(imported.payload_bytes.decode("utf-8")),
+    )
+    observations.save_observation(observation=imported.observation)
+    subjects = SubjectRepository(postgres_database)
+    subjects.save_subject(subject=subject)
+
+    binding = subjects.register_observation(
+        context=context,
+        subject_id=subject.subject_id,
+        authority=authority,
+        observation_id=imported.observation.header.observation_id,
+        source_subject_id=source_subject_id,
+        resolution_confidence=1.0,
+        evidence_refs=(imported.observation.header.observation_id,),
+        recorded_at=now,
+    )
+    listed = subjects.list_bound_observations(
+        context=context,
+        subject_id=subject.subject_id,
+        authority=authority,
+        limit=10,
+    )
+
+    assert binding.source_subject_id == source_subject_id
+    assert listed == [(binding, imported.observation)]

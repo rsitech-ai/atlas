@@ -21,9 +21,7 @@ struct SubjectDossierCategoryPresentation: Equatable {
     static let cards: [Self] = [
         card("Tokenomics", "chart.pie", "tokenomics"),
         card("Security", "lock.shield", "security"),
-        card("Governance", "person.3.sequence", "governance"),
         card("Treasury", "building.columns", "treasury"),
-        card("Development", "hammer", "development"),
     ]
 
     private static func card(_ title: String, _ systemImage: String, _ identifier: String) -> Self {
@@ -42,6 +40,8 @@ enum SubjectDynamicAuthorityPresentation: String, CaseIterable, Equatable {
     case research
     case market
     case chain
+    case governance
+    case development
     case claims
     case contradictions
 
@@ -50,6 +50,8 @@ enum SubjectDynamicAuthorityPresentation: String, CaseIterable, Equatable {
         research: SubjectResearchEvidence,
         market: SubjectMarketEvidence,
         chain: SubjectChainEvidence,
+        governance: SubjectGovernanceEvidence,
+        development: SubjectDevelopmentEvidence,
         claims: SubjectClaimEvidence,
         contradictions: SubjectContradictionEvidence
     ) -> [Self] {
@@ -58,6 +60,8 @@ enum SubjectDynamicAuthorityPresentation: String, CaseIterable, Equatable {
             (.research, research.hasAvailableRecords),
             (.market, market.hasAvailableRecords),
             (.chain, chain.hasAvailableRecords),
+            (.governance, governance.hasAvailableRecords),
+            (.development, development.hasAvailableRecords),
             (.claims, claims.hasAvailableRecords),
             (.contradictions, contradictions.hasAvailableRecords),
         ]
@@ -87,6 +91,20 @@ private extension SubjectMarketEvidence {
 }
 
 private extension SubjectChainEvidence {
+    var hasAvailableRecords: Bool {
+        guard case let .available(records) = self else { return false }
+        return !records.isEmpty
+    }
+}
+
+private extension SubjectGovernanceEvidence {
+    var hasAvailableRecords: Bool {
+        guard case let .available(records) = self else { return false }
+        return !records.isEmpty
+    }
+}
+
+private extension SubjectDevelopmentEvidence {
     var hasAvailableRecords: Bool {
         guard case let .available(records) = self else { return false }
         return !records.isEmpty
@@ -269,6 +287,54 @@ enum SubjectChainPresentation {
             "Exact chain pins with current quality and finality."
         case .unavailable:
             "Subject-linked chain authority could not be loaded."
+        }
+    }
+}
+
+enum SubjectGovernancePresentation {
+    static func value(for evidence: SubjectGovernanceEvidence) -> String {
+        switch evidence {
+        case .empty:
+            "No linked governance"
+        case let .available(records):
+            records.count == 1 ? "1 governance record" : "\(records.count) governance records"
+        case .unavailable:
+            "Unavailable"
+        }
+    }
+
+    static func detail(for evidence: SubjectGovernanceEvidence) -> String {
+        switch evidence {
+        case .empty:
+            "No durable governance proposal is bound to this canonical subject."
+        case .available:
+            "Exact proposal, participation, and execution identity with preserved source authority."
+        case .unavailable:
+            "Subject-linked governance authority could not be loaded."
+        }
+    }
+}
+
+enum SubjectDevelopmentPresentation {
+    static func value(for evidence: SubjectDevelopmentEvidence) -> String {
+        switch evidence {
+        case .empty:
+            "No linked development"
+        case let .available(records):
+            records.count == 1 ? "1 development event" : "\(records.count) development events"
+        case .unavailable:
+            "Unavailable"
+        }
+    }
+
+    static func detail(for evidence: SubjectDevelopmentEvidence) -> String {
+        switch evidence {
+        case .empty:
+            "No durable repository event is bound to this canonical subject."
+        case .available:
+            "Exact repository events with preserved provider, cursor, and source identity."
+        case .unavailable:
+            "Subject-linked development authority could not be loaded."
         }
     }
 }

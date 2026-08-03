@@ -15,6 +15,8 @@ from rsi_atlas_contracts import (
     BitcoinBlockObservation,
     CitationRole,
     EvmBlockObservation,
+    GitHubRecord,
+    GovernanceRecord,
     MarketTick,
     MaterialityOutcome,
     Observation,
@@ -247,6 +249,51 @@ class SubjectChainProjection(BaseModel):
     transaction_count: int = Field(ge=0)
     measurement_name: str = Field(pattern=r"^(fee_rate_sat_vb|gas_used|fee_lamports)$")
     measurement_value: str = Field(pattern=_EXACT_NUMBER_PATTERN)
+
+
+class SubjectGovernanceProjection(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    schema_version: str = Field(default="1.0.0", pattern=r"^1\.0\.0$")
+    context: ArtifactCommandContext
+    subject_id: str = Field(pattern=_SUBJECT_PATTERN)
+    source_subject_id: str = Field(pattern=_SOURCE_SUBJECT_PATTERN)
+    observation_id: str = Field(pattern=_OBSERVATION_PATTERN)
+    observation_type: ObservationPayloadKind
+    source_family: SourceFamily
+    quality: ObservationQuality
+    provider_quality: ProviderQualityState
+    event_time: datetime
+    available_time: datetime
+    proposal_id: str = Field(min_length=1, max_length=128)
+    on_chain_execution_id: str | None = Field(default=None, max_length=128)
+    off_chain_discussion_id: str | None = Field(default=None, max_length=128)
+    status: str = Field(pattern=r"^(draft|active|passed|failed|executed|cancelled|vetoed)$")
+    quorum_reached: bool
+    participation_bps: int = Field(ge=0, le=10_000)
+
+
+class SubjectDevelopmentProjection(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    schema_version: str = Field(default="1.0.0", pattern=r"^1\.0\.0$")
+    context: ArtifactCommandContext
+    subject_id: str = Field(pattern=_SUBJECT_PATTERN)
+    source_subject_id: str = Field(pattern=_SOURCE_SUBJECT_PATTERN)
+    observation_id: str = Field(pattern=_OBSERVATION_PATTERN)
+    observation_type: ObservationPayloadKind
+    source_family: SourceFamily
+    quality: ObservationQuality
+    provider_quality: ProviderQualityState
+    event_time: datetime
+    available_time: datetime
+    repository: str = Field(pattern=r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+    event_type: str = Field(pattern=r"^(commit|tag|release|pull_request|issue|advisory|workflow)$")
+    cursor: str = Field(min_length=1, max_length=256)
+    rate_limit_remaining: int = Field(ge=0, le=100_000)
+    rate_limit_reset_at: datetime
+    ref: str = Field(min_length=1, max_length=256)
+    is_bot: bool
 
 
 def build_subject_research_projection(
@@ -649,6 +696,109 @@ def build_subject_chain_projection(
     return tuple(records)
 
 
+def build_subject_governance_projection(
+    *,
+    context: ArtifactCommandContext,
+    subject_id: str,
+    bound_observations: Iterable[tuple[SubjectObservationBinding, Observation]],
+) -> tuple[SubjectGovernanceProjection, ...]:
+    """Project explicit governance records with on/off-chain identity retained."""
+
+    command = ArtifactCommandContext.model_validate(context)
+    records: list[SubjectGovernanceProjection] = []
+    seen: set[str] = set()
+    for binding, observation in bound_observations:
+        _validate_observation_binding(
+            context=command,
+            subject_id=subject_id,
+            authority=SubjectObservationAuthority.GOVERNANCE,
+            binding=binding,
+            observation=observation,
+        )
+        if observation.header.observation_id in seen:
+            raise ValueError("governance observation identity is duplicated")
+        seen.add(observation.header.observation_id)
+        payload = observation.payload
+        if not isinstance(payload, GovernanceRecord):
+            raise ValueError("governance observation payload is inconsistent")
+        header = observation.header
+        records.append(
+            SubjectGovernanceProjection(
+                context=command,
+                subject_id=subject_id,
+                source_subject_id=binding.source_subject_id,
+                observation_id=header.observation_id,
+                observation_type=header.observation_type,
+                source_family=header.source_family,
+                quality=header.quality,
+                provider_quality=header.provider_quality,
+                event_time=header.event_time,
+                available_time=header.available_time,
+                proposal_id=payload.proposal_id,
+                on_chain_execution_id=payload.on_chain_execution_id,
+                off_chain_discussion_id=payload.off_chain_discussion_id,
+                status=payload.status,
+                quorum_reached=payload.quorum_reached,
+                participation_bps=payload.participation_bps,
+            )
+        )
+        if len(records) == _MAX_RECORDS:
+            break
+    return tuple(records)
+
+
+def build_subject_development_projection(
+    *,
+    context: ArtifactCommandContext,
+    subject_id: str,
+    bound_observations: Iterable[tuple[SubjectObservationBinding, Observation]],
+) -> tuple[SubjectDevelopmentProjection, ...]:
+    """Project development events without treating raw activity as quality."""
+
+    command = ArtifactCommandContext.model_validate(context)
+    records: list[SubjectDevelopmentProjection] = []
+    seen: set[str] = set()
+    for binding, observation in bound_observations:
+        _validate_observation_binding(
+            context=command,
+            subject_id=subject_id,
+            authority=SubjectObservationAuthority.DEVELOPMENT,
+            binding=binding,
+            observation=observation,
+        )
+        if observation.header.observation_id in seen:
+            raise ValueError("development observation identity is duplicated")
+        seen.add(observation.header.observation_id)
+        payload = observation.payload
+        if not isinstance(payload, GitHubRecord):
+            raise ValueError("development observation payload is inconsistent")
+        header = observation.header
+        records.append(
+            SubjectDevelopmentProjection(
+                context=command,
+                subject_id=subject_id,
+                source_subject_id=binding.source_subject_id,
+                observation_id=header.observation_id,
+                observation_type=header.observation_type,
+                source_family=header.source_family,
+                quality=header.quality,
+                provider_quality=header.provider_quality,
+                event_time=header.event_time,
+                available_time=header.available_time,
+                repository=payload.repository,
+                event_type=payload.event_type,
+                cursor=payload.cursor,
+                rate_limit_remaining=payload.rate_limit_remaining,
+                rate_limit_reset_at=payload.rate_limit_reset_at,
+                ref=payload.ref,
+                is_bot=payload.is_bot,
+            )
+        )
+        if len(records) == _MAX_RECORDS:
+            break
+    return tuple(records)
+
+
 def _validate_observation_binding(
     *,
     context: ArtifactCommandContext,
@@ -680,6 +830,8 @@ __all__ = [
     "SubjectChainProjection",
     "SubjectClaimProjection",
     "SubjectContradictionProjection",
+    "SubjectDevelopmentProjection",
+    "SubjectGovernanceProjection",
     "SubjectMarketProjection",
     "SubjectReportAuthorityEvidence",
     "SubjectResearchProjection",
@@ -687,6 +839,8 @@ __all__ = [
     "build_subject_chain_projection",
     "build_subject_claim_projection",
     "build_subject_contradiction_projection",
+    "build_subject_development_projection",
+    "build_subject_governance_projection",
     "build_subject_market_projection",
     "build_subject_research_projection",
 ]
