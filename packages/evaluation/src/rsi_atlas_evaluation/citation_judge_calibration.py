@@ -10,6 +10,8 @@ from pathlib import Path
 from pydantic import TypeAdapter
 from rsi_atlas_contracts import (
     CitationEntailmentLabel,
+    CitationJudgeBiasAxis,
+    CitationJudgeBiasMetrics,
     CitationJudgeCalibrationDataset,
     CitationJudgeCalibrationExample,
     CitationJudgeCalibrationOutcome,
@@ -133,6 +135,46 @@ def _label_metrics(
     return tuple(metrics)
 
 
+def _bias_metrics(
+    *,
+    dataset: CitationJudgeCalibrationDataset,
+    predictions: tuple[CitationJudgePrediction, ...],
+) -> tuple[CitationJudgeBiasMetrics, ...]:
+    prediction_by_key = {(item.example_id, item.repetition): item.label for item in predictions}
+    pair_examples: dict[
+        tuple[CitationJudgeBiasAxis, str],
+        list[CitationJudgeCalibrationExample],
+    ] = defaultdict(list)
+    for example in dataset.examples:
+        if example.bias_axis is not None and example.bias_pair_id is not None:
+            pair_examples[(example.bias_axis, example.bias_pair_id)].append(example)
+    metrics: list[CitationJudgeBiasMetrics] = []
+    for axis in CitationJudgeBiasAxis:
+        comparison_count = 0
+        disagreement_count = 0
+        for (pair_axis, _), examples in pair_examples.items():
+            if pair_axis is not axis:
+                continue
+            first, second = examples
+            repetitions = {
+                item.repetition for item in predictions if item.example_id == first.example_id
+            } & {item.repetition for item in predictions if item.example_id == second.example_id}
+            for repetition in repetitions:
+                comparison_count += 1
+                disagreement_count += (
+                    prediction_by_key[(first.example_id, repetition)]
+                    is not prediction_by_key[(second.example_id, repetition)]
+                )
+        metrics.append(
+            CitationJudgeBiasMetrics(
+                axis=axis,
+                pair_count=comparison_count,
+                disagreement_rate=_rate(disagreement_count, comparison_count),
+            )
+        )
+    return tuple(metrics)
+
+
 def evaluate_citation_judge_calibration(
     *,
     dataset: CitationJudgeCalibrationDataset,
@@ -167,6 +209,14 @@ def evaluate_citation_judge_calibration(
                     recall="0",
                 )
                 for label in CitationEntailmentLabel
+            ),
+            bias_metrics=tuple(
+                CitationJudgeBiasMetrics(
+                    axis=axis,
+                    pair_count=0,
+                    disagreement_rate="0",
+                )
+                for axis in CitationJudgeBiasAxis
             ),
             reasons=("deterministic_failure_precedes_judge",),
             evaluated_at=evaluated_at,
@@ -236,6 +286,7 @@ def evaluate_citation_judge_calibration(
         expected_by_id=expected_by_id,
         predictions=frozen_predictions,
     )
+    bias_metrics = _bias_metrics(dataset=frozen_dataset, predictions=frozen_predictions)
 
     reasons: list[str] = []
     outcome = CitationJudgeCalibrationOutcome.CONTINUE_SHADOW
@@ -248,6 +299,12 @@ def evaluate_citation_judge_calibration(
     if Decimal(stability_rate) < Decimal("0.95"):
         reasons.append("stability_below_shadow_policy")
         outcome = CitationJudgeCalibrationOutcome.REJECT
+    for metric in bias_metrics:
+        if metric.pair_count > 0 and Decimal(metric.disagreement_rate) > Decimal("0.05"):
+            reasons.append(f"{metric.axis.value}_bias_above_shadow_policy")
+            outcome = CitationJudgeCalibrationOutcome.REJECT
+    if any(item.pair_count == 0 for item in bias_metrics):
+        reasons.append("incomplete_bias_pair_coverage")
     splits = {item.split for item in frozen_dataset.examples}
     if (
         len(frozen_dataset.examples) < _MINIMUM_OWNER_SEALED_EXAMPLES
@@ -270,6 +327,7 @@ def evaluate_citation_judge_calibration(
         agreement_ci_high=agreement_ci_high,
         false_acceptance_ci_high=false_acceptance_ci_high,
         label_metrics=label_metrics,
+        bias_metrics=bias_metrics,
         reasons=tuple(reasons),
         evaluated_at=evaluated_at,
     )
@@ -289,6 +347,7 @@ def _result(
     agreement_ci_high: str,
     false_acceptance_ci_high: str,
     label_metrics: tuple[CitationJudgeLabelMetrics, ...],
+    bias_metrics: tuple[CitationJudgeBiasMetrics, ...],
     reasons: tuple[str, ...],
     evaluated_at: datetime,
 ) -> CitationJudgeCalibrationResult:
@@ -306,6 +365,7 @@ def _result(
         agreement_ci_high=agreement_ci_high,
         false_acceptance_ci_high=false_acceptance_ci_high,
         label_metrics=label_metrics,
+        bias_metrics=bias_metrics,
         reasons=reasons,
     )
     identity = (
@@ -330,6 +390,7 @@ def _result(
         agreement_ci_high=agreement_ci_high,
         false_acceptance_ci_high=false_acceptance_ci_high,
         label_metrics=label_metrics,
+        bias_metrics=bias_metrics,
         outcome=outcome,
         shadow_only=True,
         reasons=reasons,

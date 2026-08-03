@@ -41,6 +41,13 @@ class CitationJudgeCalibrationOutcome(StrEnum):
     DETERMINISTIC_BLOCK = "deterministic_block"
 
 
+class CitationJudgeBiasAxis(StrEnum):
+    POSITION = "position"
+    VERBOSITY = "verbosity"
+    CITATION_COUNT = "citation_count"
+    SOURCE_AUTHORITY = "source_authority"
+
+
 class CitationJudgeCalibrationExample(DocumentContractModel):
     schema_version: Literal["1.0.0"] = "1.0.0"
     example_id: str = Field(pattern=_IDENTIFIER_PATTERN)
@@ -51,6 +58,14 @@ class CitationJudgeCalibrationExample(DocumentContractModel):
     human_labeler_count: StrictInt = Field(ge=2, le=16)
     adjudicated: Literal[True]
     source_snapshot_hash: str = Field(pattern=_SHA256_PATTERN)
+    bias_pair_id: str | None = Field(default=None, pattern=_IDENTIFIER_PATTERN)
+    bias_axis: CitationJudgeBiasAxis | None = None
+
+    @model_validator(mode="after")
+    def bias_pair_is_complete(self) -> Self:
+        if (self.bias_pair_id is None) != (self.bias_axis is None):
+            raise ValueError("bias pair identity and axis must be set together")
+        return self
 
 
 def citation_judge_calibration_dataset_hash(
@@ -81,6 +96,21 @@ class CitationJudgeCalibrationDataset(DocumentContractModel):
     def dataset_is_self_verifying(self) -> Self:
         if len({item.example_id for item in self.examples}) != len(self.examples):
             raise ValueError("calibration example identities must be unique")
+        bias_pairs: dict[
+            tuple[CitationJudgeBiasAxis, str], list[CitationJudgeCalibrationExample]
+        ] = {}
+        for item in self.examples:
+            if item.bias_axis is not None and item.bias_pair_id is not None:
+                bias_pairs.setdefault((item.bias_axis, item.bias_pair_id), []).append(item)
+        for pair in bias_pairs.values():
+            if len(pair) != 2:
+                raise ValueError("each calibration bias pair must contain exactly two examples")
+            if (
+                pair[0].expected_label is not pair[1].expected_label
+                or pair[0].split is not pair[1].split
+                or pair[0].source_snapshot_hash != pair[1].source_snapshot_hash
+            ):
+                raise ValueError("calibration bias pair must preserve label, split, and source")
         expected = citation_judge_calibration_dataset_hash(
             dataset_id=self.dataset_id,
             version=self.version,
@@ -126,6 +156,13 @@ class CitationJudgeLabelMetrics(DocumentContractModel):
         return self
 
 
+class CitationJudgeBiasMetrics(DocumentContractModel):
+    schema_version: Literal["1.0.0"] = "1.0.0"
+    axis: CitationJudgeBiasAxis
+    pair_count: StrictInt = Field(ge=0)
+    disagreement_rate: str = Field(pattern=_RATE_PATTERN)
+
+
 def citation_judge_calibration_result_hash(
     *,
     dataset_content_hash: str,
@@ -140,6 +177,7 @@ def citation_judge_calibration_result_hash(
     agreement_ci_high: str,
     false_acceptance_ci_high: str,
     label_metrics: tuple[CitationJudgeLabelMetrics, ...],
+    bias_metrics: tuple[CitationJudgeBiasMetrics, ...],
     reasons: tuple[str, ...],
 ) -> str:
     return sha256(
@@ -156,6 +194,7 @@ def citation_judge_calibration_result_hash(
                 "outcome": outcome.value,
                 "prediction_hash": prediction_hash,
                 "label_metrics": [item.model_dump(mode="json") for item in label_metrics],
+                "bias_metrics": [item.model_dump(mode="json") for item in bias_metrics],
                 "reasons": list(reasons),
                 "stability_rate": stability_rate,
             }
@@ -181,6 +220,7 @@ class CitationJudgeCalibrationResult(DocumentContractModel):
     agreement_ci_high: str = Field(pattern=_RATE_PATTERN)
     false_acceptance_ci_high: str = Field(pattern=_RATE_PATTERN)
     label_metrics: tuple[CitationJudgeLabelMetrics, ...]
+    bias_metrics: tuple[CitationJudgeBiasMetrics, ...]
     outcome: CitationJudgeCalibrationOutcome
     shadow_only: Literal[True]
     reasons: tuple[str, ...] = Field(min_length=1)
@@ -214,6 +254,9 @@ class CitationJudgeCalibrationResult(DocumentContractModel):
         labels = tuple(item.label for item in self.label_metrics)
         if labels != tuple(CitationEntailmentLabel):
             raise ValueError("label metrics must cover every entailment label in order")
+        axes = tuple(item.axis for item in self.bias_metrics)
+        if axes != tuple(CitationJudgeBiasAxis):
+            raise ValueError("bias metrics must cover every bias axis in order")
         expected = citation_judge_calibration_result_hash(
             dataset_content_hash=self.dataset_content_hash,
             prediction_hash=self.prediction_hash,
@@ -227,6 +270,7 @@ class CitationJudgeCalibrationResult(DocumentContractModel):
             agreement_ci_high=self.agreement_ci_high,
             false_acceptance_ci_high=self.false_acceptance_ci_high,
             label_metrics=self.label_metrics,
+            bias_metrics=self.bias_metrics,
             reasons=self.reasons,
         )
         if self.result_id != f"citation-judge-calibration:{expected}":
@@ -242,6 +286,8 @@ def citation_judge_prediction_hash(predictions: tuple[CitationJudgePrediction, .
 
 __all__ = [
     "CitationEntailmentLabel",
+    "CitationJudgeBiasAxis",
+    "CitationJudgeBiasMetrics",
     "CitationJudgeCalibrationDataset",
     "CitationJudgeCalibrationExample",
     "CitationJudgeCalibrationOutcome",
