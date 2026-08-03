@@ -25,6 +25,7 @@ _PACKET_ID_PATTERN = r"^evidencepacket:[0-9a-f]{64}$"
 _CANDIDATE_ID_PATTERN = r"^candidate:[0-9a-f]{64}$"
 _SUBJECT_PATTERN = r"^[a-z0-9][a-z0-9:_./-]{0,127}$"
 _IDENTIFIER_PATTERN = r"^[a-z][a-z0-9_]{0,63}$"
+_COMPONENT_VERSION_PATTERN = r"^[a-z][a-z0-9_]{0,31}:[a-z0-9][a-z0-9._-]{0,63}$"
 
 
 class QueryFamily(StrEnum):
@@ -261,6 +262,23 @@ class EvidenceCandidate(DocumentContractModel):
         return self
 
 
+class RetrievalCandidateBatch(DocumentContractModel):
+    """Pre-fusion candidates emitted by one retrieval data plane."""
+
+    schema_version: Literal["1.0.0"] = "1.0.0"
+    data_plane: RetrievalDataPlane
+    candidates: tuple[EvidenceCandidate, ...] = Field(min_length=1, max_length=10_000)
+
+    @model_validator(mode="after")
+    def candidates_match_batch_plane(self) -> Self:
+        if any(candidate.data_plane is not self.data_plane for candidate in self.candidates):
+            raise ValueError("candidate data_plane does not match batch")
+        candidate_ids = tuple(candidate.candidate_id for candidate in self.candidates)
+        if len(set(candidate_ids)) != len(candidate_ids):
+            raise ValueError("candidate identifiers must be unique within a batch")
+        return self
+
+
 class ComponentRank(DocumentContractModel):
     schema_version: Literal["1.0.0"] = "1.0.0"
     data_plane: RetrievalDataPlane
@@ -350,9 +368,207 @@ class RetrievalReplayRecord(DocumentContractModel):
     plan_hash: str = Field(pattern=_SHA256_PATTERN)
     cutoff_hash: str = Field(pattern=_SHA256_PATTERN)
     fusion_configuration_hash: str = Field(pattern=_SHA256_PATTERN)
+    rerank_configuration_hash: str = Field(pattern=_SHA256_PATTERN)
+    context_policy_hash: str = Field(pattern=_SHA256_PATTERN)
+    component_versions: tuple[str, ...] = Field(min_length=1, max_length=32)
     packet_id: str | None = Field(default=None, pattern=_PACKET_ID_PATTERN)
     outcome: RetrievalOutcome
     code_version: str = Field(min_length=1, max_length=64)
+
+    @field_validator("component_versions")
+    @classmethod
+    def component_versions_are_unique_and_versioned(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        if len(set(value)) != len(value):
+            raise ValueError("component_versions must be unique")
+        if any(not re.fullmatch(_COMPONENT_VERSION_PATTERN, item) for item in value):
+            raise ValueError("component version format is invalid")
+        return value
+
+
+class RetrievalExecutionSnapshot(DocumentContractModel):
+    """Content-addressed frozen input and output boundary for one retrieval run."""
+
+    schema_version: Literal["1.0.0"] = "1.0.0"
+    query: ResearchQuery
+    plan: RetrievalPlan
+    replay: RetrievalReplayRecord
+    candidate_batches: tuple[RetrievalCandidateBatch, ...] = Field(default=(), max_length=16)
+    unavailable_planes: tuple[RetrievalDataPlane, ...] = Field(default=(), max_length=16)
+    result: EvidencePacket | RetrievalAbstention = Field(discriminator="outcome")
+    snapshot_hash: str = Field(pattern=_SHA256_PATTERN)
+
+    @model_validator(mode="after")
+    def snapshot_is_consistent(self) -> Self:
+        if self.plan.query_id != self.query.query_id:
+            raise ValueError("plan query_id does not match query")
+        if self.plan.query_family is not self.query.query_family:
+            raise ValueError("plan query_family does not match query")
+        if self.result.query_id != self.query.query_id:
+            raise ValueError("result query_id does not match query")
+        if self.result.plan_hash != self.plan.plan_hash:
+            raise ValueError("result plan_hash does not match plan")
+        expected_run_id = retrieval_run_id(
+            query_id=self.query.query_id,
+            plan_hash=self.plan.plan_hash,
+            cutoff_hash=self.result.cutoff.manifest_hash,
+        )
+        if self.result.run_id != expected_run_id:
+            raise ValueError("result run_id does not match frozen identities")
+        if self.replay.run_id != self.result.run_id:
+            raise ValueError("replay run_id does not match result")
+        if self.replay.query_hash != research_query_hash(self.query):
+            raise ValueError("replay query_hash does not match query")
+        if self.replay.plan_hash != self.plan.plan_hash:
+            raise ValueError("replay plan_hash does not match plan")
+        if self.replay.cutoff_hash != self.result.cutoff.manifest_hash:
+            raise ValueError("replay cutoff_hash does not match result")
+        if self.replay.outcome is not self.result.outcome:
+            raise ValueError("replay outcome does not match result")
+        expected_packet_id = (
+            self.result.packet_id if isinstance(self.result, EvidencePacket) else None
+        )
+        if self.replay.packet_id != expected_packet_id:
+            raise ValueError("replay packet_id does not match result")
+
+        batch_planes = tuple(batch.data_plane for batch in self.candidate_batches)
+        if len(set(batch_planes)) != len(batch_planes):
+            raise ValueError("candidate batch data planes must be unique")
+        if len(set(self.unavailable_planes)) != len(self.unavailable_planes):
+            raise ValueError("unavailable_planes must be unique")
+        if set(batch_planes) & set(self.unavailable_planes):
+            raise ValueError("an unavailable plane cannot contain candidates")
+        planned_planes = {step.data_plane for step in self.plan.steps}
+        if any(plane not in planned_planes for plane in batch_planes):
+            raise ValueError("candidate batch data plane is absent from plan")
+
+        candidate_ids: set[str] = set()
+        allowed_documents = set(self.query.document_version_ids)
+        allowed_chunk_sets = set(self.query.chunk_set_ids)
+        allowed_publications = set(self.result.cutoff.publication_ids)
+        allowed_indexes = set(self.result.cutoff.index_version_ids)
+        for batch in self.candidate_batches:
+            for candidate in batch.candidates:
+                if candidate.candidate_id in candidate_ids:
+                    raise ValueError("candidate identifiers must be globally unique")
+                candidate_ids.add(candidate.candidate_id)
+                if candidate.document_version_id not in allowed_documents:
+                    raise ValueError("candidate document_version_id is outside query")
+                if candidate.chunk_set_id not in allowed_chunk_sets:
+                    raise ValueError("candidate chunk_set_id is outside query")
+                if candidate.publication_id not in allowed_publications:
+                    raise ValueError("candidate publication_id is outside frozen cutoff")
+                if candidate.index_version_id not in allowed_indexes:
+                    raise ValueError("candidate index_version_id is outside frozen cutoff")
+
+        expected_snapshot_hash = retrieval_snapshot_hash(
+            query=self.query,
+            plan=self.plan,
+            replay=self.replay,
+            candidate_batches=self.candidate_batches,
+            unavailable_planes=self.unavailable_planes,
+            result=self.result,
+        )
+        if self.snapshot_hash != expected_snapshot_hash:
+            raise ValueError("snapshot_hash does not match deterministic identity")
+        return self
+
+
+class RetrievalItemDifference(DocumentContractModel):
+    """Inspectable rank/score delta for one frozen candidate chunk."""
+
+    schema_version: Literal["1.0.0"] = "1.0.0"
+    chunk_id: str = Field(pattern=_CHUNK_ID_PATTERN)
+    baseline_rank: StrictInt | None = Field(default=None, ge=1, le=10_000)
+    candidate_rank: StrictInt | None = Field(default=None, ge=1, le=10_000)
+    baseline_score: StrictFloat | None = None
+    candidate_score: StrictFloat | None = None
+
+    @model_validator(mode="after")
+    def difference_is_material(self) -> Self:
+        if self.baseline_rank is None and self.candidate_rank is None:
+            raise ValueError("item difference requires a baseline or candidate rank")
+        if (
+            self.baseline_rank == self.candidate_rank
+            and self.baseline_score == self.candidate_score
+        ):
+            raise ValueError("item difference must describe a changed rank or score")
+        return self
+
+
+class RetrievalReplayComparison(DocumentContractModel):
+    """Deterministic comparison of a candidate policy against one frozen run."""
+
+    schema_version: Literal["1.0.0"] = "1.0.0"
+    baseline_snapshot_hash: str = Field(pattern=_SHA256_PATTERN)
+    candidate_fusion_configuration_hash: str = Field(pattern=_SHA256_PATTERN)
+    candidate_rerank_configuration_hash: str = Field(pattern=_SHA256_PATTERN)
+    baseline_result: EvidencePacket | RetrievalAbstention = Field(discriminator="outcome")
+    candidate_result: EvidencePacket | RetrievalAbstention = Field(discriminator="outcome")
+    item_differences: tuple[RetrievalItemDifference, ...] = Field(default=(), max_length=128)
+    changed: StrictBool
+    comparison_hash: str = Field(pattern=_SHA256_PATTERN)
+
+    @model_validator(mode="after")
+    def comparison_is_consistent(self) -> Self:
+        same_frozen_run = (
+            self.baseline_result.run_id == self.candidate_result.run_id
+            and self.baseline_result.query_id == self.candidate_result.query_id
+            and self.baseline_result.plan_hash == self.candidate_result.plan_hash
+            and self.baseline_result.cutoff == self.candidate_result.cutoff
+            and self.baseline_result.recorded_at == self.candidate_result.recorded_at
+        )
+        if not same_frozen_run:
+            raise ValueError("comparison results do not share the frozen run identity")
+        if self.changed != (self.baseline_result != self.candidate_result):
+            raise ValueError("changed does not match comparison results")
+        baseline_items = (
+            {item.chunk_id: item for item in self.baseline_result.items}
+            if isinstance(self.baseline_result, EvidencePacket)
+            else {}
+        )
+        candidate_items = (
+            {item.chunk_id: item for item in self.candidate_result.items}
+            if isinstance(self.candidate_result, EvidencePacket)
+            else {}
+        )
+        expected_differences: list[
+            tuple[str, int | None, int | None, float | None, float | None]
+        ] = []
+        for chunk_id in sorted(set(baseline_items) | set(candidate_items)):
+            baseline_item = baseline_items.get(chunk_id)
+            candidate_item = candidate_items.get(chunk_id)
+            values = (
+                chunk_id,
+                baseline_item.fusion_rank if baseline_item is not None else None,
+                candidate_item.fusion_rank if candidate_item is not None else None,
+                baseline_item.fusion_score if baseline_item is not None else None,
+                candidate_item.fusion_score if candidate_item is not None else None,
+            )
+            if values[1] != values[2] or values[3] != values[4]:
+                expected_differences.append(values)
+        actual_differences = [
+            (
+                item.chunk_id,
+                item.baseline_rank,
+                item.candidate_rank,
+                item.baseline_score,
+                item.candidate_score,
+            )
+            for item in self.item_differences
+        ]
+        if actual_differences != expected_differences:
+            raise ValueError("item_differences do not match comparison results")
+        expected = retrieval_comparison_hash(
+            baseline_snapshot_hash=self.baseline_snapshot_hash,
+            candidate_fusion_configuration_hash=self.candidate_fusion_configuration_hash,
+            candidate_rerank_configuration_hash=self.candidate_rerank_configuration_hash,
+            baseline_result=self.baseline_result,
+            candidate_result=self.candidate_result,
+            item_differences=self.item_differences,
+        )
+        if self.comparison_hash != expected:
+            raise ValueError("comparison_hash does not match deterministic identity")
+        return self
 
 
 def data_cutoff_manifest_hash(
@@ -426,3 +642,43 @@ def retrieval_run_id(
 
 def research_query_hash(query: ResearchQuery) -> str:
     return sha256(_canonical_json(query.model_dump(mode="json")).encode("utf-8")).hexdigest()
+
+
+def retrieval_snapshot_hash(
+    *,
+    query: ResearchQuery,
+    plan: RetrievalPlan,
+    replay: RetrievalReplayRecord,
+    candidate_batches: tuple[RetrievalCandidateBatch, ...],
+    unavailable_planes: tuple[RetrievalDataPlane, ...],
+    result: EvidencePacket | RetrievalAbstention,
+) -> str:
+    body = {
+        "candidate_batches": [batch.model_dump(mode="json") for batch in candidate_batches],
+        "plan": plan.model_dump(mode="json"),
+        "query": query.model_dump(mode="json"),
+        "replay": replay.model_dump(mode="json"),
+        "result": result.model_dump(mode="json"),
+        "unavailable_planes": [plane.value for plane in unavailable_planes],
+    }
+    return sha256(_canonical_json(body).encode("utf-8")).hexdigest()
+
+
+def retrieval_comparison_hash(
+    *,
+    baseline_snapshot_hash: str,
+    candidate_fusion_configuration_hash: str,
+    candidate_rerank_configuration_hash: str,
+    baseline_result: EvidencePacket | RetrievalAbstention,
+    candidate_result: EvidencePacket | RetrievalAbstention,
+    item_differences: tuple[RetrievalItemDifference, ...],
+) -> str:
+    body = {
+        "baseline_result": baseline_result.model_dump(mode="json"),
+        "baseline_snapshot_hash": baseline_snapshot_hash,
+        "candidate_fusion_configuration_hash": candidate_fusion_configuration_hash,
+        "candidate_rerank_configuration_hash": candidate_rerank_configuration_hash,
+        "candidate_result": candidate_result.model_dump(mode="json"),
+        "item_differences": [item.model_dump(mode="json") for item in item_differences],
+    }
+    return sha256(_canonical_json(body).encode("utf-8")).hexdigest()

@@ -147,8 +147,10 @@
 
 - 2026-08-03: Completed: active goal created; `main` and PR #4 state refreshed; repository clean at `14ed561`; current doctor and 46 GiB disk headroom recorded; legacy phase/open-step inventory reviewed.
 - 2026-08-03: Completed M0 baseline: added a machine-checkable ledger covering all 134 criteria and 20 Appendix D rows, a validator bound to normative requirement text, red-green tests, and reconciled stale pre-merge wording. Every ledger entry starts `not_proven`; no production status was inferred from grouped development evidence.
-- 2026-08-03: Current: M1 authorization-boundary hardening and native evidence-to-review closure.
-- 2026-08-03: Next: add failing cross-tenant boundary tests across the remaining research endpoints, centralize validation, and rerun the research API suite.
+- 2026-08-03: Completed M1 backend/runtime slices: centralized tenant/workspace authorization, separated writable runtime data, bound parser qualification evidence, preserved lexical/exact retrieval degradation, added multichain exact identifiers, and implemented workspace-scoped immutable exact-result replay. Exact-head Python regression passed with 1,361 tests and one optional skip; the native literal-control proof remains open.
+- 2026-08-03: Completed M3 criterion 39 backend slice: new runs atomically persist a strict content-addressed query/plan/replay/candidate/result snapshot; exact and recomputed replay are read-only and workspace-scoped; recomputation uses no active index; bounded comparative replay returns deterministic rank/score changes for a governed no-rerank policy. Focused contracts/retrieval/research/storage/API/ledger regression passed with 126 tests; the full local gate passed with 1,372 Python tests, one optional skip, 70 Swift tests, and the Swift product build. Criterion 39 remains `not_proven` pending candidate-retriever inputs, native inspection, runtime zero-egress, and signed-artifact evidence.
+- 2026-08-03: Current: M3/M4 retrieval promotion and numerical/citation integrity qualification.
+- 2026-08-03: Next: close criterion 40 with labelled frozen retrieval cases, harmful-regression/resource thresholds, a versioned promotion decision and rollback policy; then extend native replay inspection after user-facing design approval.
 
 ## Rollback / Recovery
 

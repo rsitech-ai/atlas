@@ -11,6 +11,7 @@ from rsi_atlas_contracts import (
     ReportDraft,
     ResearchQuery,
     RetrievalAbstention,
+    RetrievalExecutionSnapshot,
     ReviewAction,
     ReviewDecision,
     SpecialistFinding,
@@ -29,9 +30,7 @@ from rsi_atlas_research.specialists import ExtractiveSpecialist
 
 
 class ResearchStore(Protocol):
-    def save_run(
-        self, *, context: object, result: EvidencePacket | RetrievalAbstention
-    ) -> None: ...
+    def save_run(self, *, context: object, snapshot: RetrievalExecutionSnapshot) -> None: ...
 
     def get_run(self, *, context: object, run_id: str) -> dict[str, object] | None: ...
 
@@ -78,10 +77,10 @@ class ResearchOrchestrator:
         persist: bool = True,
     ) -> EvidencePacket | RetrievalAbstention:
         plan = validate_retrieval_plan(self._retrieval.build_default_plan(query=query))
-        result = self._retrieval.retrieve(query=query, plan=plan, now=now)
+        snapshot = self._retrieval.retrieve_snapshot(query=query, plan=plan, now=now)
         if persist and self._store is not None:
-            self._store.save_run(context=query.context, result=result)
-        return result
+            self._store.save_run(context=query.context, snapshot=snapshot)
+        return snapshot.result
 
     def run_document_specialist(
         self,

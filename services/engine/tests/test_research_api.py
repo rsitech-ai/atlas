@@ -30,6 +30,7 @@ from rsi_atlas_contracts import (
     ResearchQuery,
     RetrievalAbstention,
     RetrievalDataPlane,
+    RetrievalReplayComparison,
     ReviewAction,
     ReviewDecision,
     SpecialistFinding,
@@ -39,6 +40,7 @@ from rsi_atlas_contracts import (
     evidence_packet_id,
     report_draft_id,
     research_assertion_id,
+    retrieval_comparison_hash,
     retrieval_run_id,
     specialist_finding_id,
 )
@@ -230,6 +232,42 @@ class FakeResearchService:
         if context.workspace_id == WORKSPACE_ID and run_id == packet.run_id:
             return packet
         return None
+
+    def replay_recomputed(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        run_id: str,
+    ) -> EvidencePacket | RetrievalAbstention | None:
+        return self.replay_exact(context=context, run_id=run_id)
+
+    def replay_comparative(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        run_id: str,
+    ) -> RetrievalReplayComparison | None:
+        packet = self.replay_exact(context=context, run_id=run_id)
+        if packet is None:
+            return None
+        comparison_hash = retrieval_comparison_hash(
+            baseline_snapshot_hash="1" * 64,
+            candidate_fusion_configuration_hash="2" * 64,
+            candidate_rerank_configuration_hash="3" * 64,
+            baseline_result=packet,
+            candidate_result=packet,
+            item_differences=(),
+        )
+        return RetrievalReplayComparison(
+            baseline_snapshot_hash="1" * 64,
+            candidate_fusion_configuration_hash="2" * 64,
+            candidate_rerank_configuration_hash="3" * 64,
+            baseline_result=packet,
+            candidate_result=packet,
+            item_differences=(),
+            changed=False,
+            comparison_hash=comparison_hash,
+        )
 
     def run_document_specialist(
         self,
@@ -868,6 +906,22 @@ def test_research_retrieve_and_report_routes() -> None:
     )
     assert replayed.status_code == 200
     assert EvidencePacket.model_validate_json(dumps(replayed.json())) == packet
+
+    recomputed = client.get(
+        f"/v1/workspaces/{WORKSPACE_ID}/research/runs/{packet.run_id}/replay/recomputed",
+        headers=_headers(),
+    )
+    assert recomputed.status_code == 200
+    assert EvidencePacket.model_validate_json(dumps(recomputed.json())) == packet
+
+    comparative = client.get(
+        f"/v1/workspaces/{WORKSPACE_ID}/research/runs/{packet.run_id}/replay/comparative",
+        headers=_headers(),
+    )
+    assert comparative.status_code == 200
+    comparison = RetrievalReplayComparison.model_validate_json(dumps(comparative.json()))
+    assert comparison.baseline_result == packet
+    assert comparison.changed is False
 
     missing_replay = client.get(
         f"/v1/workspaces/{WORKSPACE_ID}/research/runs/retrievalrun:{'0' * 64}/replay",

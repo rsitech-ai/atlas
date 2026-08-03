@@ -23,11 +23,22 @@ from rsi_atlas_contracts import (
     CoverageCell,
     CoverageStatus,
     DataCutoffManifest,
+    QueryFamily,
+    ResearchQuery,
     RetrievalAbstention,
+    RetrievalDataPlane,
+    RetrievalExecutionSnapshot,
+    RetrievalOutcome,
+    RetrievalPlan,
+    RetrievalReplayRecord,
+    RetrievalStep,
     ReviewAction,
     ReviewDecision,
     data_cutoff_manifest_hash,
+    research_query_hash,
+    retrieval_plan_hash,
     retrieval_run_id,
+    retrieval_snapshot_hash,
 )
 from rsi_atlas_storage import (
     ArtifactRepository,
@@ -1071,12 +1082,157 @@ def _retrieval_abstention(*, query_id: UUID) -> RetrievalAbstention:
     )
 
 
+def _retrieval_snapshot(*, context: ArtifactCommandContext) -> RetrievalExecutionSnapshot:
+    result = _retrieval_abstention(query_id=uuid4())
+    query = ResearchQuery(
+        context=context,
+        query_id=result.query_id,
+        text="missing evidence question",
+        document_version_ids=("canonical:" + ("1" * 64),),
+        chunk_set_ids=("chunkset:" + ("2" * 64),),
+        as_of=result.cutoff.effective_as_of,
+        query_family=QueryFamily.NARRATIVE_EXPLANATION,
+        latency_budget_ms=5_000,
+        context_budget_tokens=2_048,
+    )
+    step = RetrievalStep(
+        step_id="lexical_primary",
+        data_plane=RetrievalDataPlane.LEXICAL,
+        retriever="pg_fts_v1",
+        query_text=query.text,
+        top_k=40,
+        required=True,
+        expected_evidence="source passages",
+    )
+    plan = RetrievalPlan(
+        plan_id=uuid4(),
+        query_id=query.query_id,
+        query_family=query.query_family,
+        steps=(step,),
+        plan_hash=retrieval_plan_hash(
+            query_id=query.query_id,
+            query_family=query.query_family,
+            steps=(step,),
+        ),
+    )
+    result = result.model_copy(
+        update={
+            "run_id": retrieval_run_id(
+                query_id=query.query_id,
+                plan_hash=plan.plan_hash,
+                cutoff_hash=result.cutoff.manifest_hash,
+            ),
+            "plan_hash": plan.plan_hash,
+        }
+    )
+    replay = RetrievalReplayRecord(
+        run_id=result.run_id,
+        query_hash=research_query_hash(query),
+        plan_hash=plan.plan_hash,
+        cutoff_hash=result.cutoff.manifest_hash,
+        fusion_configuration_hash="3" * 64,
+        rerank_configuration_hash="4" * 64,
+        context_policy_hash="5" * 64,
+        component_versions=("fusion:test_v1",),
+        packet_id=None,
+        outcome=RetrievalOutcome.ABSTAIN,
+        code_version="test-v1",
+    )
+    snapshot_hash = retrieval_snapshot_hash(
+        query=query,
+        plan=plan,
+        replay=replay,
+        candidate_batches=(),
+        unavailable_planes=(),
+        result=result,
+    )
+    return RetrievalExecutionSnapshot(
+        query=query,
+        plan=plan,
+        replay=replay,
+        candidate_batches=(),
+        unavailable_planes=(),
+        result=result,
+        snapshot_hash=snapshot_hash,
+    )
+
+
+def test_frozen_retrieval_snapshot_round_trips_with_workspace_isolation(
+    postgres_database: PostgresDatabase,
+) -> None:
+    context = _context()
+    snapshot = _retrieval_snapshot(context=context)
+    repository = RetrievalResearchRepository(postgres_database)
+
+    repository.save_run(context=context, snapshot=snapshot)
+
+    assert repository.replay_snapshot(context=context, run_id=snapshot.result.run_id) == snapshot
+    assert (
+        repository.replay_exact(context=context, run_id=snapshot.result.run_id) == snapshot.result
+    )
+    other_workspace = context.model_copy(update={"workspace_id": uuid4()})
+    assert (
+        repository.replay_snapshot(
+            context=other_workspace,
+            run_id=snapshot.result.run_id,
+        )
+        is None
+    )
+
+
+def test_retrieval_repository_revalidates_copied_snapshot_instances(
+    postgres_database: PostgresDatabase,
+) -> None:
+    context = _context()
+    snapshot = _retrieval_snapshot(context=context)
+    tampered = snapshot.model_copy(update={"snapshot_hash": "0" * 64})
+
+    with pytest.raises(RetrievalRunIntegrityError, match="snapshot is invalid"):
+        RetrievalResearchRepository(postgres_database).save_run(
+            context=context,
+            snapshot=tampered,
+        )
+
+
+def test_research_run_rejects_partial_frozen_snapshot_columns(
+    postgres_database: PostgresDatabase,
+) -> None:
+    context = _context()
+    with (
+        pytest.raises(psycopg.errors.CheckViolation),
+        postgres_database.connect() as connection,
+    ):
+        connection.execute(
+            """
+            INSERT INTO atlas_research.research_runs (
+                tenant_id, workspace_id, run_id, query_id, outcome,
+                plan_hash, cutoff_hash, payload, recorded_at, snapshot_hash
+            ) VALUES (%s, %s, %s, %s, 'abstain', %s, %s, %s, %s, %s)
+            """,
+            (
+                context.tenant_id,
+                context.workspace_id,
+                "retrievalrun:" + ("f" * 64),
+                uuid4(),
+                "1" * 64,
+                "2" * 64,
+                Jsonb({}),
+                datetime(2026, 8, 3, 12, 0, tzinfo=UTC),
+                "3" * 64,
+            ),
+        )
+
+
 def test_research_run_payload_is_database_immutable(
     postgres_database: PostgresDatabase,
 ) -> None:
     context = _context()
-    result = _retrieval_abstention(query_id=uuid4())
-    RetrievalResearchRepository(postgres_database).save_run(context=context, result=result)
+    snapshot = _retrieval_snapshot(context=context)
+    result = snapshot.result
+    RetrievalResearchRepository(postgres_database).save_run(
+        context=context,
+        snapshot=snapshot,
+    )
 
     with (
         pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState, match="append-only"),
@@ -1128,9 +1284,10 @@ def test_exact_replay_returns_typed_stored_result_with_workspace_isolation(
     postgres_database: PostgresDatabase,
 ) -> None:
     context = _context()
-    result = _retrieval_abstention(query_id=uuid4())
+    snapshot = _retrieval_snapshot(context=context)
+    result = snapshot.result
     repository = RetrievalResearchRepository(postgres_database)
-    repository.save_run(context=context, result=result)
+    repository.save_run(context=context, snapshot=snapshot)
 
     assert repository.replay_exact(context=context, run_id=result.run_id) == result
 
@@ -1208,15 +1365,32 @@ def test_retrieval_run_save_is_idempotent_but_rejects_divergent_payload(
     postgres_database: PostgresDatabase,
 ) -> None:
     context = _context()
-    result = _retrieval_abstention(query_id=uuid4())
+    snapshot = _retrieval_snapshot(context=context)
     repository = RetrievalResearchRepository(postgres_database)
 
-    repository.save_run(context=context, result=result)
-    repository.save_run(context=context, result=result)
+    repository.save_run(context=context, snapshot=snapshot)
+    repository.save_run(context=context, snapshot=snapshot)
 
-    divergent = result.model_copy(update={"reason": "different abstention reason"})
-    with pytest.raises(RetrievalRunConflictError, match="different immutable result"):
-        repository.save_run(context=context, result=divergent)
+    divergent_result = snapshot.result.model_copy(update={"reason": "different abstention reason"})
+    divergent_hash = retrieval_snapshot_hash(
+        query=snapshot.query,
+        plan=snapshot.plan,
+        replay=snapshot.replay,
+        candidate_batches=snapshot.candidate_batches,
+        unavailable_planes=snapshot.unavailable_planes,
+        result=divergent_result,
+    )
+    divergent = RetrievalExecutionSnapshot(
+        query=snapshot.query,
+        plan=snapshot.plan,
+        replay=snapshot.replay,
+        candidate_batches=snapshot.candidate_batches,
+        unavailable_planes=snapshot.unavailable_planes,
+        result=divergent_result,
+        snapshot_hash=divergent_hash,
+    )
+    with pytest.raises(RetrievalRunConflictError, match="different immutable snapshot"):
+        repository.save_run(context=context, snapshot=divergent)
 
 
 def test_review_decision_is_idempotent_and_conflicting_intent_is_rejected(

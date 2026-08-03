@@ -13,7 +13,7 @@ production retrieval system described by Section 16 or acceptance criteria 25–
 | Criteria | Current evidence | Remaining production gate |
 | --- | --- | --- |
 | 25–26 — identity | A shared indexing/query recognizer canonicalizes EVM addresses and Bitcoin transaction IDs, validates Solana 32-byte Base58 account keys, and validates Bitcoin Base58Check plus Bech32/Bech32m addresses. Exact hits participate in coverage. | Add canonical entity/alias resolution, ambiguity state, material-query blocking, runtime proof, and signed-artifact proof. |
-| 27 — as-of | A deterministic cutoff manifest records query time and active publication/index IDs. | Enforce historical source-time filtering and frozen snapshot reproduction. |
+| 27 — as-of | A deterministic cutoff manifest records query time and active publication/index IDs; complete retrieval executions are now frozen for replay. | Enforce historical source-time filtering and prove cutoff behavior in runtime and the release artifact. |
 | 28–29 — planes and routing | Dense document, lexical, and EVM/Solana/Bitcoin exact planes run over active publications; query-family weights affect fusion. | Structured, edge, time-series, chain, development, and calculation planes plus validated intent routing are absent. |
 | 30 — expansion | None in the current retrieval package. | Implement typed parent, table, figure, definition, footnote, governance, chain, and calculation expansion. |
 | 31 — inspectability | Every fused item retains component data plane, raw score, and component rank. | Surface complete filters, weights, exclusions, version choice, and score traces in native and replay views. |
@@ -22,7 +22,7 @@ production retrieval system described by Section 16 or acceptance criteria 25–
 | 36 — abstention | Empty active evidence and exact lookup without an exact component deterministically abstain. | Qualify abstention precision/recall on labelled sealed cases and inspect it in the release artifact. |
 | 37 — injection | A deterministic injection-probe suite exists. | Prove source instructions cannot influence tool/system authority end to end. |
 | 38 — degradation | Expected dense embedding/model unavailability now skips only the dense plane, records partial coverage and missing evidence, and continues lexical/exact retrieval. Unexpected errors still fail visibly. | Prove missing vector index, reranker, large model, stale structured data, and missing chain snapshot scenarios in runtime and the signed artifact. |
-| 39 — replay | Stored packet/abstention payloads are now database-immutable, strict-schema validated on load, workspace-scoped, and available through a read-only exact-replay API. Replay records separately pin query, plan, cutoff, fusion configuration, outcome, packet, and code version hashes. | Persist replay metadata and raw candidates with each run; then implement recomputed and comparative replay against frozen data plus native inspection. |
+| 39 — replay | Stored results and complete content-addressed run snapshots are database-immutable, strict-schema validated, workspace-scoped, and available through exact and recomputed read-only APIs. Snapshots atomically bind the query, plan, cutoff, replay metadata, unavailable planes, raw pre-fusion candidates, result, fusion/rerank/context policy, component versions, and relational row. A comparative API deterministically reports rank/score changes for a governed no-rerank policy using only the frozen candidates. | Freeze source/index inputs sufficient to rerun candidate retrievers, add broader governed policy comparisons and native inspection, then prove restart, zero-egress, and signed-artifact behavior. |
 | 40 — promotion | Development tests freeze core contracts. | Add labelled retrieval datasets, statistical baselines, resource/latency gates, harmful-regression thresholds, and signed promotion evidence. |
 
 ## Defect closed in this slice
@@ -59,26 +59,43 @@ Protocol constraints were checked against [BIP 173](https://bips.dev/173/),
 [Bitcoin Base58Check reference](https://en.bitcoin.it/wiki/Base58Check), and Solana's
 [account structure documentation](https://solana.com/docs/core/accounts/account-structure).
 
-## Exact replay foundation
+## Frozen replay foundation
 
 Migration `0014_immutable_research_artifacts.sql` makes research runs, report drafts, and review
 decisions append-only at the database boundary. `RetrievalResearchRepository.replay_exact` loads a
 stored packet or abstention through its strict contract, rejects invalid or identity-mismatched
 payloads, binds the payload back to the relational run metadata, and preserves tenant/workspace
 isolation. The engine exposes that stored result through a read-only replay route and returns the
-original typed identity unchanged. Re-saving the exact same result is idempotent; reusing a
-deterministic run ID for a divergent result fails visibly instead of silently keeping one version.
+original typed identity unchanged. Migrations `0015_frozen_retrieval_snapshots.sql` and
+`0016_require_complete_retrieval_snapshot.sql` add an atomic snapshot payload and deterministic
+snapshot hash to each new run and reject partial column pairs. The snapshot includes the full
+query and plan, replay metadata, unavailable planes, raw pre-fusion candidates, and stored result;
+strict validation binds those values to each other, the frozen cutoff, and the relational row.
+Re-saving the same snapshot is idempotent; reusing a deterministic run ID for any divergent
+snapshot fails visibly.
 
-This is exact **result** replay, not full criterion 39. The current run row does not yet persist the
-raw pre-fusion candidates, full query/plan payloads, or the existing replay metadata record.
-Recomputed and comparative execution against frozen data are also absent.
+Recomputed replay now runs RRF, the pinned reranker, coverage, and abstention exclusively from the
+stored candidates, then rejects any result that differs from the immutable baseline. Comparative
+replay applies the governed no-rerank candidate policy to those same candidates and returns a
+content-addressed, inspectable rank/score diff. Neither path reads the active publication pointer or
+current search index.
+
+This is still not full criterion 39. The frozen boundary starts at pre-fusion candidates, so it can
+recompute fusion/reranking/coverage but cannot yet rerun an alternative candidate retriever from
+immutable source/index inputs. Native inspection, restart/zero-egress runtime proof, and signed-
+artifact proof also remain absent.
+
+The exact working content passed the complete local regression: 1,372 Python tests passed with one
+optional ONNX artifact/runtime skip, 70 Swift tests passed, the `RSIAtlas` Swift product built, and
+lock, Ruff check/format, strict mypy, and parser dependency governance passed. This is repository
+and development-build evidence, not native replay operation or release-artifact proof.
 
 ## Readiness boundary
 
 - Three-plane active-publication retrieval, including EVM/Solana/Bitcoin exact identifiers:
   **development-qualified**.
 - Dense-unavailable lexical/exact degradation: **automated behavior proven**.
-- Immutable stored-result exact replay: **automated behavior proven**.
+- Immutable exact, recomputed, and bounded comparative replay: **automated behavior proven**.
 - Production multi-plane retrieval and expansion: **not implemented**.
-- Cross-encoder, full sufficiency/repair, labelled evaluation, and full replay: **not proven**.
+- Cross-encoder, full sufficiency/repair, labelled evaluation, candidate-retriever replay, and native replay inspection: **not proven**.
 - Signed release artifact: **not yet evaluated**.

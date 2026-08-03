@@ -14,11 +14,16 @@ from rsi_atlas_contracts import (
     ResearchQuery,
     RetrievalAbstention,
     RetrievalDataPlane,
+    RetrievalExecutionSnapshot,
+    RetrievalOutcome,
     RetrievalPlan,
+    RetrievalReplayRecord,
     RetrievalStep,
     data_cutoff_manifest_hash,
+    research_query_hash,
     retrieval_plan_hash,
     retrieval_run_id,
+    retrieval_snapshot_hash,
 )
 from rsi_atlas_research import ResearchOrchestrator
 
@@ -113,14 +118,53 @@ class _Retrieval:
             recorded_at=recorded_at,
         )
 
+    def retrieve_snapshot(
+        self,
+        *,
+        query: ResearchQuery,
+        plan: RetrievalPlan,
+        now: datetime | None = None,
+    ) -> RetrievalExecutionSnapshot:
+        result = self.retrieve(query=query, plan=plan, now=now)
+        replay = RetrievalReplayRecord(
+            run_id=result.run_id,
+            query_hash=research_query_hash(query),
+            plan_hash=plan.plan_hash,
+            cutoff_hash=result.cutoff.manifest_hash,
+            fusion_configuration_hash="1" * 64,
+            rerank_configuration_hash="2" * 64,
+            context_policy_hash="3" * 64,
+            component_versions=("fusion:test_v1",),
+            packet_id=None,
+            outcome=RetrievalOutcome.ABSTAIN,
+            code_version="test-v1",
+        )
+        snapshot_hash = retrieval_snapshot_hash(
+            query=query,
+            plan=plan,
+            replay=replay,
+            candidate_batches=(),
+            unavailable_planes=(),
+            result=result,
+        )
+        return RetrievalExecutionSnapshot(
+            query=query,
+            plan=plan,
+            replay=replay,
+            candidate_batches=(),
+            unavailable_planes=(),
+            result=result,
+            snapshot_hash=snapshot_hash,
+        )
+
 
 class _Store:
     def __init__(self) -> None:
-        self.saved_runs: list[RetrievalAbstention] = []
+        self.saved_runs: list[RetrievalExecutionSnapshot] = []
 
-    def save_run(self, *, context: object, result: RetrievalAbstention) -> None:
+    def save_run(self, *, context: object, snapshot: RetrievalExecutionSnapshot) -> None:
         del context
-        self.saved_runs.append(result)
+        self.saved_runs.append(snapshot)
 
 
 def test_retrieve_can_remain_read_only_when_persistence_is_disabled() -> None:
@@ -134,3 +178,20 @@ def test_retrieve_can_remain_read_only_when_persistence_is_disabled() -> None:
 
     assert isinstance(result, RetrievalAbstention)
     assert store.saved_runs == []
+
+
+def test_retrieve_persists_the_complete_frozen_snapshot() -> None:
+    store = _Store()
+    query = _query()
+    orchestrator = ResearchOrchestrator(  # type: ignore[arg-type]
+        retrieval=_Retrieval(),
+        store=store,
+    )
+
+    result = orchestrator.retrieve(query=query)
+
+    assert len(store.saved_runs) == 1
+    snapshot = store.saved_runs[0]
+    assert snapshot.result == result
+    assert snapshot.query == query
+    assert snapshot.replay.query_hash == research_query_hash(query)

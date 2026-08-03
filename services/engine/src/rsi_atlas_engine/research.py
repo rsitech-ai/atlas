@@ -16,6 +16,7 @@ from rsi_atlas_contracts import (
     ReportDraft,
     ResearchQuery,
     RetrievalAbstention,
+    RetrievalReplayComparison,
     ReviewAction,
     ReviewDecision,
     SafeModeCapability,
@@ -33,7 +34,12 @@ from rsi_atlas_research import (
     WorkflowInterrupted,
     WorkflowStep,
 )
-from rsi_atlas_retrieval import DenseQueryUnavailable, HybridRetrievalService
+from rsi_atlas_retrieval import (
+    DenseQueryUnavailable,
+    HybridRetrievalService,
+    compare_retrieval_snapshot_without_rerank,
+    recompute_retrieval_snapshot,
+)
 from rsi_atlas_storage import (
     DatabaseSettings,
     DocumentProcessingRepository,
@@ -193,6 +199,34 @@ class ResearchFacade:
             context=context,
             run_id=run_id,
         )
+
+    def replay_recomputed(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        run_id: str,
+    ) -> EvidencePacket | RetrievalAbstention | None:
+        snapshot = self._services.research_repository.replay_snapshot(
+            context=context,
+            run_id=run_id,
+        )
+        if snapshot is None:
+            return None
+        return recompute_retrieval_snapshot(snapshot)
+
+    def replay_comparative(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        run_id: str,
+    ) -> RetrievalReplayComparison | None:
+        snapshot = self._services.research_repository.replay_snapshot(
+            context=context,
+            run_id=run_id,
+        )
+        if snapshot is None:
+            return None
+        return compare_retrieval_snapshot_without_rerank(snapshot)
 
     def run_document_specialist(
         self,

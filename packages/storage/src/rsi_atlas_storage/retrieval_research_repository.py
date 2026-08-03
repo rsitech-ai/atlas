@@ -12,6 +12,7 @@ from rsi_atlas_contracts import (
     EvidencePacket,
     ReportDraft,
     RetrievalAbstention,
+    RetrievalExecutionSnapshot,
     ReviewDecision,
 )
 
@@ -40,18 +41,31 @@ class RetrievalResearchRepository:
         self,
         *,
         context: ArtifactCommandContext,
-        result: EvidencePacket | RetrievalAbstention,
+        snapshot: RetrievalExecutionSnapshot,
     ) -> None:
         command = ArtifactCommandContext.model_validate(context)
+        try:
+            frozen = RetrievalExecutionSnapshot.model_validate(snapshot)
+        except ValueError as error:
+            raise RetrievalRunIntegrityError("retrieval snapshot is invalid") from error
+        query_context = frozen.query.context
+        if (
+            query_context.tenant_id != command.tenant_id
+            or query_context.workspace_id != command.workspace_id
+        ):
+            raise RetrievalRunIntegrityError("snapshot context does not match command context")
+        result = frozen.result
         payload = result.model_dump(mode="json")
+        snapshot_payload = frozen.model_dump(mode="json")
         inserted = False
         with self._database.connect() as connection:
             cursor = connection.execute(
                 """
                 INSERT INTO atlas_research.research_runs (
                     tenant_id, workspace_id, run_id, query_id, outcome,
-                    plan_hash, cutoff_hash, payload, recorded_at
-                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    plan_hash, cutoff_hash, payload, recorded_at,
+                    snapshot_hash, snapshot_payload
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 ON CONFLICT (tenant_id, workspace_id, run_id) DO NOTHING
                 """,
                 (
@@ -64,16 +78,20 @@ class RetrievalResearchRepository:
                     result.cutoff.manifest_hash,
                     Jsonb(payload),
                     result.recorded_at,
+                    frozen.snapshot_hash,
+                    Jsonb(snapshot_payload),
                 ),
             )
             inserted = cursor.rowcount == 1
             connection.commit()
         if inserted:
             return
-        existing = self.replay_exact(context=command, run_id=result.run_id)
-        if existing == result:
+        existing = self.replay_snapshot(context=command, run_id=result.run_id)
+        if existing == frozen:
             return
-        raise RetrievalRunConflictError("retrieval run already stores a different immutable result")
+        raise RetrievalRunConflictError(
+            "retrieval run already stores a different immutable snapshot"
+        )
 
     def get_run(self, *, context: ArtifactCommandContext, run_id: str) -> dict[str, Any] | None:
         command = ArtifactCommandContext.model_validate(context)
@@ -131,6 +149,47 @@ class RetrievalResearchRepository:
         if not metadata_matches:
             raise RetrievalRunIntegrityError("stored retrieval run metadata mismatch")
         return result
+
+    def replay_snapshot(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        run_id: str,
+    ) -> RetrievalExecutionSnapshot | None:
+        command = ArtifactCommandContext.model_validate(context)
+        row = self._database.fetch_one(
+            """
+            SELECT query_id, outcome, plan_hash, cutoff_hash, recorded_at,
+                   payload, snapshot_hash, snapshot_payload
+            FROM atlas_research.research_runs
+            WHERE tenant_id = %s AND workspace_id = %s AND run_id = %s
+            """,
+            (command.tenant_id, command.workspace_id, run_id),
+        )
+        if row is None:
+            return None
+        if row[6] is None or row[7] is None:
+            raise RetrievalRunIntegrityError("stored retrieval run has no frozen snapshot")
+        try:
+            frozen = RetrievalExecutionSnapshot.model_validate_json(dumps(dict(row[7])))
+        except (TypeError, ValueError) as error:
+            raise RetrievalRunIntegrityError("stored retrieval snapshot is invalid") from error
+        result = frozen.result
+        metadata_matches = (
+            frozen.snapshot_hash == row[6]
+            and result.run_id == run_id
+            and result.query_id == row[0]
+            and result.outcome.value == row[1]
+            and result.plan_hash == row[2]
+            and result.cutoff.manifest_hash == row[3]
+            and result.recorded_at == row[4]
+            and result.model_dump(mode="json") == dict(row[5])
+            and frozen.query.context.tenant_id == command.tenant_id
+            and frozen.query.context.workspace_id == command.workspace_id
+        )
+        if not metadata_matches:
+            raise RetrievalRunIntegrityError("stored retrieval snapshot metadata mismatch")
+        return frozen
 
     def save_report(self, *, context: ArtifactCommandContext, report: ReportDraft) -> None:
         command = ArtifactCommandContext.model_validate(context)

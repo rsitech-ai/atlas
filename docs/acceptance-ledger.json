@@ -597,6 +597,11 @@
       "evidence_refs": [
         "docs/acceptance-matrix.md",
         "migrations/0014_immutable_research_artifacts.sql",
+        "migrations/0015_frozen_retrieval_snapshots.sql",
+        "migrations/0016_require_complete_retrieval_snapshot.sql",
+        "packages/contracts/src/rsi_atlas_contracts/retrieval.py",
+        "packages/retrieval/src/rsi_atlas_retrieval/packet.py",
+        "packages/research/tests/test_research_orchestrator.py",
         "packages/storage/tests/test_postgres_integration.py",
         "packages/retrieval/tests/test_hybrid_search.py",
         "services/engine/tests/test_research_api.py",
@@ -604,11 +609,12 @@
       ],
       "automated_evidence": [
         "Stored packet and abstention payloads are append-only in PostgreSQL, strict-schema and relational-metadata validated on replay, tenant/workspace scoped, conflict-checked on duplicate save, and returned unchanged through a read-only exact-result replay API.",
-        "Replay metadata pins query, plan, cutoff, fusion configuration, packet/outcome, and code-version identities, but that metadata and the raw pre-fusion candidates are not yet persisted with each run."
+        "Each new persisted run atomically stores a strict content-addressed snapshot containing the full query, validated plan, replay record, unavailable planes, raw pre-fusion candidates, and result; the contract binds query, plan, cutoff, run, packet/outcome, publication/index, fusion, rerank, context-policy, component-version, and snapshot identities.",
+        "Read-only recomputed replay reproduces the stored result using only frozen candidates and pinned available policies, while comparative replay deterministically reports rank and score changes for a governed no-rerank candidate policy without consulting active indexes."
       ],
       "runtime_evidence": [],
       "artifact_evidence": [],
-      "next_action": "Persist query, plan, replay metadata, and raw candidates with each immutable run; implement recomputed and comparative replay against frozen data, then capture native and signed-artifact evidence.",
+      "next_action": "Freeze the lower-level source/index inputs needed to rerun candidate retrievers, add additional governed candidate policies and native replay inspection, then capture restart, zero-egress, and signed-artifact evidence.",
       "owner_gate": null
     },
     {
