@@ -8,11 +8,13 @@ from rsi_atlas_contracts import (
     ChainIdentifier,
     ExternalIdentifier,
     ResolutionDecision,
+    SubjectAlertBinding,
     SubjectDocumentBinding,
     SubjectDocumentRole,
     SubjectRecord,
     SubjectRelationshipType,
     SubjectType,
+    build_subject_alert_binding,
     build_subject_document_binding,
     build_subject_record,
     build_subject_relationship,
@@ -228,3 +230,24 @@ def test_subject_document_binding_rejects_untrusted_projection(
     arguments.update(updates)
     with pytest.raises(ValidationError):
         build_subject_document_binding(**arguments)  # type: ignore[arg-type]
+
+
+def test_subject_alert_binding_freezes_canonical_and_source_authority() -> None:
+    binding = build_subject_alert_binding(
+        context=CONTEXT,
+        subject_id="subject:" + ("5" * 32),
+        alert_id="alert:" + ("a" * 64),
+        source_subject_id="instrument:btc-usd",
+        resolution_confidence=1.0,
+        evidence_refs=("observation:" + ("b" * 64),),
+        recorded_at=NOW,
+    )
+
+    assert binding.binding_id.startswith("subjectalert:")
+    assert binding.subject_id == "subject:" + ("5" * 32)
+    assert binding.source_subject_id == "instrument:btc-usd"
+
+    tampered = binding.model_dump()
+    tampered["source_subject_id"] = "instrument:eth-usd"
+    with pytest.raises(ValidationError, match="identifier"):
+        SubjectAlertBinding.model_validate(tampered)

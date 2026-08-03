@@ -27,6 +27,9 @@ from rsi_atlas_contracts.document_parsing import DocumentContractModel
 _SUBJECT_ID_PATTERN = r"^subject:[0-9a-f]{32}$"
 _RELATIONSHIP_ID_PATTERN = r"^subjectrel:[0-9a-f]{64}$"
 _DOCUMENT_BINDING_ID_PATTERN = r"^subjectdoc:[0-9a-f]{64}$"
+_ALERT_BINDING_ID_PATTERN = r"^subjectalert:[0-9a-f]{64}$"
+_ALERT_ID_PATTERN = r"^alert:[0-9a-f]{64}$"
+_SOURCE_SUBJECT_ID_PATTERN = r"^[a-z0-9][a-z0-9:_./-]{0,127}$"
 _HASH_PATTERN = r"^sha256:[0-9a-f]{64}$"
 _CANONICAL_ID_PATTERN = r"^canonical:[0-9a-f]{64}$"
 _CHUNK_SET_ID_PATTERN = r"^chunkset:[0-9a-f]{64}$"
@@ -317,6 +320,39 @@ class SubjectDocumentBinding(_SubjectDocumentBindingBody):
         return self
 
 
+class _SubjectAlertBindingBody(DocumentContractModel):
+    schema_version: Literal["1.0.0"] = "1.0.0"
+    context: ArtifactCommandContext
+    subject_id: str = Field(pattern=_SUBJECT_ID_PATTERN)
+    alert_id: str = Field(pattern=_ALERT_ID_PATTERN)
+    source_subject_id: str = Field(pattern=_SOURCE_SUBJECT_ID_PATTERN)
+    resolution_confidence: StrictFloat = Field(ge=0.0, le=1.0)
+    evidence_refs: tuple[str, ...] = Field(min_length=1, max_length=64)
+    recorded_at: AwareDatetime
+
+    @field_validator("evidence_refs")
+    @classmethod
+    def evidence_is_canonical(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        return _validate_evidence_refs(value)
+
+    @field_validator("recorded_at")
+    @classmethod
+    def recorded_at_is_utc(cls, value: datetime) -> datetime:
+        validated = _require_utc(value, field_name="recorded_at")
+        assert validated is not None
+        return validated
+
+
+class SubjectAlertBinding(_SubjectAlertBindingBody):
+    binding_id: str = Field(pattern=_ALERT_BINDING_ID_PATTERN)
+
+    @model_validator(mode="after")
+    def identifier_matches(self) -> Self:
+        if self.binding_id != _subject_alert_binding_id(self):
+            raise ValueError("subject alert binding identifier does not match canonical content")
+        return self
+
+
 class SubjectRegistrationRequest(DocumentContractModel):
     model_config = ConfigDict(strict=False)
 
@@ -442,6 +478,40 @@ class SubjectDocumentRegistrationRequest(DocumentContractModel):
         return value
 
 
+class SubjectAlertRegistrationRequest(DocumentContractModel):
+    model_config = ConfigDict(strict=False)
+
+    alert_id: str = Field(pattern=_ALERT_ID_PATTERN)
+    resolution_confidence: StrictFloat = Field(ge=0.0, le=1.0)
+    evidence_refs: tuple[str, ...] = Field(min_length=1, max_length=64)
+    recorded_at: AwareDatetime
+
+    @field_validator("evidence_refs")
+    @classmethod
+    def evidence_is_canonical(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        return _validate_evidence_refs(value)
+
+    @field_validator("recorded_at")
+    @classmethod
+    def recorded_at_is_utc(cls, value: datetime) -> datetime:
+        validated = _require_utc(value, field_name="recorded_at")
+        assert validated is not None
+        return validated
+
+    @model_validator(mode="before")
+    @classmethod
+    def require_exact_json_types(cls, value: object) -> object:
+        if not isinstance(value, dict):
+            return value
+        if any(not isinstance(value.get(field), str) for field in ("alert_id", "recorded_at")):
+            raise ValueError("subject alert JSON string field is invalid")
+        if type(value.get("resolution_confidence")) is not float:
+            raise ValueError("alert confidence must be a JSON number with decimal precision")
+        if not isinstance(value.get("evidence_refs"), list):
+            raise ValueError("alert evidence must be a JSON array")
+        return value
+
+
 def _subject_record_body(record: _SubjectRecordBody) -> dict[str, object]:
     return record.model_dump(mode="json", exclude={"record_hash"})
 
@@ -466,6 +536,15 @@ def _subject_document_binding_body(binding: _SubjectDocumentBindingBody) -> dict
 def _subject_document_binding_id(binding: _SubjectDocumentBindingBody) -> str:
     digest = sha256(_canonical_json(_subject_document_binding_body(binding)).encode()).hexdigest()
     return f"subjectdoc:{digest}"
+
+
+def _subject_alert_binding_body(binding: _SubjectAlertBindingBody) -> dict[str, object]:
+    return binding.model_dump(mode="json", exclude={"binding_id"})
+
+
+def _subject_alert_binding_id(binding: _SubjectAlertBindingBody) -> str:
+    digest = sha256(_canonical_json(_subject_alert_binding_body(binding)).encode()).hexdigest()
+    return f"subjectalert:{digest}"
 
 
 def build_subject_record(
@@ -570,10 +649,36 @@ def build_subject_document_binding(
     )
 
 
+def build_subject_alert_binding(
+    *,
+    context: ArtifactCommandContext,
+    subject_id: str,
+    alert_id: str,
+    source_subject_id: str,
+    resolution_confidence: float,
+    evidence_refs: tuple[str, ...],
+    recorded_at: datetime,
+) -> SubjectAlertBinding:
+    body = _SubjectAlertBindingBody(
+        context=context,
+        subject_id=subject_id,
+        alert_id=alert_id,
+        source_subject_id=source_subject_id,
+        resolution_confidence=resolution_confidence,
+        evidence_refs=evidence_refs,
+        recorded_at=recorded_at,
+    )
+    return SubjectAlertBinding.model_validate(
+        {**body.model_dump(), "binding_id": _subject_alert_binding_id(body)}
+    )
+
+
 __all__ = [
     "ChainIdentifier",
     "ExternalIdentifier",
     "ResolutionDecision",
+    "SubjectAlertBinding",
+    "SubjectAlertRegistrationRequest",
     "SubjectDocumentBinding",
     "SubjectDocumentRegistrationRequest",
     "SubjectDocumentRole",
@@ -583,6 +688,7 @@ __all__ = [
     "SubjectRelationshipRequest",
     "SubjectRelationshipType",
     "SubjectType",
+    "build_subject_alert_binding",
     "build_subject_document_binding",
     "build_subject_record",
     "build_subject_relationship",

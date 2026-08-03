@@ -149,7 +149,7 @@ class WorkflowStore(Protocol):
 
     def get(self, workflow_id: UUID) -> WorkflowAttempt | None: ...
 
-    def list(self, *, limit: int = 50) -> list[WorkflowAttempt]: ...
+    def list(self, *, limit: int = 50, subject_id: str | None = None) -> list[WorkflowAttempt]: ...
 
 
 class InMemoryWorkflowStore:
@@ -192,9 +192,14 @@ class InMemoryWorkflowStore:
     def get(self, workflow_id: UUID) -> WorkflowAttempt | None:
         return self._rows.get(workflow_id)
 
-    def list(self, *, limit: int = 50) -> list[WorkflowAttempt]:
+    def list(self, *, limit: int = 50, subject_id: str | None = None) -> list[WorkflowAttempt]:
         rows = sorted(
-            self._rows.values(),
+            (
+                item
+                for item in self._rows.values()
+                if subject_id is None
+                or (item.query is not None and subject_id in item.query.subject_ids)
+            ),
             key=lambda item: item.checkpoint.updated_at,
             reverse=True,
         )
@@ -259,15 +264,21 @@ class PostgresWorkflowStore:
             return None
         return _attempt_from_row(row)
 
-    def list(self, *, limit: int = 50) -> list[WorkflowAttempt]:
+    def list(self, *, limit: int = 50, subject_id: str | None = None) -> list[WorkflowAttempt]:
         rows = self._repository.list_attempts(  # type: ignore[attr-defined]
-            context=self._context, limit=limit
+            context=self._context,
+            limit=limit,
+            subject_id=subject_id,
         )
-        # List rows omit optional payloads; checkpoint + title are enough for UI.
         return [
             WorkflowAttempt(
                 checkpoint=WorkflowCheckpoint.model_validate_json(dumps(row["checkpoint"])),
                 title=str(row.get("title") or ""),
+                query=(
+                    ResearchQuery.model_validate_json(dumps(row["query_payload"]))
+                    if row.get("query_payload") is not None
+                    else None
+                ),
             )
             for row in rows
         ]
@@ -686,8 +697,8 @@ class ResearchWorkflow:
     def get(self, workflow_id: UUID) -> WorkflowAttempt | None:
         return self._store.get(workflow_id)
 
-    def list(self, *, limit: int = 50) -> list[WorkflowAttempt]:
-        return self._store.list(limit=limit)
+    def list(self, *, limit: int = 50, subject_id: str | None = None) -> list[WorkflowAttempt]:
+        return self._store.list(limit=limit, subject_id=subject_id)
 
     def _persist(
         self,

@@ -22,6 +22,12 @@ struct SubjectRegistryClientTests {
             if request.url?.path.hasSuffix("/documents") == true {
                 return (subjectDocumentFixtureData(), try subjectResponse(for: request))
             }
+            if request.url?.path.hasSuffix("/research") == true {
+                return (subjectResearchFixtureData(), try subjectResponse(for: request))
+            }
+            if request.url?.path.hasSuffix("/alerts") == true {
+                return (subjectAlertFixtureData(), try subjectResponse(for: request))
+            }
             #expect(
                 request.url?.path.hasSuffix(
                     "/subjects/subject:55555555555545558555555555555555/relationships"
@@ -40,6 +46,18 @@ struct SubjectRegistryClientTests {
             return
         }
         #expect(documents.map(\.title) == ["Uniswap evidence"])
+        guard case let .available(research) = snapshot.research else {
+            Issue.record("Expected subject research authority")
+            return
+        }
+        #expect(research.map(\.title) == ["Protocol risk review"])
+        #expect(research.map(\.step) == [.awaitingHuman])
+        guard case let .available(alerts) = snapshot.alerts else {
+            Issue.record("Expected subject alert authority")
+            return
+        }
+        #expect(alerts.map(\.status) == [.validated])
+        #expect(alerts.map(\.severity) == [.high])
     }
 
     @Test
@@ -76,6 +94,9 @@ struct SubjectRegistryClientTests {
         }
         let snapshot = try await partial.loadRegistry(preferredSubjectID: nil)
         #expect(snapshot.relationships == .unavailable)
+        #expect(snapshot.documents == .unavailable)
+        #expect(snapshot.research == .unavailable)
+        #expect(snapshot.alerts == .unavailable)
 
         let cancelled = SubjectRegistryClient(identity: subjectIdentity) { _ in
             throw URLError(.cancelled)

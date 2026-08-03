@@ -14,6 +14,7 @@ from rsi_atlas_collectors import FixtureNormalizationError
 from rsi_atlas_contracts import (
     AcquisitionMethod,
     AcquisitionRequest,
+    Alert,
     AlertLifecycle,
     ArtifactCommandContext,
     CommandCenterOverview,
@@ -35,6 +36,8 @@ from rsi_atlas_contracts import (
     SafeModeCapability,
     SemanticTriageRequest,
     SpecialistFinding,
+    SubjectAlertBinding,
+    SubjectAlertRegistrationRequest,
     SubjectDocumentBinding,
     SubjectDocumentRegistrationRequest,
     SubjectDocumentRole,
@@ -66,6 +69,7 @@ from rsi_atlas_storage import (
     DatabaseSettings,
     MigrationRunner,
     PostgresDatabase,
+    SubjectAlertEndpointError,
     SubjectConflictError,
     SubjectDocumentEndpointError,
     SubjectIntegrityError,
@@ -106,6 +110,12 @@ from rsi_atlas_engine.safe_mode import (
     apply_or_verify_migrations,
     runtime_data_root,
     runtime_safe_mode,
+)
+from rsi_atlas_engine.subject_projection import (
+    SubjectAlertProjection,
+    SubjectResearchProjection,
+    build_subject_alert_projection,
+    build_subject_research_projection,
 )
 
 _DATABASE_CONNECT_TIMEOUT_SECONDS = 1
@@ -280,7 +290,13 @@ class ResearchPort(Protocol):
         self, *, context: ArtifactCommandContext, workflow_id: UUID
     ) -> ResearchWorkflowDetail | None: ...
 
-    def list_workflows(self, *, context: ArtifactCommandContext, limit: int = 50) -> list[Any]: ...
+    def list_workflows(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        limit: int = 50,
+        subject_id: str | None = None,
+    ) -> list[Any]: ...
 
     def submit_workflow_repair_candidate(
         self,
@@ -361,6 +377,25 @@ class SubjectPort(Protocol):
         subject_id: str,
         limit: int,
     ) -> list[SubjectDocumentBinding]: ...
+
+    def register_alert(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        subject_id: str,
+        alert_id: str,
+        resolution_confidence: float,
+        evidence_refs: tuple[str, ...],
+        recorded_at: datetime,
+    ) -> SubjectAlertBinding: ...
+
+    def list_bound_alerts(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        subject_id: str,
+        limit: int,
+    ) -> list[tuple[SubjectAlertBinding, Alert]]: ...
 
 
 def create_app(
@@ -455,6 +490,26 @@ def create_app(
         if configured_subjects is None:
             configured_subjects = SubjectRepository(resolve_database())
         return configured_subjects
+
+    async def require_registered_subjects(
+        *,
+        context: ArtifactCommandContext,
+        subject_ids: tuple[str, ...],
+    ) -> None:
+        if not subject_ids:
+            return
+        subjects = await run_in_threadpool(resolve_subjects)
+        for subject_id in subject_ids:
+            subject = await run_in_threadpool(
+                subjects.get_subject,
+                context=context,
+                subject_id=subject_id,
+            )
+            if subject is None:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Canonical subject authority is missing.",
+                )
 
     def resolve_phase6() -> Phase6Service:
         return configured_phase6
@@ -717,6 +772,135 @@ def create_app(
             raise HTTPException(
                 status_code=503,
                 detail="Subject documents are temporarily unavailable.",
+            ) from error
+
+    @application.get(
+        "/v1/workspaces/{workspace_id}/subjects/{subject_id}/research",
+        response_model=list[SubjectResearchProjection],
+    )
+    async def list_subject_research(
+        request: Request,
+        workspace_id: UUID,
+        subject_id: str,
+        limit: int = Query(default=200, ge=1, le=200),
+    ) -> tuple[SubjectResearchProjection, ...]:
+        if _SUBJECT_ID_PATTERN.fullmatch(subject_id) is None:
+            raise HTTPException(status_code=422, detail="Subject identifier is invalid.")
+        context = _workspace_context(request, workspace_id)
+        try:
+            subjects = await run_in_threadpool(resolve_subjects)
+            subject = await run_in_threadpool(
+                subjects.get_subject,
+                context=context,
+                subject_id=subject_id,
+            )
+            if subject is None:
+                raise HTTPException(status_code=404, detail="Subject was not found.")
+            research = await run_in_threadpool(resolve_research)
+            workflows = await run_in_threadpool(
+                research.list_workflows,
+                context=context,
+                limit=limit,
+                subject_id=subject_id,
+            )
+            return build_subject_research_projection(
+                context=context,
+                subject_id=subject_id,
+                workflows=workflows,
+            )
+        except HTTPException:
+            raise
+        except Exception as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Subject research authority is temporarily unavailable.",
+            ) from error
+
+    @application.post(
+        "/v1/workspaces/{workspace_id}/subjects/{subject_id}/alerts",
+        response_model=SubjectAlertBinding,
+        status_code=201,
+    )
+    async def register_subject_alert(
+        request: Request,
+        workspace_id: UUID,
+        subject_id: str,
+        registration: SubjectAlertRegistrationRequest,
+    ) -> SubjectAlertBinding:
+        if _SUBJECT_ID_PATTERN.fullmatch(subject_id) is None:
+            raise HTTPException(status_code=422, detail="Subject identifier is invalid.")
+        context = _workspace_context(request, workspace_id)
+        try:
+            subjects = await run_in_threadpool(resolve_subjects)
+            return await run_in_threadpool(
+                subjects.register_alert,
+                context=context,
+                subject_id=subject_id,
+                alert_id=registration.alert_id,
+                resolution_confidence=registration.resolution_confidence,
+                evidence_refs=registration.evidence_refs,
+                recorded_at=registration.recorded_at,
+            )
+        except SubjectAlertEndpointError as error:
+            raise HTTPException(
+                status_code=422,
+                detail="Subject or alert endpoint is invalid.",
+            ) from error
+        except SubjectConflictError as error:
+            raise HTTPException(
+                status_code=409,
+                detail="Subject alert binding conflicts with stored authority.",
+            ) from error
+        except (ValidationError, ValueError) as error:
+            raise HTTPException(
+                status_code=422,
+                detail="Subject alert registration is invalid.",
+            ) from error
+        except Exception as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Subject alert registration is temporarily unavailable.",
+            ) from error
+
+    @application.get(
+        "/v1/workspaces/{workspace_id}/subjects/{subject_id}/alerts",
+        response_model=list[SubjectAlertProjection],
+    )
+    async def list_subject_alerts(
+        request: Request,
+        workspace_id: UUID,
+        subject_id: str,
+        limit: int = Query(default=200, ge=1, le=200),
+    ) -> tuple[SubjectAlertProjection, ...]:
+        if _SUBJECT_ID_PATTERN.fullmatch(subject_id) is None:
+            raise HTTPException(status_code=422, detail="Subject identifier is invalid.")
+        context = _workspace_context(request, workspace_id)
+        try:
+            subjects = await run_in_threadpool(resolve_subjects)
+            subject = await run_in_threadpool(
+                subjects.get_subject,
+                context=context,
+                subject_id=subject_id,
+            )
+            if subject is None:
+                raise HTTPException(status_code=404, detail="Subject was not found.")
+            bound_alerts = await run_in_threadpool(
+                subjects.list_bound_alerts,
+                context=context,
+                subject_id=subject_id,
+                limit=limit,
+            )
+            return build_subject_alert_projection(
+                context=context,
+                subject_id=subject_id,
+                bound_alerts=bound_alerts,
+            )
+        except HTTPException:
+            raise
+        except Exception as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Subject alert authority is temporarily unavailable.",
             ) from error
 
     @application.post(
@@ -1393,6 +1577,10 @@ def create_app(
             query = ResearchQuery.model_validate_json(dumps(body["query"]))
             title = str(body.get("title") or "Research draft")
             _require_matching_workspace_context(query.context, context)
+            await require_registered_subjects(
+                context=context,
+                subject_ids=query.subject_ids,
+            )
             research = await run_in_threadpool(resolve_research)
             return await run_in_threadpool(research.start_workflow, query=query, title=title)
         except HTTPException:

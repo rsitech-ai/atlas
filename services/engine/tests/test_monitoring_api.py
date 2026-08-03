@@ -72,8 +72,8 @@ def _market_pair():
 
 
 def test_evaluate_transition_invalidate_comparison_and_triage() -> None:
-    client = TestClient(create_app(monitoring_service=InMemoryMonitoringService()))
     previous, current = _market_pair()
+    client = TestClient(create_app(monitoring_service=InMemoryMonitoringService()))
     rule = MonitoringRule(
         rule_id="rule:price_threshold",
         rule_type=MonitoringRuleType.THRESHOLD,

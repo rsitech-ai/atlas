@@ -33,6 +33,7 @@ from rsi_atlas_storage.retrieval_research_repository import (
     RetrievalRunIntegrityError,
 )
 from rsi_atlas_storage.subject_repository import (
+    SubjectAlertEndpointError,
     SubjectConflictError,
     SubjectDocumentEndpointError,
     SubjectIntegrityError,
@@ -72,6 +73,7 @@ __all__ = [
     "RetrievalResearchRepository",
     "RetrievalRunConflictError",
     "RetrievalRunIntegrityError",
+    "SubjectAlertEndpointError",
     "SubjectConflictError",
     "SubjectDocumentEndpointError",
     "SubjectIntegrityError",

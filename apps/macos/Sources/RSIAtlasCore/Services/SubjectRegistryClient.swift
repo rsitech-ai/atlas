@@ -12,22 +12,40 @@ public enum SubjectDocumentEvidence: Sendable, Equatable {
     case unavailable
 }
 
+public enum SubjectResearchEvidence: Sendable, Equatable {
+    case empty
+    case available([SubjectResearchRecord])
+    case unavailable
+}
+
+public enum SubjectAlertEvidence: Sendable, Equatable {
+    case empty
+    case available([SubjectAlertRecord])
+    case unavailable
+}
+
 public struct SubjectRegistrySnapshot: Sendable, Equatable {
     public let subjects: [SubjectRecord]
     public let selectedSubjectID: String?
     public let relationships: SubjectRelationshipEvidence
     public let documents: SubjectDocumentEvidence
+    public let research: SubjectResearchEvidence
+    public let alerts: SubjectAlertEvidence
 
     public init(
         subjects: [SubjectRecord],
         selectedSubjectID: String?,
         relationships: SubjectRelationshipEvidence,
-        documents: SubjectDocumentEvidence
+        documents: SubjectDocumentEvidence,
+        research: SubjectResearchEvidence,
+        alerts: SubjectAlertEvidence
     ) {
         self.subjects = subjects
         self.selectedSubjectID = selectedSubjectID
         self.relationships = relationships
         self.documents = documents
+        self.research = research
+        self.alerts = alerts
     }
 
     public var selectedSubject: SubjectRecord? {
@@ -80,7 +98,9 @@ public struct SubjectRegistryClient: SubjectRegistryLoading {
                 subjects: [],
                 selectedSubjectID: nil,
                 relationships: .empty,
-                documents: .empty
+                documents: .empty,
+                research: .empty,
+                alerts: .empty
             )
         }
         guard subjects.allSatisfy({ scoped($0.context) }) else {
@@ -129,11 +149,47 @@ public struct SubjectRegistryClient: SubjectRegistryLoading {
         } catch {
             documents = .unavailable
         }
+        let research: SubjectResearchEvidence
+        do {
+            let records: [SubjectResearchRecord] = try await load(
+                path: "v1/workspaces/\(workspacePath)/subjects/\(selectedID)/research"
+            )
+            guard records.count <= 200,
+                  Set(records.map(\.workflowID)).count == records.count,
+                  records.allSatisfy({ scoped($0.context) && $0.subjectID == selectedID })
+            else {
+                throw EngineClientError.incompatibleContract
+            }
+            research = records.isEmpty ? .empty : .available(records)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            research = .unavailable
+        }
+        let alerts: SubjectAlertEvidence
+        do {
+            let records: [SubjectAlertRecord] = try await load(
+                path: "v1/workspaces/\(workspacePath)/subjects/\(selectedID)/alerts"
+            )
+            guard records.count <= 200,
+                  Set(records.map(\.alertID)).count == records.count,
+                  records.allSatisfy({ scoped($0.context) && $0.subjectID == selectedID })
+            else {
+                throw EngineClientError.incompatibleContract
+            }
+            alerts = records.isEmpty ? .empty : .available(records)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            alerts = .unavailable
+        }
         return SubjectRegistrySnapshot(
             subjects: subjects,
             selectedSubjectID: selectedID,
             relationships: relationships,
-            documents: documents
+            documents: documents,
+            research: research,
+            alerts: alerts
         )
     }
 

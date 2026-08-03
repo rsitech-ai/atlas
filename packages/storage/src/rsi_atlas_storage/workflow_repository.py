@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 from uuid import UUID
 
@@ -231,22 +232,48 @@ class WorkflowRepository:
         }
 
     def list_attempts(
-        self, *, context: ArtifactCommandContext, limit: int = 50
+        self,
+        *,
+        context: ArtifactCommandContext,
+        limit: int = 50,
+        subject_id: str | None = None,
     ) -> list[dict[str, Any]]:
         command = ArtifactCommandContext.model_validate(context)
         bound = max(1, min(limit, 201))
-        with self._database.connect(autocommit=True) as connection:
-            rows = connection.execute(
-                """
+        if subject_id is not None and re.fullmatch(r"subject:[0-9a-f]{32}", subject_id) is None:
+            raise ValueError("subject_id is invalid")
+        if subject_id is None:
+            query = """
                 SELECT workflow_id, query_id, step, run_id, packet_id, finding_task_id,
-                       report_id, detail, title, checkpoint, updated_at
+                       report_id, detail, title, checkpoint, query_payload, updated_at
                 FROM atlas_research.research_workflow_attempts
                 WHERE tenant_id = %s AND workspace_id = %s
                 ORDER BY updated_at DESC
                 LIMIT %s
-                """,
-                (command.tenant_id, command.workspace_id, bound),
-            ).fetchall()
+                """
+            parameters: tuple[object, ...] = (
+                command.tenant_id,
+                command.workspace_id,
+                bound,
+            )
+        else:
+            query = """
+                SELECT workflow_id, query_id, step, run_id, packet_id, finding_task_id,
+                       report_id, detail, title, checkpoint, query_payload, updated_at
+                FROM atlas_research.research_workflow_attempts
+                WHERE tenant_id = %s AND workspace_id = %s
+                  AND query_payload @> %s
+                ORDER BY updated_at DESC
+                LIMIT %s
+                """
+            parameters = (
+                command.tenant_id,
+                command.workspace_id,
+                Jsonb({"subject_ids": [subject_id]}),
+                bound,
+            )
+        with self._database.connect(autocommit=True) as connection:
+            rows = connection.execute(query, parameters).fetchall()
         return [
             {
                 "workflow_id": row[0],
@@ -259,7 +286,8 @@ class WorkflowRepository:
                 "detail": row[7],
                 "title": row[8],
                 "checkpoint": dict(row[9]),
-                "updated_at": row[10],
+                "query_payload": dict(row[10]) if row[10] is not None else None,
+                "updated_at": row[11],
             }
             for row in rows
         ]

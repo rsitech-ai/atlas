@@ -160,12 +160,18 @@ struct SubjectRegistryView: View {
                         alignment: .leading,
                         spacing: 12
                     ) {
-                        ForEach(
-                            SubjectDossierCategoryPresentation.cards.dropFirst(),
-                            id: \.accessibilityIdentifier
-                        ) { card in
+                        ForEach(SubjectDossierCategoryPresentation.cards, id: \.accessibilityIdentifier) { card in
                             dossierCard(card)
                         }
+                    }
+
+                    LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: 320), spacing: 12)],
+                        alignment: .leading,
+                        spacing: 12
+                    ) {
+                        alertsCard(snapshot.alerts)
+                        researchCard(snapshot.research)
                     }
                 }
                 .padding(24)
@@ -352,6 +358,78 @@ struct SubjectRegistryView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("subjects.category.documents")
+    }
+
+    private func alertsCard(_ evidence: SubjectAlertEvidence) -> some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 7) {
+                Label("Alerts", systemImage: "bell")
+                    .font(.headline)
+                Text(SubjectAlertPresentation.value(for: evidence))
+                    .font(.title3.weight(.semibold))
+                Text(SubjectAlertPresentation.detail(for: evidence))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                if case let .available(alerts) = evidence {
+                    ForEach(alerts) { alert in
+                        Divider()
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(alert.changeSummary)
+                                .font(.body.weight(.medium))
+                            Text(
+                                "\(alert.severity.displayName) · \(alert.status.displayName) · \(alert.detectedAt.formatted(date: .abbreviated, time: .shortened))"
+                            )
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            Text("\(alert.sourceSubjectID) · \(alert.ruleID)")
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("subjects.category.alerts")
+    }
+
+    private func researchCard(_ evidence: SubjectResearchEvidence) -> some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 7) {
+                Label("Research", systemImage: "text.book.closed")
+                    .font(.headline)
+                Text(SubjectResearchPresentation.value(for: evidence))
+                    .font(.title3.weight(.semibold))
+                Text(SubjectResearchPresentation.detail(for: evidence))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                if case let .available(records) = evidence {
+                    ForEach(records) { record in
+                        Divider()
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(record.title)
+                                .font(.body.weight(.medium))
+                            Text(
+                                "\(SubjectResearchPresentation.step(record.step)) · \(record.updatedAt.formatted(date: .abbreviated, time: .shortened))"
+                            )
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            if let reportID = record.reportID {
+                                Text(reportID)
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(.secondary)
+                                    .textSelection(.enabled)
+                            }
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("subjects.category.research")
     }
 
     private var isRefreshing: Bool {
