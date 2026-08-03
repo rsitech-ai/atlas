@@ -522,11 +522,13 @@ class ResearchFacade:
             )
             if task.task_id not in {item.task_id for item in related}:
                 raise PermissionError("repair task does not belong to workflow")
-        result = self._services.repair_coordinator().submit_candidate(
+        effective_now = now or datetime.now(UTC)
+        coordinator = self._services.repair_coordinator()
+        result = coordinator.submit_candidate(
             context=context,
             task_id=task_id,
             candidate=candidate,
-            now=now or datetime.now(UTC),
+            now=effective_now,
         )
         if (
             result.task.task_id != task_id
@@ -534,13 +536,22 @@ class ResearchFacade:
             or result.revalidation.candidate_report_id != candidate.report_id
         ):
             raise RuntimeError("repair candidate binding mismatch")
-        if result.revalidation.next_action is ReportRepairNextAction.REVIEW_REPAIRED_REPORT:
+        if result.revalidation.next_action is ReportRepairNextAction.START_SECOND_REPAIR:
+            coordinator.start(
+                context=context,
+                report=candidate,
+                failure_kind=result.task.failure_kind,
+                affected_section_ids=result.task.affected_section_ids,
+                deterministic_failure_codes=result.revalidation.deterministic_failure_codes,
+                now=effective_now,
+            )
+        elif result.revalidation.next_action is ReportRepairNextAction.REVIEW_REPAIRED_REPORT:
             self._bind_repaired_report_for_review(
                 context=context,
                 attempt=attempt,
                 candidate=candidate,
                 task_id=result.task.task_id,
-                now=now or datetime.now(UTC),
+                now=effective_now,
             )
         elif result.revalidation.next_action is ReportRepairNextAction.REVIEW_REPEATED_FAILURE:
             self._bind_failed_repair_for_review(
@@ -549,7 +560,7 @@ class ResearchFacade:
                 candidate=candidate,
                 task_id=result.task.task_id,
                 revalidation_id=result.revalidation.revalidation_id,
-                now=now or datetime.now(UTC),
+                now=effective_now,
             )
         return result
 

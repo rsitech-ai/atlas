@@ -227,17 +227,16 @@ def test_evidence_to_cited_report_survives_facade_restart_and_one_review(
     )
     assert first_repair_submitted.status_code == 200, first_repair_submitted.text
     assert first_repair_submitted.json()["revalidation"]["next_action"] == ("start_second_repair")
-    second_started = first_client.post(
-        f"/v1/workspaces/{context.workspace_id}/research/workflows/{workflow_id}/repairs:start",
+    automatically_advanced = first_client.get(
+        f"/v1/workspaces/{context.workspace_id}/research/workflows/{workflow_id}",
         headers=headers,
-        json={
-            "failure_kind": "unsupported_claim",
-            "affected_section_ids": [original_report.sections[0].section_id],
-            "deterministic_failure_codes": ["caller_value_is_ignored_for_round_two"],
-        },
     )
-    assert second_started.status_code == 200, second_started.text
-    second_task_id = second_started.json()["task"]["task_id"]
+    assert automatically_advanced.status_code == 200, automatically_advanced.text
+    second_task = automatically_advanced.json()["workflow"]["repair_cycles"][-1]["task"]
+    assert second_task["round_number"] == 2
+    assert second_task["failure_kind"] == "overstrong_wording"
+    assert second_task["deterministic_failure_codes"] == ["citation_validation_failed"]
+    second_task_id = second_task["task_id"]
     repaired_report = ReportDraft.model_validate(
         original_report.model_copy(
             update={
@@ -560,17 +559,14 @@ def test_evidence_to_cited_report_survives_facade_restart_and_one_review(
     assert repeated_round_one_result.json()["revalidation"]["next_action"] == (
         "start_second_repair"
     )
-    repeated_round_two = restarted_client.post(
-        f"/v1/workspaces/{context.workspace_id}/research/workflows/{repeated_workflow_id}/repairs:start",
+    repeated_advanced = restarted_client.get(
+        f"/v1/workspaces/{context.workspace_id}/research/workflows/{repeated_workflow_id}",
         headers=headers,
-        json={
-            "failure_kind": "unsupported_claim",
-            "affected_section_ids": [repeated_original.sections[0].section_id],
-            "deterministic_failure_codes": ["caller_value_is_ignored_for_round_two"],
-        },
     )
-    assert repeated_round_two.status_code == 200, repeated_round_two.text
-    repeated_round_two_id = repeated_round_two.json()["task"]["task_id"]
+    assert repeated_advanced.status_code == 200, repeated_advanced.text
+    repeated_round_two_task = repeated_advanced.json()["workflow"]["repair_cycles"][-1]["task"]
+    assert repeated_round_two_task["round_number"] == 2
+    repeated_round_two_id = repeated_round_two_task["task_id"]
     repeated_candidate_two = ReportDraft.model_validate(
         repeated_candidate_one.model_copy(
             update={
