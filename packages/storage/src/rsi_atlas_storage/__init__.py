@@ -32,6 +32,11 @@ from rsi_atlas_storage.retrieval_research_repository import (
     RetrievalRunConflictError,
     RetrievalRunIntegrityError,
 )
+from rsi_atlas_storage.subject_repository import (
+    SubjectConflictError,
+    SubjectIntegrityError,
+    SubjectRepository,
+)
 from rsi_atlas_storage.workflow_repository import WorkflowRepository
 
 __all__ = [
@@ -65,5 +70,8 @@ __all__ = [
     "RetrievalResearchRepository",
     "RetrievalRunConflictError",
     "RetrievalRunIntegrityError",
+    "SubjectConflictError",
+    "SubjectIntegrityError",
+    "SubjectRepository",
     "WorkflowRepository",
 ]
