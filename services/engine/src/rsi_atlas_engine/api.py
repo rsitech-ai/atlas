@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 from json import dumps
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 from uuid import UUID
 
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -15,6 +15,7 @@ from rsi_atlas_contracts import (
     AcquisitionRequest,
     AlertLifecycle,
     ArtifactCommandContext,
+    CommandCenterOverview,
     ComparisonAxis,
     DocumentAdmissionRecord,
     EvidencePacket,
@@ -63,6 +64,13 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 
 from rsi_atlas_engine.collectors import CollectorPort, CollectorServices
+from rsi_atlas_engine.command_center import (
+    COMMAND_CENTER_VISIBLE_LIMIT,
+    AlertEvidence,
+    ObservationEvidence,
+    WorkflowEvidence,
+    build_command_center_overview,
+)
 from rsi_atlas_engine.import_staging import ImportStagingArea, ImportStagingError
 from rsi_atlas_engine.ingestion import DocumentIngestionServices
 from rsi_atlas_engine.ipc_auth import IpcAuthMiddleware
@@ -431,6 +439,49 @@ def create_app(
     @application.get("/v1/system/status", response_model=SystemStatus)
     def system_status() -> SystemStatus:
         return factory()
+
+    @application.get(
+        "/v1/workspaces/{workspace_id}/command-center",
+        response_model=CommandCenterOverview,
+    )
+    async def command_center_overview(
+        request: Request,
+        workspace_id: UUID,
+    ) -> CommandCenterOverview:
+        context = _workspace_context(request, workspace_id)
+        generated_at = datetime.now(UTC)
+        try:
+            research = await run_in_threadpool(resolve_research)
+            collectors = await run_in_threadpool(resolve_collectors)
+            monitoring = await run_in_threadpool(resolve_monitoring)
+            evidence_limit = COMMAND_CENTER_VISIBLE_LIMIT + 1
+            workflows = await run_in_threadpool(
+                research.list_workflows,
+                context=context,
+                limit=evidence_limit,
+            )
+            observations = await run_in_threadpool(
+                collectors.list_recent_observations,
+                context=context,
+                limit=evidence_limit,
+            )
+            alerts = await run_in_threadpool(
+                monitoring.list_alerts,
+                context=context,
+                limit=evidence_limit,
+            )
+            return build_command_center_overview(
+                context=context,
+                workflows=cast("list[WorkflowEvidence]", workflows),
+                observations=cast("list[ObservationEvidence]", observations),
+                alerts=cast("list[AlertEvidence]", alerts),
+                generated_at=generated_at,
+            )
+        except Exception as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Command Center workspace evidence is temporarily unavailable.",
+            ) from error
 
     @application.post(
         "/v1/workspaces/{workspace_id}/documents:admit",

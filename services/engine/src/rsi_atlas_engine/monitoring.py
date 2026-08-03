@@ -43,6 +43,8 @@ from rsi_atlas_storage import MonitoringRepository, PostgresDatabase
 
 
 class MonitoringPort(Protocol):
+    def list_alerts(self, *, context: ArtifactCommandContext, limit: int = 201) -> list[Alert]: ...
+
     def evaluate_change(
         self,
         *,
@@ -114,6 +116,24 @@ class InMemoryMonitoringService:
     @classmethod
     def from_database(cls, database: PostgresDatabase) -> InMemoryMonitoringService:
         return cls(repository=MonitoringRepository(database))
+
+    def list_alerts(self, *, context: ArtifactCommandContext, limit: int = 201) -> list[Alert]:
+        bound = max(1, min(limit, 201))
+        if self.repository is not None:
+            return [
+                Alert.model_validate(row)
+                for row in self.repository.list_alerts(context=context, limit=bound)
+            ]
+        return sorted(
+            (
+                alert
+                for alert in self._alerts.values()
+                if alert.context.tenant_id == context.tenant_id
+                and alert.context.workspace_id == context.workspace_id
+            ),
+            key=lambda alert: (alert.detected_at, alert.alert_id),
+            reverse=True,
+        )[:bound]
 
     def evaluate_change(
         self,

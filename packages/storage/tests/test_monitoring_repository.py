@@ -109,6 +109,10 @@ def test_persist_alert_event_and_dedup_lookup(
     assert by_dedup is not None
     assert by_dedup["dedup_key"] == alert.dedup_key
 
+    listed = repo.list_alerts(context=context, limit=10)
+    assert [item["alert_id"] for item in listed] == [alert.alert_id]
+    assert repo.list_alerts(context=_context(), limit=10) == []
+
     events = repo.list_alert_events(context=context, alert_id=alert.alert_id)
     assert len(events) == 1
     assert events[0]["to_status"] == "detected"
@@ -121,6 +125,7 @@ def test_persist_alert_event_and_dedup_lookup(
     repo.update_alert_status(alert=updated)
     repo.save_alert_event(event=event)
     assert len(repo.list_alert_events(context=context, alert_id=alert.alert_id)) == 2
+    assert repo.list_alerts(context=context, limit=1)[0]["status"] == "validated"
 
 
 def test_persist_research_invalidation(postgres_database: PostgresDatabase) -> None:

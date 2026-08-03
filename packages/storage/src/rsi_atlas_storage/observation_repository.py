@@ -163,6 +163,29 @@ class ObservationRepository:
             rows = cursor.fetchall()
         return [dict(row[0]) for row in rows]
 
+    def list_recent(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        limit: int = 201,
+    ) -> list[dict[str, Any]]:
+        """Return a bounded newest-first projection for workspace status surfaces."""
+        command = ArtifactCommandContext.model_validate(context)
+        bound = max(1, min(limit, 201))
+        with self._database.connect(autocommit=True) as connection:
+            rows = connection.execute(
+                """
+                SELECT payload
+                FROM atlas_observations.observations
+                WHERE tenant_id = %s AND workspace_id = %s
+                ORDER BY (payload -> 'header' ->> 'collected_time')::timestamptz DESC,
+                         observation_id ASC
+                LIMIT %s
+                """,
+                (command.tenant_id, command.workspace_id, bound),
+            ).fetchall()
+        return [dict(row[0]) for row in rows]
+
     def update_observation_quality(self, *, observation: Observation) -> None:
         """Replace payload for orphan/reorg updates while preserving primary key."""
         command = ArtifactCommandContext.model_validate(observation.context)

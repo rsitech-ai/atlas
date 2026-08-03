@@ -43,6 +43,13 @@ class CollectorPort(Protocol):
         subject_id: str | None = None,
     ) -> list[Observation]: ...
 
+    def list_recent_observations(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        limit: int = 201,
+    ) -> list[Observation]: ...
+
     def get_observation(
         self, *, context: ArtifactCommandContext, observation_id: str
     ) -> Observation | None: ...
@@ -95,6 +102,15 @@ class CollectorServices:
         subject_id: str | None = None,
     ) -> list[Observation]:
         rows = self.repository.list_as_of(context=context, as_of=as_of, subject_id=subject_id)
+        return [Observation.model_validate(row) for row in rows]
+
+    def list_recent_observations(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        limit: int = 201,
+    ) -> list[Observation]:
+        rows = self.repository.list_recent(context=context, limit=limit)
         return [Observation.model_validate(row) for row in rows]
 
     def get_observation(

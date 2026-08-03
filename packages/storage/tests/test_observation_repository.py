@@ -108,3 +108,36 @@ def test_orphan_update_preserves_observation_id(
     )
     assert fetched is not None
     assert fetched["header"]["quality"] == "orphaned"
+
+
+def test_list_recent_is_bounded_newest_first_and_workspace_scoped(
+    postgres_database: PostgresDatabase,
+) -> None:
+    context = _context()
+    other_context = _context()
+    repo = ObservationRepository(postgres_database)
+
+    for item_context, collected_at in (
+        (context, datetime(2026, 7, 19, 12, 20, tzinfo=UTC)),
+        (context, datetime(2026, 7, 19, 12, 21, tzinfo=UTC)),
+        (other_context, datetime(2026, 7, 19, 12, 22, tzinfo=UTC)),
+    ):
+        result = import_fixture(
+            context=item_context,
+            fixture_name="bitcoin_block.json",
+            now=collected_at,
+        )
+        assert result.observation is not None
+        repo.save_envelope(
+            envelope=result.envelope,
+            payload=loads(result.payload_bytes.decode("utf-8")),
+        )
+        repo.save_observation(observation=result.observation)
+
+    recent = repo.list_recent(context=context, limit=1)
+
+    assert len(recent) == 1
+    assert recent[0]["header"]["collected_time"] == "2026-07-19T12:21:00Z"
+    assert repo.list_recent(context=other_context, limit=2)[0]["context"]["workspace_id"] == str(
+        other_context.workspace_id
+    )

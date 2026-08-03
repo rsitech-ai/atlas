@@ -234,7 +234,7 @@ class WorkflowRepository:
         self, *, context: ArtifactCommandContext, limit: int = 50
     ) -> list[dict[str, Any]]:
         command = ArtifactCommandContext.model_validate(context)
-        bound = max(1, min(limit, 200))
+        bound = max(1, min(limit, 201))
         with self._database.connect(autocommit=True) as connection:
             rows = connection.execute(
                 """
