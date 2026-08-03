@@ -266,6 +266,17 @@
   evidence using existing immutable authorities, then add subject-scoped alerts/research without
   weakening unavailable states. Literal keyboard/VoiceOver, restart/appearance, production data,
   and signed-artifact gates remain separate.
+- 2026-08-03: Completed the first real M2C dossier authority. Migrations 0028–0029 bind exactly one
+  immutable active publication snapshot per subject/canonical document and reject inactive,
+  cross-workspace, or conflicting endpoints. Strict API and Swift layers preserve active, empty,
+  and unavailable states. An isolated real runtime admitted, canonicalized, chunked, indexed,
+  published, registered, and rendered one Uniswap PDF over authenticated owner-private UDS IPC.
+  Runtime inspection widened the Documents panel so its complete canonical identifier remains
+  visible. Exact code commit `2c487cd` passed 1,476 Python tests with one optional skip, all 107
+  Swift tests, the product build, lock, Ruff/format, strict mypy, and parser governance.
+- 2026-08-03: Next: connect subject-scoped Research and Alerts projections, preserving the eleven
+  remaining unavailable authorities and keeping criterion 4 `not_proven` until all categories,
+  production data, accessibility/restart, and exact signed-artifact gates close.
 
 ## Rollback / Recovery
 

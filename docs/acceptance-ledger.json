@@ -72,13 +72,15 @@
     ],
     "automated_evidence": [
       "Strict contracts, append-only PostgreSQL migrations, workspace API, and Swift tests cover immutable canonical subject identity, collision rejection, typed evidenced relationships, exact context binding, response bounds, cancellation, stale-state preservation, and directional presentation.",
-      "Presentation tests enumerate all twelve normative dossier categories and require every unconnected authority to remain explicitly unavailable."
+      "Presentation tests enumerate all twelve normative dossier categories and require every unconnected authority to remain explicitly unavailable.",
+      "Subject document tests freeze one exact active canonical document, chunk set, index, and publication per subject/document; reject inactive endpoints and conflicting rebinding; and distinguish active, empty, and unavailable native states."
     ],
     "runtime_evidence": [
-      "A 2026-08-03 debug app run used authenticated owner-private UDS IPC to load Ethereum and Uniswap plus an evidenced operates_on relationship; the repeated compact dark-mode observation verified the inverse Ethereum label as Operated on by Uniswap."
+      "A 2026-08-03 debug app run used authenticated owner-private UDS IPC to load Ethereum and Uniswap plus an evidenced operates_on relationship; the repeated compact dark-mode observation verified the inverse Ethereum label as Operated on by Uniswap.",
+      "A second isolated run admitted, canonicalized, chunked, indexed, published, and subject-bound one Uniswap PDF; authenticated API registration/list returned 201/200 and the compact app rendered one active document with its exact canonical identity."
     ],
     "artifact_evidence": [],
-    "next_action": "Connect all twelve dossier categories to governed subject-scoped authorities, exercise production-qualified data plus the full native restart/accessibility matrix, then repeat against the exact signed distribution artifact.",
+    "next_action": "Connect the remaining eleven dossier categories to governed subject-scoped authorities, exercise production-qualified data plus the full native restart/accessibility matrix, then repeat against the exact signed distribution artifact.",
       "owner_gate": null
     },
     {
