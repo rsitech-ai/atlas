@@ -16,6 +16,8 @@ from rsi_atlas_contracts import (
     ReportPublicationOutcome,
     ReportRepairDisposition,
     ReportRepairFailureKind,
+    ReportRepairNextAction,
+    ReportRepairRevalidationOutcome,
     ReportSection,
     ResearchAssertion,
     citation_binding_id,
@@ -27,6 +29,7 @@ from rsi_atlas_research import (
     ReportRepairError,
     assess_report_repair_candidate,
     create_report_repair_task,
+    record_report_repair_revalidation,
 )
 
 NOW = datetime(2026, 8, 3, 15, 0, tzinfo=UTC)
@@ -144,6 +147,12 @@ def test_repair_task_freezes_unaffected_sections_and_is_bounded() -> None:
     )
 
     assert task.round_number == 1
+    assert task.task_id == (
+        "report-repair:c542e6aa2a2947900cfe7dafebca6a65e39025c043cd90e12c026df61a1991aa"
+    )
+    legacy_payload = task.model_dump(mode="python")
+    legacy_payload.pop("prior_revalidation_id")
+    assert type(task).model_validate(legacy_payload) == task
     assert tuple(item.section_id for item in task.frozen_sections) == ("summary",)
     assert task.authoritative_calculation_ids == (CALCULATION_ID,)
 
@@ -195,7 +204,7 @@ def test_repair_candidate_can_only_request_full_revalidation() -> None:
     report = _report()
     task = create_report_repair_task(
         report=report,
-        round_number=2,
+        round_number=1,
         failure_kind=ReportRepairFailureKind.UNSUPPORTED_CLAIM,
         affected_section_ids=("findings",),
         numerical_bindings=(_binding(),),
@@ -214,4 +223,168 @@ def test_repair_candidate_can_only_request_full_revalidation() -> None:
 
     assert assessment.disposition is ReportRepairDisposition.REQUIRES_FULL_REVALIDATION
     assert assessment.deterministic_failures_cleared is False
-    assert assessment.next_round_allowed is False
+    assert assessment.next_round_allowed is True
+
+
+def test_first_failed_revalidation_is_the_only_authority_for_round_two() -> None:
+    original = _report()
+    candidate = _report(version=2)
+    task = create_report_repair_task(
+        report=original,
+        round_number=1,
+        failure_kind=ReportRepairFailureKind.UNSUPPORTED_CLAIM,
+        affected_section_ids=("findings",),
+        numerical_bindings=(_binding(),),
+        deterministic_failure_codes=("unsupported_claim",),
+        created_at=NOW,
+    )
+    assessment = assess_report_repair_candidate(
+        task=task,
+        original=original,
+        candidate=candidate,
+        original_numerical_bindings=(_binding(),),
+        candidate_numerical_bindings=(_binding(),),
+        evaluated_at=NOW,
+    )
+    failed = record_report_repair_revalidation(
+        task=task,
+        assessment=assessment,
+        numerical_validation_id="report-numerical-validation:" + ("6" * 64),
+        citation_validation_id=None,
+        lineage_validation_id=None,
+        deterministic_failure_codes=("unsupported_claim",),
+        evaluated_at=NOW,
+    )
+
+    assert failed.outcome is ReportRepairRevalidationOutcome.FAILED
+    assert failed.next_action is ReportRepairNextAction.START_SECOND_REPAIR
+    second = create_report_repair_task(
+        report=candidate,
+        round_number=2,
+        failure_kind=ReportRepairFailureKind.UNSUPPORTED_CLAIM,
+        affected_section_ids=("findings",),
+        numerical_bindings=(_binding(),),
+        deterministic_failure_codes=("unsupported_claim",),
+        created_at=NOW,
+        prior_revalidation=failed,
+    )
+    assert second.prior_revalidation_id == failed.revalidation_id
+
+    with pytest.raises(ReportRepairError, match="failed round-one revalidation"):
+        create_report_repair_task(
+            report=candidate,
+            round_number=2,
+            failure_kind=ReportRepairFailureKind.UNSUPPORTED_CLAIM,
+            affected_section_ids=("findings",),
+            numerical_bindings=(_binding(),),
+            deterministic_failure_codes=("unsupported_claim",),
+            created_at=NOW,
+        )
+
+
+def test_second_failed_revalidation_requires_human_review() -> None:
+    original = _report()
+    first_candidate = _report(version=2)
+    first_task = create_report_repair_task(
+        report=original,
+        round_number=1,
+        failure_kind=ReportRepairFailureKind.UNSUPPORTED_CLAIM,
+        affected_section_ids=("findings",),
+        numerical_bindings=(_binding(),),
+        deterministic_failure_codes=("unsupported_claim",),
+        created_at=NOW,
+    )
+    first_assessment = assess_report_repair_candidate(
+        task=first_task,
+        original=original,
+        candidate=first_candidate,
+        original_numerical_bindings=(_binding(),),
+        candidate_numerical_bindings=(_binding(),),
+        evaluated_at=NOW,
+    )
+    first_failed = record_report_repair_revalidation(
+        task=first_task,
+        assessment=first_assessment,
+        numerical_validation_id="report-numerical-validation:" + ("6" * 64),
+        citation_validation_id=None,
+        lineage_validation_id=None,
+        deterministic_failure_codes=("unsupported_claim",),
+        evaluated_at=NOW,
+    )
+    second_task = create_report_repair_task(
+        report=first_candidate,
+        round_number=2,
+        failure_kind=ReportRepairFailureKind.UNSUPPORTED_CLAIM,
+        affected_section_ids=("findings",),
+        numerical_bindings=(_binding(),),
+        deterministic_failure_codes=("unsupported_claim",),
+        created_at=NOW,
+        prior_revalidation=first_failed,
+    )
+    second_candidate = _report(version=3)
+    second_assessment = assess_report_repair_candidate(
+        task=second_task,
+        original=first_candidate,
+        candidate=second_candidate,
+        original_numerical_bindings=(_binding(),),
+        candidate_numerical_bindings=(_binding(),),
+        evaluated_at=NOW,
+    )
+
+    repeated_failure = record_report_repair_revalidation(
+        task=second_task,
+        assessment=second_assessment,
+        numerical_validation_id="report-numerical-validation:" + ("7" * 64),
+        citation_validation_id=None,
+        lineage_validation_id=None,
+        deterministic_failure_codes=("unsupported_claim",),
+        evaluated_at=NOW,
+    )
+
+    assert repeated_failure.outcome is ReportRepairRevalidationOutcome.FAILED
+    assert repeated_failure.next_action is ReportRepairNextAction.REVIEW_REPEATED_FAILURE
+
+
+def test_fully_revalidated_candidate_still_routes_to_analyst_review() -> None:
+    original = _report()
+    candidate = _report(version=2)
+    task = create_report_repair_task(
+        report=original,
+        round_number=1,
+        failure_kind=ReportRepairFailureKind.OVERSTRONG_WORDING,
+        affected_section_ids=("findings",),
+        numerical_bindings=(_binding(),),
+        deterministic_failure_codes=("unsupported_claim",),
+        created_at=NOW,
+    )
+    assessment = assess_report_repair_candidate(
+        task=task,
+        original=original,
+        candidate=candidate,
+        original_numerical_bindings=(_binding(),),
+        candidate_numerical_bindings=(_binding(),),
+        evaluated_at=NOW,
+    )
+    passed = record_report_repair_revalidation(
+        task=task,
+        assessment=assessment,
+        numerical_validation_id="report-numerical-validation:" + ("6" * 64),
+        citation_validation_id="citation-dependency-validation:" + ("7" * 64),
+        lineage_validation_id="report-lineage-validation:" + ("8" * 64),
+        deterministic_failure_codes=(),
+        evaluated_at=NOW,
+    )
+
+    assert passed.outcome is ReportRepairRevalidationOutcome.PASSED
+    assert passed.next_action is ReportRepairNextAction.REVIEW_REPAIRED_REPORT
+
+    with pytest.raises(ReportRepairError, match="all deterministic validation artifacts"):
+        record_report_repair_revalidation(
+            task=task,
+            assessment=assessment,
+            numerical_validation_id=None,
+            citation_validation_id=None,
+            lineage_validation_id=None,
+            deterministic_failure_codes=(),
+            evaluated_at=NOW,
+        )

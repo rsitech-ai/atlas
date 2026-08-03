@@ -30,6 +30,7 @@ from rsi_atlas_research.report_repair import (
     ReportRepairError,
     assess_report_repair_candidate,
     create_report_repair_task,
+    record_report_repair_revalidation,
 )
 from rsi_atlas_research.reports import ReportGate, ReportGateError
 from rsi_atlas_research.service import ResearchOrchestrator
@@ -82,5 +83,6 @@ __all__ = [
     "bind_cited_source_numbers",
     "bind_exact_assertion_sentences",
     "create_report_repair_task",
+    "record_report_repair_revalidation",
     "validate_retrieval_plan",
 ]

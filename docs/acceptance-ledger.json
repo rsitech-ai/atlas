@@ -902,15 +902,17 @@
         "packages/research/tests/test_report_repair.py",
         "packages/storage/tests/test_postgres_integration.py",
         "migrations/0021_report_repair_artifacts.sql",
+        "migrations/0022_report_repair_revalidation.sql",
         "docs/verification/2026-08-03-targeted-report-repair-audit.md"
       ],
       "automated_evidence": [
         "Content-addressed repair tasks cap rounds at two, freeze unaffected sections and authoritative calculations, and candidate assessment can only request full deterministic revalidation; it cannot clear a prior failure.",
-        "PostgreSQL persists repair tasks and candidate assessments append-only with typed replay, immutable conflict rejection, stored report/calculation dependencies, and tenant/workspace isolation."
+        "PostgreSQL persists repair tasks, candidate assessments, and deterministic revalidation outcomes append-only with typed replay, immutable conflict rejection, stored report/validation dependencies, causal round-two linkage, and tenant/workspace isolation.",
+        "Only a failed round-one revalidation can authorize round two; a second failure deterministically requires analyst review, while a passing repaired candidate still requires review and cannot publish directly."
       ],
       "runtime_evidence": [],
       "artifact_evidence": [],
-      "next_action": "Integrate persisted repair tasks into workflow resume, route new evidence through retrieval, require review after repeated failure, expose every version and native edit/revalidation state, and prove restart and signed-artifact behavior.",
+      "next_action": "Integrate persisted repair state into workflow resume and API/native projections, route new evidence through retrieval, expose every version and edit/revalidation state, and prove restart and signed-artifact behavior.",
       "owner_gate": null
     },
     {

@@ -74,6 +74,7 @@ from rsi_atlas_research import (
     assess_report_repair_candidate,
     bind_exact_assertion_sentences,
     create_report_repair_task,
+    record_report_repair_revalidation,
 )
 from rsi_atlas_storage import (
     ArtifactRepository,
@@ -1491,6 +1492,7 @@ def test_research_artifact_tables_install_append_only_triggers(
                   'report_citation_dependencies',
                   'report_repair_tasks',
                   'report_repair_assessments',
+                  'report_repair_revalidations',
                   'report_lineage_validations',
                   'report_lineage_sentences'
               )
@@ -1543,6 +1545,8 @@ def test_research_artifact_tables_install_append_only_triggers(
         ("report_repair_tasks", "report_repair_tasks_reject_truncate"),
         ("report_repair_assessments", "report_repair_assessments_are_append_only"),
         ("report_repair_assessments", "report_repair_assessments_reject_truncate"),
+        ("report_repair_revalidations", "report_repair_revalidations_are_append_only"),
+        ("report_repair_revalidations", "report_repair_revalidations_reject_truncate"),
         (
             "report_lineage_validations",
             "report_lineage_validations_are_append_only",
@@ -1770,8 +1774,46 @@ def test_report_repair_artifacts_are_append_only_replayable_and_workspace_isolat
         == assessment
     )
 
+    first_failed = record_report_repair_revalidation(
+        task=task,
+        assessment=assessment,
+        numerical_validation_id=None,
+        citation_validation_id=None,
+        lineage_validation_id=None,
+        deterministic_failure_codes=("unsupported_claim",),
+        evaluated_at=packet.recorded_at,
+    )
+    repository.save_repair_revalidation(context=context, revalidation=first_failed)
+    repository.save_repair_revalidation(context=context, revalidation=first_failed)
+    assert (
+        repository.get_repair_revalidation(
+            context=context,
+            revalidation_id=first_failed.revalidation_id,
+        )
+        == first_failed
+    )
+    second_task = create_report_repair_task(
+        report=candidate,
+        round_number=2,
+        failure_kind=ReportRepairFailureKind.UNSUPPORTED_CLAIM,
+        affected_section_ids=(candidate.sections[0].section_id,),
+        numerical_bindings=(),
+        deterministic_failure_codes=("unsupported_claim",),
+        created_at=packet.recorded_at,
+        prior_revalidation=first_failed,
+    )
+    repository.save_repair_task(context=context, task=second_task)
+    assert repository.get_repair_task(context=context, task_id=second_task.task_id) == second_task
+
     other_workspace = context.model_copy(update={"workspace_id": uuid4()})
     assert repository.get_repair_task(context=other_workspace, task_id=task.task_id) is None
+    assert (
+        repository.get_repair_revalidation(
+            context=other_workspace,
+            revalidation_id=first_failed.revalidation_id,
+        )
+        is None
+    )
     with pytest.raises(ReportRepairIntegrityError, match="not stored"):
         repository.save_repair_task(context=other_workspace, task=task)
     conflicting = assessment.model_copy(
@@ -1779,6 +1821,14 @@ def test_report_repair_artifacts_are_append_only_replayable_and_workspace_isolat
     )
     with pytest.raises(ReportRepairConflictError, match="different immutable"):
         repository.save_repair_assessment(context=context, assessment=conflicting)
+    conflicting_revalidation = first_failed.model_copy(
+        update={"evaluated_at": first_failed.evaluated_at + timedelta(seconds=1)}
+    )
+    with pytest.raises(ReportRepairConflictError, match="different immutable"):
+        repository.save_repair_revalidation(
+            context=context,
+            revalidation=conflicting_revalidation,
+        )
 
 
 def test_numerical_validation_is_atomic_replayable_and_workspace_isolated(

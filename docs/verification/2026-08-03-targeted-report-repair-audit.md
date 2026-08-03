@@ -8,9 +8,11 @@ Candidate assessment rejects changes to frozen sections, report scope, or author
 
 Migration `0021_report_repair_artifacts.sql` persists tasks and candidate assessments append-only. The repository replays exact typed payloads, binds them to stored original/candidate reports and any durable calculation dependencies, rejects immutable identity conflicts, and isolates every lookup and write by tenant/workspace.
 
+Migration `0022_report_repair_revalidation.sql` adds append-only deterministic revalidation outcomes and a causal predecessor for round two. A round-two task is invalid unless its original report, exact content hash, and failure codes match a failed round-one candidate whose next action is `start_second_repair`. A second failure can only return `review_repeated_failure`; a fully revalidated repair returns `review_repaired_report`, so neither path can publish without analyst review.
+
 ## Evidence boundary
 
-- Three focused contract tests cover section freezing, round-three rejection, frozen-section mutation, calculation mutation, full-revalidation disposition, and no further round after round two.
-- The PostgreSQL integration suite passes 73 tests, including idempotent repair task/assessment replay, workspace isolation, immutable conflict rejection, and append-only trigger installation.
+- Six focused contract tests cover section freezing, legacy round-one identity replay, round-three rejection, frozen-section and calculation mutation, full-revalidation disposition, round-two causal authority, and mandatory review after passing or repeated failure.
+- The PostgreSQL integration suite passes 73 tests, including idempotent task/assessment/revalidation replay, causal round-two persistence, workspace isolation, immutable conflict rejection, and append-only trigger installation.
 - This is a contract and pure-validation foundation, not a report-writing model, automatic workflow loop, native editing surface, or production proof.
-- Criterion 57 remains `not_proven` until the workflow freezes valid sections across restart, new evidence routes through retrieval, repeated failure requires review, every version is exposed for inspection, and native/signed-artifact behavior is proven.
+- Criterion 57 remains `not_proven` until the production workflow and API/native projections consume the durable repair state across restart, new evidence routes through retrieval, every version is exposed for inspection, and native/signed-artifact behavior is proven.

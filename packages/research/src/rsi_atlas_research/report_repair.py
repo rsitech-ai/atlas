@@ -14,10 +14,14 @@ from rsi_atlas_contracts import (
     ReportRepairAssessment,
     ReportRepairDisposition,
     ReportRepairFailureKind,
+    ReportRepairNextAction,
+    ReportRepairRevalidation,
+    ReportRepairRevalidationOutcome,
     ReportRepairTask,
     ReportSection,
     report_numerical_content_hash,
     report_repair_assessment_hash,
+    report_repair_revalidation_hash,
     report_repair_task_hash,
 )
 
@@ -76,6 +80,7 @@ def create_report_repair_task(
     numerical_bindings: tuple[ReportNumberBinding, ...],
     deterministic_failure_codes: tuple[str, ...],
     created_at: datetime,
+    prior_revalidation: ReportRepairRevalidation | None = None,
 ) -> ReportRepairTask:
     frozen_report = ReportDraft.model_validate_json(report.model_dump_json())
     _validate_binding_spans(report=frozen_report, bindings=numerical_bindings)
@@ -97,6 +102,24 @@ def create_report_repair_task(
         )
     )
     content_hash = report_numerical_content_hash(frozen_report)
+    frozen_prior = (
+        ReportRepairRevalidation.model_validate_json(prior_revalidation.model_dump_json())
+        if prior_revalidation is not None
+        else None
+    )
+    if round_number == 1 and frozen_prior is not None:
+        raise ReportRepairError("repair round one cannot have a prior revalidation")
+    if round_number == 2 and (
+        frozen_prior is None
+        or frozen_prior.round_number != 1
+        or frozen_prior.outcome is not ReportRepairRevalidationOutcome.FAILED
+        or frozen_prior.next_action is not ReportRepairNextAction.START_SECOND_REPAIR
+        or frozen_prior.candidate_report_id != frozen_report.report_id
+        or frozen_prior.candidate_content_hash != content_hash
+        or frozen_prior.deterministic_failure_codes != deterministic_failure_codes
+    ):
+        raise ReportRepairError("repair round two requires its failed round-one revalidation")
+    prior_revalidation_id = frozen_prior.revalidation_id if frozen_prior is not None else None
     task_hash = report_repair_task_hash(
         original_report_id=frozen_report.report_id,
         original_content_hash=content_hash,
@@ -106,6 +129,7 @@ def create_report_repair_task(
         frozen_sections=frozen_sections,
         authoritative_calculation_ids=authoritative_calculation_ids,
         deterministic_failure_codes=deterministic_failure_codes,
+        prior_revalidation_id=prior_revalidation_id,
     )
     return ReportRepairTask(
         task_id=f"report-repair:{task_hash}",
@@ -117,6 +141,7 @@ def create_report_repair_task(
         frozen_sections=frozen_sections,
         authoritative_calculation_ids=authoritative_calculation_ids,
         deterministic_failure_codes=deterministic_failure_codes,
+        prior_revalidation_id=prior_revalidation_id,
         created_at=created_at,
     )
 
@@ -190,8 +215,73 @@ def assess_report_repair_candidate(
     )
 
 
+def record_report_repair_revalidation(
+    *,
+    task: ReportRepairTask,
+    assessment: ReportRepairAssessment,
+    numerical_validation_id: str | None,
+    citation_validation_id: str | None,
+    lineage_validation_id: str | None,
+    deterministic_failure_codes: tuple[str, ...],
+    evaluated_at: datetime,
+) -> ReportRepairRevalidation:
+    frozen_task = ReportRepairTask.model_validate_json(task.model_dump_json())
+    frozen_assessment = ReportRepairAssessment.model_validate_json(assessment.model_dump_json())
+    if frozen_assessment.task_id != frozen_task.task_id or frozen_assessment.next_round_allowed != (
+        frozen_task.round_number < 2
+    ):
+        raise ReportRepairError("repair assessment does not match task")
+    if deterministic_failure_codes:
+        outcome = ReportRepairRevalidationOutcome.FAILED
+        next_action = (
+            ReportRepairNextAction.START_SECOND_REPAIR
+            if frozen_task.round_number == 1
+            else ReportRepairNextAction.REVIEW_REPEATED_FAILURE
+        )
+    else:
+        if not all(
+            (
+                numerical_validation_id,
+                citation_validation_id,
+                lineage_validation_id,
+            )
+        ):
+            raise ReportRepairError("passed repair requires all deterministic validation artifacts")
+        outcome = ReportRepairRevalidationOutcome.PASSED
+        next_action = ReportRepairNextAction.REVIEW_REPAIRED_REPORT
+    revalidation_hash = report_repair_revalidation_hash(
+        task_id=frozen_task.task_id,
+        assessment_id=frozen_assessment.assessment_id,
+        candidate_report_id=frozen_assessment.candidate_report_id,
+        candidate_content_hash=frozen_assessment.candidate_content_hash,
+        round_number=frozen_task.round_number,
+        numerical_validation_id=numerical_validation_id,
+        citation_validation_id=citation_validation_id,
+        lineage_validation_id=lineage_validation_id,
+        deterministic_failure_codes=deterministic_failure_codes,
+        outcome=outcome,
+        next_action=next_action,
+    )
+    return ReportRepairRevalidation(
+        revalidation_id=f"report-repair-revalidation:{revalidation_hash}",
+        task_id=frozen_task.task_id,
+        assessment_id=frozen_assessment.assessment_id,
+        candidate_report_id=frozen_assessment.candidate_report_id,
+        candidate_content_hash=frozen_assessment.candidate_content_hash,
+        round_number=frozen_task.round_number,
+        numerical_validation_id=numerical_validation_id,
+        citation_validation_id=citation_validation_id,
+        lineage_validation_id=lineage_validation_id,
+        deterministic_failure_codes=deterministic_failure_codes,
+        outcome=outcome,
+        next_action=next_action,
+        evaluated_at=evaluated_at,
+    )
+
+
 __all__ = [
     "ReportRepairError",
     "assess_report_repair_candidate",
     "create_report_repair_task",
+    "record_report_repair_revalidation",
 ]
