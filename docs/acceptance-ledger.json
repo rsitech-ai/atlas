@@ -912,7 +912,7 @@
       "automated_evidence": [
         "Content-addressed repair tasks cap rounds at two, freeze unaffected sections and authoritative calculations, and candidate assessment can only request full deterministic revalidation; it cannot clear a prior failure.",
         "PostgreSQL persists repair tasks, candidate assessments, and deterministic revalidation outcomes append-only with typed replay, immutable conflict rejection, stored report/validation dependencies, causal round-two linkage, and tenant/workspace isolation.",
-        "Only a failed round-one revalidation can authorize round two; a second failure deterministically requires analyst review, while a passing repaired candidate still requires review and cannot publish directly.",
+        "Only a failed round-one revalidation can authorize round two; a candidate must actually change an affected section; a second failure deterministically requires analyst review, while a passing repaired candidate still requires review and cannot publish directly.",
         "The workflow detail projection returns every ordered report version and typed repair cycle; Swift decodes and visibly exposes expandable versions plus repair next actions with stable accessibility identifiers."
       ],
       "runtime_evidence": [

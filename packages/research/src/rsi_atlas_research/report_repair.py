@@ -174,6 +174,9 @@ def assess_report_repair_candidate(
     ):
         raise ReportRepairError("repair candidate changes immutable report scope")
     candidate_sections = {item.section_id: item for item in candidate.sections}
+    original_sections = {item.section_id: item for item in original.sections}
+    if set(candidate_sections) != set(original_sections):
+        raise ReportRepairError("repair candidate changes report section structure")
     for frozen in frozen_task.frozen_sections:
         section = candidate_sections.get(frozen.section_id)
         if section is None or _section_hash(section) != frozen.section_hash:
@@ -193,6 +196,12 @@ def assess_report_repair_candidate(
     )
     if candidate_calculation_ids != frozen_task.authoritative_calculation_ids:
         raise ReportRepairError("repair candidate changes authoritative calculation lineage")
+    if not any(
+        _section_hash(candidate_sections[section_id])
+        != _section_hash(original_sections[section_id])
+        for section_id in frozen_task.affected_section_ids
+    ):
+        raise ReportRepairError("repair candidate does not change an affected section")
     next_round_allowed = frozen_task.round_number < 2
     assessment_hash = report_repair_assessment_hash(
         task_id=frozen_task.task_id,

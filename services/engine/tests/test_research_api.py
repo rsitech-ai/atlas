@@ -574,6 +574,7 @@ def test_workflow_detail_resolves_report_citations_to_persisted_chunks() -> None
                     assertions=report.assertions,
                     citations=report.citations,
                 ),
+                "sections": (report.sections[0].model_copy(update={"title": "Repaired findings"}),),
                 "version": 2,
             }
         )

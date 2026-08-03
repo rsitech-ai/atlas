@@ -45,7 +45,12 @@ FINDING_ID = "finding:" + ("3" * 64)
 CALCULATION_ID = "calculation:" + ("4" * 64)
 
 
-def _report(*, version: int = 1, frozen_title: str = "Summary") -> ReportDraft:
+def _report(
+    *,
+    version: int = 1,
+    frozen_title: str = "Summary",
+    findings_title: str = "Findings",
+) -> ReportDraft:
     statement = "The exact ratio is 1.25."
     assertion_id = research_assertion_id(
         run_id=RUN_ID,
@@ -83,7 +88,7 @@ def _report(*, version: int = 1, frozen_title: str = "Summary") -> ReportDraft:
         ),
         ReportSection(
             section_id="findings",
-            title="Findings",
+            title=findings_title,
             prose=statement,
             assertion_ids=(assertion_id,),
         ),
@@ -193,9 +198,18 @@ def test_repair_rejects_frozen_section_or_calculation_mutation() -> None:
         assess_report_repair_candidate(
             task=task,
             original=report,
-            candidate=_report(version=2),
+            candidate=_report(version=2, findings_title="Revised findings"),
             original_numerical_bindings=(_binding(),),
             candidate_numerical_bindings=(_binding(value="1.26"),),
+            evaluated_at=NOW,
+        )
+    with pytest.raises(ReportRepairError, match="does not change an affected section"):
+        assess_report_repair_candidate(
+            task=task,
+            original=report,
+            candidate=_report(version=2),
+            original_numerical_bindings=(_binding(),),
+            candidate_numerical_bindings=(_binding(),),
             evaluated_at=NOW,
         )
 
@@ -215,7 +229,7 @@ def test_repair_candidate_can_only_request_full_revalidation() -> None:
     assessment = assess_report_repair_candidate(
         task=task,
         original=report,
-        candidate=_report(version=2),
+        candidate=_report(version=2, findings_title="Revised findings"),
         original_numerical_bindings=(_binding(),),
         candidate_numerical_bindings=(_binding(),),
         evaluated_at=NOW,
@@ -228,7 +242,7 @@ def test_repair_candidate_can_only_request_full_revalidation() -> None:
 
 def test_first_failed_revalidation_is_the_only_authority_for_round_two() -> None:
     original = _report()
-    candidate = _report(version=2)
+    candidate = _report(version=2, findings_title="Revised findings")
     task = create_report_repair_task(
         report=original,
         round_number=1,
@@ -284,7 +298,7 @@ def test_first_failed_revalidation_is_the_only_authority_for_round_two() -> None
 
 def test_second_failed_revalidation_requires_human_review() -> None:
     original = _report()
-    first_candidate = _report(version=2)
+    first_candidate = _report(version=2, findings_title="Revised findings")
     first_task = create_report_repair_task(
         report=original,
         round_number=1,
@@ -321,7 +335,7 @@ def test_second_failed_revalidation_requires_human_review() -> None:
         created_at=NOW,
         prior_revalidation=first_failed,
     )
-    second_candidate = _report(version=3)
+    second_candidate = _report(version=3, findings_title="Final findings")
     second_assessment = assess_report_repair_candidate(
         task=second_task,
         original=first_candidate,
@@ -347,7 +361,7 @@ def test_second_failed_revalidation_requires_human_review() -> None:
 
 def test_fully_revalidated_candidate_still_routes_to_analyst_review() -> None:
     original = _report()
-    candidate = _report(version=2)
+    candidate = _report(version=2, findings_title="Revised findings")
     task = create_report_repair_task(
         report=original,
         round_number=1,

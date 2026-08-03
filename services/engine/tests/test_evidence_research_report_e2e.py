@@ -184,6 +184,9 @@ def test_evidence_to_cited_report_survives_facade_restart_and_one_review(
                     assertions=original_report.assertions,
                     citations=original_report.citations,
                 ),
+                "sections": (
+                    original_report.sections[0].model_copy(update={"title": "Repaired findings"}),
+                ),
                 "version": 2,
             }
         )
