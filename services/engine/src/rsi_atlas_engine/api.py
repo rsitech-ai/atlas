@@ -22,6 +22,8 @@ from rsi_atlas_contracts import (
     Observation,
     ProviderQualityState,
     ReportDraft,
+    ReportRepairFailureKind,
+    ReportRepairTask,
     ResearchQuery,
     RetrievalAbstention,
     RetrievalPlan,
@@ -42,6 +44,11 @@ from rsi_atlas_ingestion.processing_pipeline import (
     RetrievalIndexSummary,
 )
 from rsi_atlas_recovery import SafeModeBlocked, SafeModeController
+from rsi_atlas_research import (
+    ReportRepairRetrievalRequired,
+    ReportRepairWorkflowError,
+    ReportRepairWorkflowResult,
+)
 from rsi_atlas_security.ipc import load_ipc_token, tokens_match
 from rsi_atlas_storage import (
     AcquisitionConflictError,
@@ -250,6 +257,25 @@ class ResearchPort(Protocol):
     ) -> ResearchWorkflowDetail | None: ...
 
     def list_workflows(self, *, context: ArtifactCommandContext, limit: int = 50) -> list[Any]: ...
+
+    def start_workflow_repair(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        workflow_id: UUID,
+        failure_kind: ReportRepairFailureKind,
+        affected_section_ids: tuple[str, ...],
+        deterministic_failure_codes: tuple[str, ...],
+    ) -> ReportRepairTask: ...
+
+    def submit_workflow_repair_candidate(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        workflow_id: UUID,
+        task_id: str,
+        candidate: ReportDraft,
+    ) -> ReportRepairWorkflowResult: ...
 
 
 def create_app(
@@ -1052,6 +1078,116 @@ def create_app(
             raise HTTPException(
                 status_code=503,
                 detail="Research workflow is temporarily unavailable.",
+            ) from error
+
+    @application.post(
+        "/v1/workspaces/{workspace_id}/research/workflows/{workflow_id}/repairs:start"
+    )
+    async def research_workflow_repair_start(
+        request: Request,
+        workspace_id: UUID,
+        workflow_id: UUID,
+    ) -> dict[str, object]:
+        context = _workspace_context(request, workspace_id)
+        require_capability(SafeModeCapability.WORKFLOW_RESUMPTION)
+        try:
+            body = await request.json()
+            if not isinstance(body, dict) or set(body) != {
+                "failure_kind",
+                "affected_section_ids",
+                "deterministic_failure_codes",
+            }:
+                raise ValueError("repair start body is invalid")
+            failure_kind = ReportRepairFailureKind(str(body["failure_kind"]))
+            affected_raw = body["affected_section_ids"]
+            failures_raw = body["deterministic_failure_codes"]
+            if (
+                not isinstance(affected_raw, list)
+                or not 1 <= len(affected_raw) <= 32
+                or not isinstance(failures_raw, list)
+                or not 1 <= len(failures_raw) <= 64
+            ):
+                raise ValueError("repair start bounds are invalid")
+            affected = tuple(str(item) for item in affected_raw)
+            failure_codes = tuple(str(item) for item in failures_raw)
+            research = await run_in_threadpool(resolve_research)
+            task = await run_in_threadpool(
+                research.start_workflow_repair,
+                context=context,
+                workflow_id=workflow_id,
+                failure_kind=failure_kind,
+                affected_section_ids=affected,
+                deterministic_failure_codes=failure_codes,
+            )
+            return {"task": task.model_dump(mode="json")}
+        except LookupError as error:
+            raise HTTPException(status_code=404, detail="Workflow was not found.") from error
+        except (
+            ReportRepairWorkflowError,
+            ValidationError,
+            KeyError,
+            TypeError,
+            ValueError,
+        ) as error:
+            raise HTTPException(status_code=422, detail="Repair request is invalid.") from error
+        except HTTPException:
+            raise
+        except Exception as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Research workflow repair is temporarily unavailable.",
+            ) from error
+
+    @application.post(
+        "/v1/workspaces/{workspace_id}/research/workflows/{workflow_id}/repairs/{task_id}:submit"
+    )
+    async def research_workflow_repair_submit(
+        request: Request,
+        workspace_id: UUID,
+        workflow_id: UUID,
+        task_id: str,
+    ) -> dict[str, object]:
+        context = _workspace_context(request, workspace_id)
+        require_capability(SafeModeCapability.WORKFLOW_RESUMPTION)
+        try:
+            body = await request.json()
+            if not isinstance(body, dict) or set(body) != {"candidate"}:
+                raise ValueError("repair candidate body is invalid")
+            candidate = ReportDraft.model_validate_json(dumps(body["candidate"]))
+            research = await run_in_threadpool(resolve_research)
+            result = await run_in_threadpool(
+                research.submit_workflow_repair_candidate,
+                context=context,
+                workflow_id=workflow_id,
+                task_id=task_id,
+                candidate=candidate,
+            )
+            return {
+                "task": result.task.model_dump(mode="json"),
+                "assessment": result.assessment.model_dump(mode="json"),
+                "revalidation": result.revalidation.model_dump(mode="json"),
+            }
+        except LookupError as error:
+            raise HTTPException(status_code=404, detail="Repair task was not found.") from error
+        except ReportRepairRetrievalRequired as error:
+            raise HTTPException(
+                status_code=409,
+                detail="Repair requires a new frozen retrieval run.",
+            ) from error
+        except (
+            ReportRepairWorkflowError,
+            ValidationError,
+            KeyError,
+            TypeError,
+            ValueError,
+        ) as error:
+            raise HTTPException(status_code=422, detail="Repair candidate is invalid.") from error
+        except HTTPException:
+            raise
+        except Exception as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Research workflow repair is temporarily unavailable.",
             ) from error
 
     @application.get("/v1/workspaces/{workspace_id}/research/workflows")

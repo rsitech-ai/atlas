@@ -17,19 +17,14 @@ from rsi_atlas_contracts import (
     NetworkProfile,
     QueryFamily,
     ReportDraft,
-    ReportRepairFailureKind,
     ResearchQuery,
+    citation_binding_id,
     report_draft_id,
 )
 from rsi_atlas_engine.api import create_app
 from rsi_atlas_engine.ingestion import DocumentIngestionServices
 from rsi_atlas_engine.research import ResearchFacade, ResearchServices
 from rsi_atlas_engine.safe_mode import runtime_safe_mode
-from rsi_atlas_research import (
-    assess_report_repair_candidate,
-    create_report_repair_task,
-    record_report_repair_revalidation,
-)
 from rsi_atlas_research.workflow import workflow_id_for_query
 
 RECORDED_AT = datetime(2026, 7, 28, 12, 0, tzinfo=UTC)
@@ -174,7 +169,19 @@ def test_evidence_to_cited_report_survives_facade_restart_and_one_review(
     assert waiting["citations"][0]["page_numbers"]
     assert waiting["issues"] == []
     original_report = ReportDraft.model_validate_json(dumps(waiting["report"]))
-    repaired_report = ReportDraft.model_validate(
+    original_citation = original_report.citations[0]
+    failed_citation = original_citation.model_copy(
+        update={
+            "citation_id": citation_binding_id(
+                assertion_id=original_citation.assertion_id,
+                chunk_id=original_citation.chunk_id,
+                role=original_citation.role,
+                excerpt_hash="0" * 64,
+            ),
+            "excerpt_hash": "0" * 64,
+        }
+    )
+    failed_candidate = ReportDraft.model_validate(
         original_report.model_copy(
             update={
                 "report_id": report_draft_id(
@@ -182,57 +189,79 @@ def test_evidence_to_cited_report_survives_facade_restart_and_one_review(
                     title=original_report.title,
                     version=2,
                     assertions=original_report.assertions,
-                    citations=original_report.citations,
+                    citations=(failed_citation,),
                 ),
                 "sections": (
                     original_report.sections[0].model_copy(update={"title": "Repaired findings"}),
                 ),
+                "citations": (failed_citation,),
                 "version": 2,
             }
         )
     )
-    first_services.research_repository.save_report(
-        context=context,
-        report=repaired_report,
+    repair_started = first_client.post(
+        f"/v1/workspaces/{context.workspace_id}/research/workflows/{workflow_id}/repairs:start",
+        headers=headers,
+        json={
+            "failure_kind": "overstrong_wording",
+            "affected_section_ids": [original_report.sections[0].section_id],
+            "deterministic_failure_codes": ["unsupported_claim"],
+        },
     )
-    repair_task = create_report_repair_task(
-        report=original_report,
-        round_number=1,
-        failure_kind=ReportRepairFailureKind.OVERSTRONG_WORDING,
-        affected_section_ids=(original_report.sections[0].section_id,),
-        numerical_bindings=(),
-        deterministic_failure_codes=("unsupported_claim",),
-        created_at=RECORDED_AT,
+    assert repair_started.status_code == 200, repair_started.text
+    repair_task_id = repair_started.json()["task"]["task_id"]
+    premature_approval = first_client.post(
+        f"/v1/workspaces/{context.workspace_id}/research/workflows/{workflow_id}:resume",
+        headers=headers,
+        json={
+            "action": "approve",
+            "rationale": "This must not bypass the pending repair.",
+            "decision_id": str(uuid4()),
+        },
     )
-    first_services.research_repository.save_repair_task(
-        context=context,
-        task=repair_task,
+    assert premature_approval.status_code == 422
+    first_repair_submitted = first_client.post(
+        f"/v1/workspaces/{context.workspace_id}/research/workflows/{workflow_id}/repairs/{repair_task_id}:submit",
+        headers=headers,
+        json={"candidate": failed_candidate.model_dump(mode="json")},
     )
-    repair_assessment = assess_report_repair_candidate(
-        task=repair_task,
-        original=original_report,
-        candidate=repaired_report,
-        original_numerical_bindings=(),
-        candidate_numerical_bindings=(),
-        evaluated_at=RECORDED_AT,
+    assert first_repair_submitted.status_code == 200, first_repair_submitted.text
+    assert first_repair_submitted.json()["revalidation"]["next_action"] == ("start_second_repair")
+    second_started = first_client.post(
+        f"/v1/workspaces/{context.workspace_id}/research/workflows/{workflow_id}/repairs:start",
+        headers=headers,
+        json={
+            "failure_kind": "unsupported_claim",
+            "affected_section_ids": [original_report.sections[0].section_id],
+            "deterministic_failure_codes": ["caller_value_is_ignored_for_round_two"],
+        },
     )
-    first_services.research_repository.save_repair_assessment(
-        context=context,
-        assessment=repair_assessment,
+    assert second_started.status_code == 200, second_started.text
+    second_task_id = second_started.json()["task"]["task_id"]
+    repaired_report = ReportDraft.model_validate(
+        original_report.model_copy(
+            update={
+                "report_id": report_draft_id(
+                    run_id=original_report.run_id,
+                    title=original_report.title,
+                    version=3,
+                    assertions=original_report.assertions,
+                    citations=original_report.citations,
+                ),
+                "sections": (
+                    original_report.sections[0].model_copy(update={"title": "Final findings"}),
+                ),
+                "version": 3,
+            }
+        )
     )
-    repair_revalidation = record_report_repair_revalidation(
-        task=repair_task,
-        assessment=repair_assessment,
-        numerical_validation_id=None,
-        citation_validation_id=None,
-        lineage_validation_id=None,
-        deterministic_failure_codes=("unsupported_claim",),
-        evaluated_at=RECORDED_AT,
+    second_submitted = first_client.post(
+        f"/v1/workspaces/{context.workspace_id}/research/workflows/{workflow_id}/repairs/{second_task_id}:submit",
+        headers=headers,
+        json={"candidate": repaired_report.model_dump(mode="json")},
     )
-    first_services.research_repository.save_repair_revalidation(
-        context=context,
-        revalidation=repair_revalidation,
-    )
+    assert second_submitted.status_code == 200, second_submitted.text
+    assert second_submitted.json()["revalidation"]["next_action"] == "review_repaired_report"
 
     restarted_services = ResearchServices.from_environment(
         environ=environment,
@@ -251,10 +280,11 @@ def test_evidence_to_cited_report_survives_facade_restart_and_one_review(
     )
     assert after_restart.status_code == 200, after_restart.text
     restarted_detail = after_restart.json()["workflow"]
-    assert [item["version"] for item in restarted_detail["report_versions"]] == [1, 2]
-    assert restarted_detail["repair_cycles"][0]["revalidation"]["next_action"] == (
-        "start_second_repair"
-    )
+    assert [item["version"] for item in restarted_detail["report_versions"]] == [1, 2, 3]
+    assert restarted_detail["checkpoint"]["report_id"] == repaired_report.report_id
+    assert [
+        cycle["revalidation"]["next_action"] for cycle in restarted_detail["repair_cycles"]
+    ] == ["start_second_repair", "review_repaired_report"]
     decision_id = uuid4()
     decision = {
         "action": "approve",
