@@ -17,6 +17,7 @@ from rsi_atlas_contracts import (
     ReportDraft,
     ReportRepairFailureKind,
     ReportRepairNextAction,
+    ReportRepairRetrievalExpansion,
     ReportRepairTask,
     ResearchQuery,
     RetrievalAbstention,
@@ -25,6 +26,7 @@ from rsi_atlas_contracts import (
     ReviewDecision,
     SafeModeCapability,
     SpecialistFinding,
+    research_query_hash,
 )
 from rsi_atlas_ingestion.embedding import OfflineArtifactUnavailable
 from rsi_atlas_ingestion.embedding.resolve import Embedder, resolve_embedder
@@ -45,6 +47,7 @@ from rsi_atlas_research import (
     WorkflowCheckpoint,
     WorkflowInterrupted,
     WorkflowStep,
+    create_report_repair_retrieval_expansion,
 )
 from rsi_atlas_retrieval import (
     DenseQueryUnavailable,
@@ -423,6 +426,7 @@ class ResearchFacade:
             checkpoint = workflow.resume(
                 query=query,
                 title=title,
+                workflow_id=workflow_id,
                 human_decision=human_decision,
                 now=now,
             )
@@ -511,7 +515,12 @@ class ResearchFacade:
             raise LookupError("repair_task_not_found")
         original = ReportDraft.model_validate_json(dumps(original_payload))
         if attempt.checkpoint.run_id != original.run_id:
-            raise PermissionError("repair task does not belong to workflow")
+            related = self._services.research_repository.list_repair_tasks_for_run(
+                context=context,
+                run_id=attempt.checkpoint.run_id or "",
+            )
+            if task.task_id not in {item.task_id for item in related}:
+                raise PermissionError("repair task does not belong to workflow")
         result = self._services.repair_coordinator().submit_candidate(
             context=context,
             task_id=task_id,
@@ -529,6 +538,7 @@ class ResearchFacade:
                 context=context,
                 attempt=attempt,
                 candidate=candidate,
+                task_id=result.task.task_id,
                 now=now or datetime.now(UTC),
             )
         elif result.revalidation.next_action is ReportRepairNextAction.REVIEW_REPEATED_FAILURE:
@@ -541,6 +551,101 @@ class ResearchFacade:
                 now=now or datetime.now(UTC),
             )
         return result
+
+    def expand_workflow_repair_retrieval(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        workflow_id: UUID,
+        task_id: str,
+        query: ResearchQuery,
+        now: datetime | None = None,
+    ) -> ReportRepairRetrievalExpansion:
+        self._services.safe_mode.require(SafeModeCapability.WORKFLOW_RESUMPTION)
+        workflow = self._services.workflow_for(context)
+        attempt = workflow.get(workflow_id)
+        if attempt is None:
+            raise LookupError("workflow_not_found")
+        task = self._services.research_repository.get_repair_task(
+            context=context,
+            task_id=task_id,
+        )
+        if task is None:
+            raise LookupError("repair_task_not_found")
+        original_payload = self._services.research_repository.get_report(
+            context=context,
+            report_id=task.original_report_id,
+        )
+        if original_payload is None:
+            raise LookupError("repair_report_not_found")
+        original = ReportDraft.model_validate_json(dumps(original_payload))
+        if attempt.checkpoint.run_id != original.run_id:
+            related = self._services.research_repository.list_repair_tasks_for_run(
+                context=context,
+                run_id=attempt.checkpoint.run_id or "",
+            )
+            if task.task_id not in {item.task_id for item in related}:
+                raise PermissionError("repair task does not belong to workflow")
+        if (
+            query.context.tenant_id != context.tenant_id
+            or query.context.workspace_id != context.workspace_id
+        ):
+            raise PermissionError("repair retrieval context mismatch")
+        if (
+            len(query.document_version_ids) != len(query.chunk_set_ids)
+            or not 1 <= len(query.document_version_ids) <= 4
+        ):
+            raise ValueError("repair retrieval requires one to four evidence pairs")
+        expansions = self._services.research_repository.list_repair_retrieval_expansions_for_task(
+            context=context,
+            task_id=task_id,
+        )
+        query_hash = research_query_hash(query)
+        existing = next(
+            (item for item in expansions if item.expanded_query_hash == query_hash),
+            None,
+        )
+        if existing is not None:
+            return existing
+        if len(expansions) >= 4:
+            raise ValueError("repair task already used four retrieval query variants")
+        if self._projection is None:
+            raise RuntimeError("research projection is unavailable")
+        for document_version_id, chunk_set_id in zip(
+            query.document_version_ids,
+            query.chunk_set_ids,
+            strict=True,
+        ):
+            self._projection.assert_eligible(
+                context=context,
+                document_version_id=document_version_id,
+                chunk_set_id=chunk_set_id,
+            )
+        original_snapshot = self._services.research_repository.replay_snapshot(
+            context=context,
+            run_id=original.run_id,
+        )
+        if original_snapshot is None:
+            raise RuntimeError("repair original retrieval snapshot is unavailable")
+        result = self._services.orchestrator.retrieve(query=query, persist=True)
+        expanded_snapshot = self._services.research_repository.replay_snapshot(
+            context=context,
+            run_id=result.run_id,
+        )
+        if expanded_snapshot is None:
+            raise RuntimeError("repair expanded retrieval snapshot was not persisted")
+        expansion = create_report_repair_retrieval_expansion(
+            task=task,
+            original_report=original,
+            original_snapshot=original_snapshot,
+            expanded_snapshot=expanded_snapshot,
+            created_at=now or datetime.now(UTC),
+        )
+        self._services.research_repository.save_repair_retrieval_expansion(
+            context=context,
+            expansion=expansion,
+        )
+        return expansion
 
     def _bind_failed_repair_for_review(
         self,
@@ -565,6 +670,19 @@ class ResearchFacade:
                 "updated_at": now,
             }
         )
+        repair_query, repair_packet = self._repair_evidence_for_candidate(
+            context=context,
+            task_id=task_id,
+            candidate=candidate,
+        )
+        if repair_query is not None and repair_packet is not None:
+            checkpoint = checkpoint.model_copy(
+                update={
+                    "query_id": repair_query.query_id,
+                    "run_id": repair_packet.run_id,
+                    "packet_id": repair_packet.packet_id,
+                }
+            )
         PostgresWorkflowStore(
             repository=self._services.workflow_repository,
             context=context,
@@ -572,6 +690,8 @@ class ResearchFacade:
             attempt.model_copy(
                 update={
                     "checkpoint": checkpoint,
+                    "query": repair_query or attempt.query,
+                    "packet": repair_packet or attempt.packet,
                     "report": candidate,
                     "numerical_validation": None,
                     "citation_validation": None,
@@ -586,6 +706,7 @@ class ResearchFacade:
         context: ArtifactCommandContext,
         attempt: WorkflowAttempt,
         candidate: ReportDraft,
+        task_id: str,
         now: datetime,
     ) -> None:
         numerical = self._services.research_repository.get_numerical_validation(
@@ -613,6 +734,19 @@ class ResearchFacade:
                 "updated_at": now,
             }
         )
+        repair_query, repair_packet = self._repair_evidence_for_candidate(
+            context=context,
+            task_id=task_id,
+            candidate=candidate,
+        )
+        if repair_query is not None and repair_packet is not None:
+            checkpoint = checkpoint.model_copy(
+                update={
+                    "query_id": repair_query.query_id,
+                    "run_id": repair_packet.run_id,
+                    "packet_id": repair_packet.packet_id,
+                }
+            )
         PostgresWorkflowStore(
             repository=self._services.workflow_repository,
             context=context,
@@ -620,6 +754,8 @@ class ResearchFacade:
             attempt.model_copy(
                 update={
                     "checkpoint": checkpoint,
+                    "query": repair_query or attempt.query,
+                    "packet": repair_packet or attempt.packet,
                     "report": candidate,
                     "numerical_validation": numerical[0],
                     "citation_validation": citation,
@@ -627,6 +763,37 @@ class ResearchFacade:
                 }
             )
         )
+
+    def _repair_evidence_for_candidate(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        task_id: str,
+        candidate: ReportDraft,
+    ) -> tuple[ResearchQuery | None, EvidencePacket | None]:
+        expansions = self._services.research_repository.list_repair_retrieval_expansions_for_task(
+            context=context,
+            task_id=task_id,
+        )
+        expansion = next(
+            (item for item in expansions if item.expanded_run_id == candidate.run_id),
+            None,
+        )
+        if expansion is None:
+            return None, None
+        if expansion.expanded_run_id != candidate.run_id or expansion.packet_id is None:
+            raise RuntimeError("repair candidate retrieval binding mismatch")
+        snapshot = self._services.research_repository.replay_snapshot(
+            context=context,
+            run_id=expansion.expanded_run_id,
+        )
+        if (
+            snapshot is None
+            or not isinstance(snapshot.result, EvidencePacket)
+            or snapshot.result.packet_id != expansion.packet_id
+        ):
+            raise RuntimeError("repair candidate retrieval replay is unavailable")
+        return snapshot.query, snapshot.result
 
     def get_workflow(
         self, *, context: ArtifactCommandContext, workflow_id: UUID

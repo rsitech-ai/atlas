@@ -16,6 +16,7 @@ from rsi_atlas_contracts import (
     EvidencePacket,
     ReportDraft,
     ReportRepairAssessment,
+    ReportRepairRetrievalExpansion,
     ReportRepairRevalidation,
     ReportRepairTask,
     ResearchQuery,
@@ -99,6 +100,13 @@ class ResearchRepairReader(Protocol):
         task_id: str,
     ) -> ReportRepairRevalidation | None: ...
 
+    def list_repair_retrieval_expansions_for_task(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        task_id: str,
+    ) -> tuple[ReportRepairRetrievalExpansion, ...]: ...
+
 
 class ResearchChunkSetOption(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -165,6 +173,10 @@ class ReportRepairCycleProjection(BaseModel):
     task: ReportRepairTask
     assessment: ReportRepairAssessment | None = None
     revalidation: ReportRepairRevalidation | None = None
+    retrieval_expansions: tuple[ReportRepairRetrievalExpansion, ...] = Field(
+        default=(),
+        max_length=4,
+    )
 
     @model_validator(mode="after")
     def cycle_is_consistent(self) -> Self:
@@ -176,6 +188,8 @@ class ReportRepairCycleProjection(BaseModel):
             or self.revalidation.assessment_id != self.assessment.assessment_id
         ):
             raise ValueError("repair cycle revalidation does not match assessment")
+        if any(item.task_id != self.task.task_id for item in self.retrieval_expansions):
+            raise ValueError("repair cycle retrieval expansion does not match task")
         return self
 
 
@@ -322,7 +336,7 @@ class ResearchProjectionService:
             raise ValueError("workflow report is missing from report version history")
         if tuple(item.version for item in versions) != tuple(
             sorted(item.version for item in versions)
-        ) or any(item.run_id != checkpoint.run_id for item in versions):
+        ):
             raise ValueError("report version history is invalid")
         tasks = self._repair_repository.list_repair_tasks_for_run(
             context=context,
@@ -338,6 +352,12 @@ class ResearchProjectionService:
                 revalidation=self._repair_repository.get_repair_revalidation_for_task(
                     context=context,
                     task_id=task.task_id,
+                ),
+                retrieval_expansions=(
+                    self._repair_repository.list_repair_retrieval_expansions_for_task(
+                        context=context,
+                        task_id=task.task_id,
+                    )
                 ),
             )
             for task in tasks

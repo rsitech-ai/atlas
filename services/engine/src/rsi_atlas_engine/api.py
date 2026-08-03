@@ -23,6 +23,7 @@ from rsi_atlas_contracts import (
     ProviderQualityState,
     ReportDraft,
     ReportRepairFailureKind,
+    ReportRepairRetrievalExpansion,
     ReportRepairTask,
     ResearchQuery,
     RetrievalAbstention,
@@ -276,6 +277,15 @@ class ResearchPort(Protocol):
         task_id: str,
         candidate: ReportDraft,
     ) -> ReportRepairWorkflowResult: ...
+
+    def expand_workflow_repair_retrieval(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        workflow_id: UUID,
+        task_id: str,
+        query: ResearchQuery,
+    ) -> ReportRepairRetrievalExpansion: ...
 
 
 def create_app(
@@ -1192,6 +1202,55 @@ def create_app(
             raise HTTPException(
                 status_code=503,
                 detail="Research workflow repair is temporarily unavailable.",
+            ) from error
+
+    @application.post(
+        "/v1/workspaces/{workspace_id}/research/workflows/{workflow_id}/repairs/"
+        "{task_id}/retrieval:expand"
+    )
+    async def research_workflow_repair_retrieval_expand(
+        request: Request,
+        workspace_id: UUID,
+        workflow_id: UUID,
+        task_id: str,
+    ) -> dict[str, object]:
+        context = _workspace_context(request, workspace_id)
+        require_capability(SafeModeCapability.WORKFLOW_RESUMPTION)
+        try:
+            body = await request.json()
+            if not isinstance(body, dict) or set(body) != {"query"}:
+                raise ValueError("repair retrieval body is invalid")
+            query = ResearchQuery.model_validate_json(dumps(body["query"]))
+            _require_matching_workspace_context(query.context, context)
+            research = await run_in_threadpool(resolve_research)
+            expansion = await run_in_threadpool(
+                research.expand_workflow_repair_retrieval,
+                context=context,
+                workflow_id=workflow_id,
+                task_id=task_id,
+                query=query,
+            )
+            return {"expansion": expansion.model_dump(mode="json")}
+        except LookupError as error:
+            raise HTTPException(status_code=404, detail="Repair task was not found.") from error
+        except HTTPException:
+            raise
+        except (
+            ReportRepairWorkflowError,
+            ValidationError,
+            KeyError,
+            PermissionError,
+            TypeError,
+            ValueError,
+        ) as error:
+            raise HTTPException(
+                status_code=422,
+                detail="Repair retrieval expansion is invalid.",
+            ) from error
+        except Exception as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Research workflow repair retrieval is temporarily unavailable.",
             ) from error
 
     @application.get("/v1/workspaces/{workspace_id}/research/workflows")

@@ -18,8 +18,10 @@ from rsi_atlas_contracts import (
     ReportRepairAssessment,
     ReportRepairFailureKind,
     ReportRepairNextAction,
+    ReportRepairRetrievalExpansion,
     ReportRepairRevalidation,
     ReportRepairTask,
+    RetrievalOutcome,
     report_numerical_content_hash,
 )
 
@@ -94,6 +96,14 @@ class ReportRepairStore(Protocol):
 
     def save_repair_revalidation(
         self, *, context: ArtifactCommandContext, revalidation: ReportRepairRevalidation
+    ) -> None: ...
+
+    def list_repair_retrieval_expansions_for_task(
+        self, *, context: ArtifactCommandContext, task_id: str
+    ) -> tuple[ReportRepairRetrievalExpansion, ...]: ...
+
+    def save_repair_retrieval_expansion(
+        self, *, context: ArtifactCommandContext, expansion: ReportRepairRetrievalExpansion
     ) -> None: ...
 
 
@@ -211,16 +221,42 @@ class ReportRepairCoordinator:
         task = self._store.get_repair_task(context=context, task_id=task_id)
         if task is None:
             raise ReportRepairWorkflowError("repair task is not stored")
-        if task.failure_kind in _RETRIEVAL_REQUIRED:
-            raise ReportRepairRetrievalRequired(
-                "repair requires a new frozen retrieval run before candidate assessment"
-            )
         original = self._stored_report(
             context=context,
             report_id=task.original_report_id,
         )
         frozen_candidate = ReportDraft.model_validate_json(candidate.model_dump_json())
         self._require_context(context=context, report=frozen_candidate)
+        authorized_candidate_run_id: str | None = None
+        if task.failure_kind in _RETRIEVAL_REQUIRED:
+            expansions = self._store.list_repair_retrieval_expansions_for_task(
+                context=context,
+                task_id=task.task_id,
+            )
+            if not expansions:
+                raise ReportRepairRetrievalRequired(
+                    "repair requires a new frozen retrieval run before candidate assessment"
+                )
+            expansion = next(
+                (
+                    item
+                    for item in expansions
+                    if item.expanded_run_id == frozen_candidate.run_id
+                    and item.outcome is RetrievalOutcome.PACKET
+                    and item.packet_id is not None
+                ),
+                None,
+            )
+            if (
+                expansion is None
+                or expansion.task_id != task.task_id
+                or expansion.original_report_id != original.report_id
+                or expansion.original_run_id != original.run_id
+            ):
+                raise ReportRepairRetrievalRequired(
+                    "repair retrieval expansion does not authorize a candidate"
+                )
+            authorized_candidate_run_id = expansion.expanded_run_id
         existing_assessment = self._store.get_repair_assessment_for_task(
             context=context,
             task_id=task.task_id,
@@ -253,6 +289,7 @@ class ReportRepairCoordinator:
                     report=original,
                 ),
                 candidate_numerical_bindings=bind_cited_source_numbers(frozen_candidate),
+                authorized_candidate_run_id=authorized_candidate_run_id,
                 evaluated_at=now,
             )
             self._store.save_report(context=context, report=frozen_candidate)

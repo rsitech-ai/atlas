@@ -16,13 +16,17 @@ from rsi_atlas_contracts import (
     ReportLineageValidation,
     ReportNumericalValidation,
     ReportRepairAssessment,
+    ReportRepairFailureKind,
     ReportRepairNextAction,
+    ReportRepairRetrievalExpansion,
+    ReportRepairRetrievalStrategy,
     ReportRepairRevalidation,
     ReportRepairTask,
     RetrievalAbstention,
     RetrievalExecutionSnapshot,
     ReviewDecision,
     report_numerical_content_hash,
+    research_query_hash,
 )
 
 from rsi_atlas_storage.database import PostgresDatabase
@@ -343,18 +347,31 @@ class RetrievalResearchRepository:
             ).fetchall()
         if len(rows) > 10_000:
             raise ReportDraftIntegrityError("stored report version history exceeds contract bound")
+        report_ids = {str(report_id) for report_id, _ in rows}
+        for task in self.list_repair_tasks_for_run(context=command, run_id=run_id):
+            report_ids.add(task.original_report_id)
+            assessment = self.get_repair_assessment_for_task(
+                context=command,
+                task_id=task.task_id,
+            )
+            if assessment is not None:
+                report_ids.add(assessment.candidate_report_id)
+        if len(report_ids) > 10_000:
+            raise ReportDraftIntegrityError("stored report version history exceeds contract bound")
         reports: list[ReportDraft] = []
-        for report_id, version in rows:
+        for report_id in report_ids:
             payload = self.get_report(
                 context=command,
-                report_id=str(report_id),
+                report_id=report_id,
             )
             if payload is None:
                 raise ReportDraftIntegrityError("stored report version is missing")
             report = ReportDraft.model_validate_json(dumps(payload))
-            if report.run_id != run_id or report.version != version:
-                raise ReportDraftIntegrityError("stored report version history mismatch")
             reports.append(report)
+        reports.sort(key=lambda item: (item.version, item.recorded_at, item.report_id))
+        versions = tuple(item.version for item in reports)
+        if len(set(versions)) != len(versions):
+            raise ReportDraftIntegrityError("stored report version history is ambiguous")
         return tuple(reports)
 
     def save_numerical_validation(
@@ -1100,10 +1117,34 @@ class RetrievalResearchRepository:
             original = ReportDraft.model_validate_json(dumps(original_payload))
         except ValueError as error:
             raise ReportRepairIntegrityError("stored repair report version is invalid") from error
+        authorized_candidate_run_id = original.run_id
+        if task.failure_kind in {
+            ReportRepairFailureKind.MISSING_CITATION,
+            ReportRepairFailureKind.MISSING_CONTRADICTION,
+            ReportRepairFailureKind.STALE_EVIDENCE,
+            ReportRepairFailureKind.ENTITY_MISMATCH,
+        }:
+            expansions = self.list_repair_retrieval_expansions_for_task(
+                context=command,
+                task_id=task.task_id,
+            )
+            expansion = next(
+                (
+                    item
+                    for item in expansions
+                    if item.expanded_run_id == candidate.run_id and item.packet_id is not None
+                ),
+                None,
+            )
+            if expansion is None:
+                raise ReportRepairIntegrityError(
+                    "repair candidate requires a packet retrieval expansion"
+                )
+            authorized_candidate_run_id = expansion.expanded_run_id
         if (
             candidate.context.tenant_id != command.tenant_id
             or candidate.context.workspace_id != command.workspace_id
-            or candidate.run_id != original.run_id
+            or candidate.run_id != authorized_candidate_run_id
             or candidate.version != original.version + 1
             or report_numerical_content_hash(candidate) != frozen.candidate_content_hash
         ):
@@ -1149,6 +1190,149 @@ class RetrievalResearchRepository:
                     "repair assessment identity stores different immutable content"
                 )
             connection.commit()
+
+    def save_repair_retrieval_expansion(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        expansion: ReportRepairRetrievalExpansion,
+    ) -> None:
+        command = ArtifactCommandContext.model_validate(context)
+        frozen = ReportRepairRetrievalExpansion.model_validate_json(expansion.model_dump_json())
+        self._validate_repair_retrieval_expansion(context=command, expansion=frozen)
+        with self._database.connect() as connection:
+            task_row = connection.execute(
+                """
+                SELECT task_id
+                FROM atlas_research.report_repair_tasks
+                WHERE tenant_id = %s AND workspace_id = %s AND task_id = %s
+                FOR UPDATE
+                """,
+                (command.tenant_id, command.workspace_id, frozen.task_id),
+            ).fetchone()
+            if task_row is None:
+                raise ReportRepairIntegrityError("repair retrieval task is not stored")
+            existing_rows = connection.execute(
+                """
+                SELECT expanded_query_hash
+                FROM atlas_research.report_repair_retrieval_expansions
+                WHERE tenant_id = %s AND workspace_id = %s AND task_id = %s
+                """,
+                (command.tenant_id, command.workspace_id, frozen.task_id),
+            ).fetchall()
+            existing_hashes = {str(row[0]) for row in existing_rows}
+            if frozen.expanded_query_hash not in existing_hashes and len(existing_hashes) >= 4:
+                raise ReportRepairIntegrityError(
+                    "repair retrieval expansion exceeds four query variants"
+                )
+            connection.execute(
+                """
+                INSERT INTO atlas_research.report_repair_retrieval_expansions (
+                    tenant_id, workspace_id, expansion_id, task_id,
+                    original_report_id, original_run_id, original_snapshot_hash,
+                    expanded_query_hash, expanded_run_id, expanded_snapshot_hash,
+                    strategy, outcome, packet_id, payload, created_at
+                ) VALUES (
+                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
+                )
+                ON CONFLICT (
+                    tenant_id, workspace_id, task_id, expanded_query_hash
+                ) DO NOTHING
+                """,
+                (
+                    command.tenant_id,
+                    command.workspace_id,
+                    frozen.expansion_id,
+                    frozen.task_id,
+                    frozen.original_report_id,
+                    frozen.original_run_id,
+                    frozen.original_snapshot_hash,
+                    frozen.expanded_query_hash,
+                    frozen.expanded_run_id,
+                    frozen.expanded_snapshot_hash,
+                    frozen.strategy.value,
+                    frozen.outcome.value,
+                    frozen.packet_id,
+                    Jsonb(frozen.model_dump(mode="json")),
+                    frozen.created_at,
+                ),
+            )
+            row = connection.execute(
+                """
+                SELECT payload
+                FROM atlas_research.report_repair_retrieval_expansions
+                WHERE tenant_id = %s AND workspace_id = %s AND task_id = %s
+                  AND expanded_query_hash = %s
+                """,
+                (
+                    command.tenant_id,
+                    command.workspace_id,
+                    frozen.task_id,
+                    frozen.expanded_query_hash,
+                ),
+            ).fetchone()
+            if row is None or dict(row[0]) != frozen.model_dump(mode="json"):
+                raise ReportRepairConflictError(
+                    "repair retrieval expansion stores different immutable content"
+                )
+            connection.commit()
+
+    def list_repair_retrieval_expansions_for_task(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        task_id: str,
+    ) -> tuple[ReportRepairRetrievalExpansion, ...]:
+        command = ArtifactCommandContext.model_validate(context)
+        with self._database.connect(autocommit=True) as connection:
+            rows = connection.execute(
+                """
+                SELECT expansion_id, original_report_id, original_run_id,
+                       original_snapshot_hash, expanded_query_hash, expanded_run_id,
+                       expanded_snapshot_hash, strategy, outcome, packet_id,
+                       created_at, payload
+                FROM atlas_research.report_repair_retrieval_expansions
+                WHERE tenant_id = %s AND workspace_id = %s AND task_id = %s
+                ORDER BY created_at ASC, expansion_id ASC
+                LIMIT 5
+                """,
+                (command.tenant_id, command.workspace_id, task_id),
+            ).fetchall()
+        if len(rows) > 4:
+            raise ReportRepairIntegrityError(
+                "stored repair retrieval expansion exceeds four query variants"
+            )
+        expansions: list[ReportRepairRetrievalExpansion] = []
+        for row in rows:
+            try:
+                expansion = ReportRepairRetrievalExpansion.model_validate_json(dumps(dict(row[11])))
+            except ValueError as error:
+                raise ReportRepairIntegrityError(
+                    "stored repair retrieval expansion is invalid"
+                ) from error
+            if (
+                expansion.task_id != task_id
+                or expansion.expansion_id != row[0]
+                or expansion.original_report_id != row[1]
+                or expansion.original_run_id != row[2]
+                or expansion.original_snapshot_hash != row[3]
+                or expansion.expanded_query_hash != row[4]
+                or expansion.expanded_run_id != row[5]
+                or expansion.expanded_snapshot_hash != row[6]
+                or expansion.strategy.value != row[7]
+                or expansion.outcome.value != row[8]
+                or expansion.packet_id != row[9]
+                or expansion.created_at != row[10]
+            ):
+                raise ReportRepairIntegrityError(
+                    "stored repair retrieval expansion metadata mismatch"
+                )
+            self._validate_repair_retrieval_expansion(
+                context=command,
+                expansion=expansion,
+            )
+            expansions.append(expansion)
+        return tuple(expansions)
 
     def get_repair_assessment(
         self,
@@ -1347,23 +1531,57 @@ class RetrievalResearchRepository:
         with self._database.connect(autocommit=True) as connection:
             rows = connection.execute(
                 """
-                SELECT task.task_id
+                SELECT task.task_id, report.run_id, task.round_number, task.created_at,
+                       prior.task_id AS parent_task_id, expansion.expanded_run_id
                 FROM atlas_research.report_repair_tasks AS task
                 JOIN atlas_research.report_drafts AS report
                   ON report.tenant_id = task.tenant_id
                  AND report.workspace_id = task.workspace_id
                  AND report.report_id = task.original_report_id
+                LEFT JOIN atlas_research.report_repair_revalidations AS prior
+                  ON prior.tenant_id = task.tenant_id
+                 AND prior.workspace_id = task.workspace_id
+                 AND prior.revalidation_id = task.prior_revalidation_id
+                LEFT JOIN atlas_research.report_repair_retrieval_expansions AS expansion
+                  ON expansion.tenant_id = task.tenant_id
+                 AND expansion.workspace_id = task.workspace_id
+                 AND expansion.task_id = task.task_id
                 WHERE task.tenant_id = %s AND task.workspace_id = %s
-                  AND report.run_id = %s
-                ORDER BY task.round_number ASC, task.created_at ASC, task.task_id ASC
                 LIMIT 129
                 """,
-                (command.tenant_id, command.workspace_id, run_id),
+                (command.tenant_id, command.workspace_id),
             ).fetchall()
         if len(rows) > 128:
             raise ReportRepairIntegrityError("repair task history exceeds projection bound")
+        by_id = {str(row[0]): row for row in rows}
+        related_ids = {
+            str(row[0])
+            for row in rows
+            if str(row[1]) == run_id or (row[5] is not None and str(row[5]) == run_id)
+        }
+        changed = True
+        while changed:
+            changed = False
+            for row in rows:
+                task_id = str(row[0])
+                parent_task_id = str(row[4]) if row[4] is not None else None
+                if (
+                    task_id in related_ids
+                    and parent_task_id is not None
+                    and parent_task_id in by_id
+                    and parent_task_id not in related_ids
+                ):
+                    related_ids.add(parent_task_id)
+                    changed = True
+                elif parent_task_id in related_ids and task_id not in related_ids:
+                    related_ids.add(task_id)
+                    changed = True
+        ordered_rows = sorted(
+            (row for row in rows if str(row[0]) in related_ids),
+            key=lambda row: (row[3], row[2], str(row[0])),
+        )
         tasks: list[ReportRepairTask] = []
-        for row in rows:
+        for row in ordered_rows:
             task = self.get_repair_task(context=command, task_id=str(row[0]))
             if task is None:
                 raise ReportRepairIntegrityError("repair task history is incomplete")
@@ -1445,6 +1663,75 @@ class RetrievalResearchRepository:
             or prior.deterministic_failure_codes != task.deterministic_failure_codes
         ):
             raise ReportRepairIntegrityError("repair task round chain is invalid")
+
+    def _validate_repair_retrieval_expansion(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        expansion: ReportRepairRetrievalExpansion,
+    ) -> None:
+        task = self.get_repair_task(context=context, task_id=expansion.task_id)
+        report_payload = self.get_report(context=context, report_id=expansion.original_report_id)
+        original_snapshot = self.replay_snapshot(
+            context=context,
+            run_id=expansion.original_run_id,
+        )
+        expanded_snapshot = self.replay_snapshot(
+            context=context,
+            run_id=expansion.expanded_run_id,
+        )
+        if (
+            task is None
+            or report_payload is None
+            or original_snapshot is None
+            or expanded_snapshot is None
+        ):
+            raise ReportRepairIntegrityError("repair retrieval expansion dependency is not stored")
+        try:
+            report = ReportDraft.model_validate_json(dumps(report_payload))
+        except ValueError as error:
+            raise ReportRepairIntegrityError("repair retrieval report is invalid") from error
+        expected_strategy = {
+            ReportRepairFailureKind.MISSING_CITATION: (
+                ReportRepairRetrievalStrategy.EXACT_CITATION_SEARCH
+            ),
+            ReportRepairFailureKind.MISSING_CONTRADICTION: (
+                ReportRepairRetrievalStrategy.CONTRADICTION_PROBE
+            ),
+            ReportRepairFailureKind.STALE_EVIDENCE: (
+                ReportRepairRetrievalStrategy.FRESHNESS_REFRESH
+            ),
+            ReportRepairFailureKind.ENTITY_MISMATCH: (
+                ReportRepairRetrievalStrategy.ENTITY_RESOLUTION_PROBE
+            ),
+        }.get(task.failure_kind)
+        original_query = original_snapshot.query
+        expanded_query = expanded_snapshot.query
+        if (
+            task.original_report_id != report.report_id
+            or report.run_id != expansion.original_run_id
+            or expected_strategy is not expansion.strategy
+            or original_snapshot.snapshot_hash != expansion.original_snapshot_hash
+            or expanded_snapshot.snapshot_hash != expansion.expanded_snapshot_hash
+            or research_query_hash(expanded_query) != expansion.expanded_query_hash
+            or expanded_snapshot.result.outcome is not expansion.outcome
+            or getattr(expanded_snapshot.result, "packet_id", None) != expansion.packet_id
+        ):
+            raise ReportRepairIntegrityError("repair retrieval expansion dependency mismatch")
+        if (
+            original_query.context.tenant_id != context.tenant_id
+            or original_query.context.workspace_id != context.workspace_id
+            or expanded_query.context.tenant_id != context.tenant_id
+            or expanded_query.context.workspace_id != context.workspace_id
+            or original_query.subject_ids != expanded_query.subject_ids
+            or not set(original_query.document_version_ids).issubset(
+                expanded_query.document_version_ids
+            )
+            or not set(original_query.chunk_set_ids).issubset(expanded_query.chunk_set_ids)
+            or expanded_query.as_of < original_query.as_of
+            or expanded_query.query_id == original_query.query_id
+        ):
+            raise ReportRepairIntegrityError("repair retrieval expansion scope is invalid")
 
     def _validate_repair_revalidation_dependencies(
         self,
