@@ -9,11 +9,14 @@ from psycopg.errors import UniqueViolation
 from psycopg.types.json import Jsonb
 from rsi_atlas_contracts import (
     ArtifactCommandContext,
+    CalculationManifest,
     EvidencePacket,
     ReportDraft,
+    ReportNumericalValidation,
     RetrievalAbstention,
     RetrievalExecutionSnapshot,
     ReviewDecision,
+    report_numerical_content_hash,
 )
 
 from rsi_atlas_storage.database import PostgresDatabase
@@ -29,6 +32,14 @@ class RetrievalRunIntegrityError(RuntimeError):
 
 class RetrievalRunConflictError(RuntimeError):
     """A deterministic run identity already stores a different result."""
+
+
+class NumericalValidationIntegrityError(RuntimeError):
+    """A report numerical validation failed context or replay checks."""
+
+
+class NumericalValidationConflictError(RuntimeError):
+    """An immutable numerical artifact already exists with different content."""
 
 
 class RetrievalResearchRepository:
@@ -228,6 +239,249 @@ class RetrievalResearchRepository:
         if row is None:
             return None
         return dict(row[0])
+
+    def save_numerical_validation(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        validation: ReportNumericalValidation,
+        calculations: tuple[CalculationManifest, ...],
+    ) -> None:
+        command = ArtifactCommandContext.model_validate(context)
+        frozen_validation = ReportNumericalValidation.model_validate_json(
+            validation.model_dump_json()
+        )
+        frozen_calculations = tuple(
+            CalculationManifest.model_validate_json(item.model_dump_json()) for item in calculations
+        )
+        calculation_by_id = {item.calculation_id: item for item in frozen_calculations}
+        if len(calculation_by_id) != len(frozen_calculations):
+            raise NumericalValidationIntegrityError("calculation manifests must be unique")
+        if set(frozen_validation.calculation_ids) != set(calculation_by_id):
+            raise NumericalValidationIntegrityError(
+                "validation calculation_ids do not match calculation manifests"
+            )
+
+        stored_payload = self.get_report(
+            context=command,
+            report_id=frozen_validation.report_id,
+        )
+        if stored_payload is None:
+            raise NumericalValidationIntegrityError("validated report is not stored")
+        try:
+            report = ReportDraft.model_validate_json(dumps(stored_payload))
+        except ValueError as error:
+            raise NumericalValidationIntegrityError("stored report is invalid") from error
+        if (
+            report.context.tenant_id != command.tenant_id
+            or report.context.workspace_id != command.workspace_id
+        ):
+            raise NumericalValidationIntegrityError("stored report context does not match command")
+        if report_numerical_content_hash(report) != frozen_validation.report_content_hash:
+            raise NumericalValidationIntegrityError(
+                "validation report_content_hash does not match stored report"
+            )
+
+        with self._database.connect() as connection:
+            for calculation in frozen_calculations:
+                connection.execute(
+                    """
+                    INSERT INTO atlas_research.calculation_manifests (
+                        tenant_id, workspace_id, calculation_id, reproducibility_hash,
+                        payload, as_of, recorded_at
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (tenant_id, workspace_id, calculation_id) DO NOTHING
+                    """,
+                    (
+                        command.tenant_id,
+                        command.workspace_id,
+                        calculation.calculation_id,
+                        calculation.reproducibility_hash,
+                        Jsonb(calculation.model_dump(mode="json")),
+                        calculation.as_of,
+                        calculation.recorded_at,
+                    ),
+                )
+                row = connection.execute(
+                    """
+                    SELECT payload
+                    FROM atlas_research.calculation_manifests
+                    WHERE tenant_id = %s AND workspace_id = %s AND calculation_id = %s
+                    """,
+                    (
+                        command.tenant_id,
+                        command.workspace_id,
+                        calculation.calculation_id,
+                    ),
+                ).fetchone()
+                if row is None or dict(row[0]) != calculation.model_dump(mode="json"):
+                    raise NumericalValidationConflictError(
+                        "calculation identity stores different immutable content"
+                    )
+
+            connection.execute(
+                """
+                INSERT INTO atlas_research.report_numerical_validations (
+                    tenant_id, workspace_id, validation_id, report_id,
+                    report_content_hash, validation_hash, payload, validated_at
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (tenant_id, workspace_id, report_id) DO NOTHING
+                """,
+                (
+                    command.tenant_id,
+                    command.workspace_id,
+                    frozen_validation.validation_id,
+                    frozen_validation.report_id,
+                    frozen_validation.report_content_hash,
+                    frozen_validation.validation_hash,
+                    Jsonb(frozen_validation.model_dump(mode="json")),
+                    frozen_validation.validated_at,
+                ),
+            )
+            row = connection.execute(
+                """
+                SELECT payload
+                FROM atlas_research.report_numerical_validations
+                WHERE tenant_id = %s AND workspace_id = %s AND report_id = %s
+                """,
+                (
+                    command.tenant_id,
+                    command.workspace_id,
+                    frozen_validation.report_id,
+                ),
+            ).fetchone()
+            if row is None or dict(row[0]) != frozen_validation.model_dump(mode="json"):
+                raise NumericalValidationConflictError(
+                    "report already has a different immutable numerical validation"
+                )
+
+            for ordinal, calculation_id in enumerate(frozen_validation.calculation_ids):
+                connection.execute(
+                    """
+                    INSERT INTO atlas_research.report_numerical_calculations (
+                        tenant_id, workspace_id, validation_id, calculation_id, ordinal
+                    ) VALUES (%s, %s, %s, %s, %s)
+                    ON CONFLICT (tenant_id, workspace_id, validation_id, calculation_id)
+                    DO NOTHING
+                    """,
+                    (
+                        command.tenant_id,
+                        command.workspace_id,
+                        frozen_validation.validation_id,
+                        calculation_id,
+                        ordinal,
+                    ),
+                )
+            rows = connection.execute(
+                """
+                SELECT calculation_id
+                FROM atlas_research.report_numerical_calculations
+                WHERE tenant_id = %s AND workspace_id = %s AND validation_id = %s
+                ORDER BY ordinal
+                """,
+                (
+                    command.tenant_id,
+                    command.workspace_id,
+                    frozen_validation.validation_id,
+                ),
+            ).fetchall()
+            stored_ids = tuple(str(row[0]) for row in rows)
+            if stored_ids != frozen_validation.calculation_ids:
+                raise NumericalValidationConflictError(
+                    "stored numerical validation calculation ordering differs"
+                )
+            connection.commit()
+
+    def get_numerical_validation(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        report_id: str,
+    ) -> tuple[ReportNumericalValidation, tuple[CalculationManifest, ...]] | None:
+        command = ArtifactCommandContext.model_validate(context)
+        row = self._database.fetch_one(
+            """
+            SELECT validation_id, report_content_hash, validation_hash, validated_at, payload
+            FROM atlas_research.report_numerical_validations
+            WHERE tenant_id = %s AND workspace_id = %s AND report_id = %s
+            """,
+            (command.tenant_id, command.workspace_id, report_id),
+        )
+        if row is None:
+            return None
+        try:
+            validation = ReportNumericalValidation.model_validate_json(dumps(dict(row[4])))
+        except ValueError as error:
+            raise NumericalValidationIntegrityError(
+                "stored numerical validation is invalid"
+            ) from error
+        if (
+            validation.report_id != report_id
+            or validation.validation_id != row[0]
+            or validation.report_content_hash != row[1]
+            or validation.validation_hash != row[2]
+            or validation.validated_at != row[3]
+        ):
+            raise NumericalValidationIntegrityError("stored numerical validation metadata mismatch")
+        report_payload = self.get_report(context=command, report_id=report_id)
+        if report_payload is None:
+            raise NumericalValidationIntegrityError("validated report is missing")
+        try:
+            report = ReportDraft.model_validate_json(dumps(report_payload))
+        except ValueError as error:
+            raise NumericalValidationIntegrityError("stored report is invalid") from error
+        if report_numerical_content_hash(report) != validation.report_content_hash:
+            raise NumericalValidationIntegrityError(
+                "stored report no longer matches numerical validation"
+            )
+        with self._database.connect() as connection:
+            link_rows = connection.execute(
+                """
+                SELECT calculation_id
+                FROM atlas_research.report_numerical_calculations
+                WHERE tenant_id = %s AND workspace_id = %s AND validation_id = %s
+                ORDER BY ordinal
+                """,
+                (command.tenant_id, command.workspace_id, validation.validation_id),
+            ).fetchall()
+        linked_ids = tuple(str(item[0]) for item in link_rows)
+        if linked_ids != validation.calculation_ids:
+            raise NumericalValidationIntegrityError(
+                "stored numerical validation calculation links mismatch"
+            )
+        calculations: list[CalculationManifest] = []
+        for calculation_id in validation.calculation_ids:
+            calculation_row = self._database.fetch_one(
+                """
+                SELECT reproducibility_hash, as_of, recorded_at, payload
+                FROM atlas_research.calculation_manifests
+                WHERE tenant_id = %s AND workspace_id = %s AND calculation_id = %s
+                """,
+                (command.tenant_id, command.workspace_id, calculation_id),
+            )
+            if calculation_row is None:
+                raise NumericalValidationIntegrityError(
+                    "stored numerical validation calculation is missing"
+                )
+            try:
+                calculations.append(
+                    CalculationManifest.model_validate_json(dumps(dict(calculation_row[3])))
+                )
+            except ValueError as error:
+                raise NumericalValidationIntegrityError(
+                    "stored calculation manifest is invalid"
+                ) from error
+            calculation = calculations[-1]
+            if (
+                calculation.calculation_id != calculation_id
+                or calculation.reproducibility_hash != calculation_row[0]
+                or calculation.as_of != calculation_row[1]
+                or calculation.recorded_at != calculation_row[2]
+            ):
+                raise NumericalValidationIntegrityError(
+                    "stored calculation manifest metadata mismatch"
+                )
+        return validation, tuple(calculations)
 
     def save_review(
         self,

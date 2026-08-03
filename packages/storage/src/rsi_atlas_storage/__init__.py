@@ -18,6 +18,8 @@ from rsi_atlas_storage.migrations import MigrationIntegrityError, MigrationRunne
 from rsi_atlas_storage.monitoring_repository import MonitoringRepository
 from rsi_atlas_storage.observation_repository import ObservationRepository
 from rsi_atlas_storage.retrieval_research_repository import (
+    NumericalValidationConflictError,
+    NumericalValidationIntegrityError,
     RetrievalResearchRepository,
     RetrievalRunConflictError,
     RetrievalRunIntegrityError,
@@ -40,6 +42,8 @@ __all__ = [
     "MigrationIntegrityError",
     "MigrationRunner",
     "MonitoringRepository",
+    "NumericalValidationConflictError",
+    "NumericalValidationIntegrityError",
     "ObservationRepository",
     "PostgresDatabase",
     "RetrievalResearchRepository",

@@ -747,12 +747,18 @@
       "requirement": "Deterministic calculations are separate from interpretation.",
       "status": "not_proven",
       "evidence_refs": [
-        "docs/acceptance-matrix.md"
+        "docs/acceptance-matrix.md",
+        "packages/contracts/tests/test_calculations.py",
+        "packages/research/tests/test_numerical_reports.py",
+        "docs/verification/2026-08-03-numerical-integrity-audit.md"
       ],
-      "automated_evidence": [],
+      "automated_evidence": [
+        "A closed formula registry uses exact Decimal arithmetic and freezes formula, implementation version, immutable inputs, units, as-of cutoff, execution environment, qualification hash, output, and a self-verifying reproducibility hash.",
+        "Focused tests reject future observations, incompatible units, zero denominators, noncanonical decimals, tampered outputs, and inactive qualification hashes."
+      ],
       "runtime_evidence": [],
       "artifact_evidence": [],
-      "next_action": "Implement or audit criterion 49, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "next_action": "Route workflow calculation requests through the deterministic calculator, pin an owner-approved qualification manifest, and prove calculation replay after engine restart and in the signed native artifact.",
       "owner_gate": null
     },
     {
@@ -818,12 +824,19 @@
       "requirement": "Every material displayed number revalidates.",
       "status": "not_proven",
       "evidence_refs": [
-        "docs/acceptance-matrix.md"
+        "docs/acceptance-matrix.md",
+        "packages/research/tests/test_numerical_reports.py",
+        "packages/storage/tests/test_postgres_integration.py",
+        "migrations/0017_numerical_validation_artifacts.sql",
+        "docs/verification/2026-08-03-numerical-integrity-audit.md"
       ],
-      "automated_evidence": [],
+      "automated_evidence": [
+        "The report numerical validator scans every rendered numeric token and requires exact span, value, unit, and citation or deterministic-calculation lineage before emitting a content-addressed passing validation.",
+        "PostgreSQL integration tests persist and replay calculation manifests and report validations atomically, idempotently, append-only, and workspace-scoped."
+      ],
       "runtime_evidence": [],
       "artifact_evidence": [],
-      "next_action": "Implement or audit criterion 54, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "next_action": "Make numerical validation mandatory before analyst review/publication, add rounding/currency/annualization/supply-definition policies, and prove every native displayed number against a restarted exact-head runtime.",
       "owner_gate": null
     },
     {
@@ -890,12 +903,16 @@
       "requirement": "Report edits trigger dependent validation.",
       "status": "not_proven",
       "evidence_refs": [
-        "docs/acceptance-matrix.md"
+        "docs/acceptance-matrix.md",
+        "packages/research/tests/test_numerical_reports.py",
+        "docs/verification/2026-08-03-numerical-integrity-audit.md"
       ],
-      "automated_evidence": [],
+      "automated_evidence": [
+        "Numerical validation binds the complete report section content hash; changing a displayed number invalidates the prior span/value binding and fails closed."
+      ],
       "runtime_evidence": [],
       "artifact_evidence": [],
-      "next_action": "Implement or audit criterion 59, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "next_action": "Wire report-editor mutations to invalidate all dependent citation, numerical, contradiction, and semantic validations, then prove targeted revalidation in the native workflow.",
       "owner_gate": null
     },
     {
@@ -1971,12 +1988,19 @@
       "requirement": "Deterministic calculation manifests; report value revalidation; unit and point-in-time tests.",
       "status": "not_proven",
       "evidence_refs": [
-        "docs/acceptance-matrix.md"
+        "docs/acceptance-matrix.md",
+        "packages/contracts/tests/test_calculations.py",
+        "packages/research/tests/test_numerical_reports.py",
+        "packages/storage/tests/test_postgres_integration.py",
+        "migrations/0017_numerical_validation_artifacts.sql",
+        "docs/verification/2026-08-03-numerical-integrity-audit.md"
       ],
-      "automated_evidence": [],
+      "automated_evidence": [
+        "Deterministic calculation manifests, exact report-number revalidation, unit and point-in-time rejection tests, and append-only workspace-scoped PostgreSQL replay are implemented."
+      ],
       "runtime_evidence": [],
       "artifact_evidence": [],
-      "next_action": "Implement or audit Appendix D capability numerical-integrity, then capture exact-head automated, runtime, and release-artifact evidence for this requirement.",
+      "next_action": "Integrate this gate into the production report workflow, broaden qualified formulas and display semantics, then capture restart, native, resource, zero-egress, and signed-artifact evidence.",
       "owner_gate": null
     },
     {
