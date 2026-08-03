@@ -48,6 +48,14 @@ from rsi_atlas_contracts.chunking import (
     chunk_set_key,
     measure_chunk_set_quality,
 )
+from rsi_atlas_contracts.citation_dependencies import (
+    CitationDependency,
+    CitationDependencyValidation,
+    CitationSourceMaterial,
+    citation_dependency_id,
+    citation_dependency_validation_hash,
+    citation_source_material_id,
+)
 from rsi_atlas_contracts.codex import (
     BLOCKED_CODEX_AUTHORITY,
     CandidatePatch,
@@ -402,7 +410,10 @@ __all__ = [
     "ChunkStrategyFamily",
     "ChunkStrategyIdentity",
     "CitationBinding",
+    "CitationDependency",
+    "CitationDependencyValidation",
     "CitationRole",
+    "CitationSourceMaterial",
     "CodexApprovalDecision",
     "CodexApprovalStatus",
     "CodexAuthorityAction",
@@ -581,6 +592,9 @@ __all__ = [
     "chunk_set_identifier_from_body",
     "chunk_set_key",
     "citation_binding_id",
+    "citation_dependency_id",
+    "citation_dependency_validation_hash",
+    "citation_source_material_id",
     "comparison_matrix_id",
     "compute_root_hash",
     "cross_chain_timeline_id",
