@@ -153,8 +153,6 @@ struct SubjectRegistryView: View {
                         .foregroundStyle(.secondary)
                     }
 
-                    documentsCard(snapshot.documents)
-
                     LazyVGrid(
                         columns: [GridItem(.adaptive(minimum: 320), spacing: 12)],
                         alignment: .leading,
@@ -163,6 +161,8 @@ struct SubjectRegistryView: View {
                         alertsCard(snapshot.alerts)
                         researchCard(snapshot.research)
                     }
+
+                    documentsCard(snapshot.documents)
 
                     LazyVGrid(
                         columns: [GridItem(.adaptive(minimum: 210), spacing: 12)],
