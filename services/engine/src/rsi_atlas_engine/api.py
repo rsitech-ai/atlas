@@ -25,6 +25,7 @@ from rsi_atlas_contracts import (
     ResearchQuery,
     RetrievalAbstention,
     RetrievalPlan,
+    RetrievalReplayComparison,
     ReviewAction,
     ReviewDecision,
     SafeModeCapability,
@@ -189,6 +190,20 @@ class ResearchPort(Protocol):
         context: ArtifactCommandContext,
         run_id: str,
     ) -> EvidencePacket | RetrievalAbstention | None: ...
+
+    def replay_recomputed(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        run_id: str,
+    ) -> EvidencePacket | RetrievalAbstention | None: ...
+
+    def replay_comparative(
+        self,
+        *,
+        context: ArtifactCommandContext,
+        run_id: str,
+    ) -> RetrievalReplayComparison | None: ...
 
     def run_document_specialist(
         self,
@@ -776,6 +791,56 @@ def create_app(
             raise HTTPException(
                 status_code=503,
                 detail="Research replay is temporarily unavailable.",
+            ) from error
+
+    @application.get("/v1/workspaces/{workspace_id}/research/runs/{run_id}/replay/recomputed")
+    async def research_replay_recomputed(
+        request: Request,
+        workspace_id: UUID,
+        run_id: str,
+    ) -> dict[str, object]:
+        context = _workspace_context(request, workspace_id)
+        try:
+            research = await run_in_threadpool(resolve_research)
+            result = await run_in_threadpool(
+                research.replay_recomputed,
+                context=context,
+                run_id=run_id,
+            )
+            if result is None:
+                raise HTTPException(status_code=404, detail="Research run was not found.")
+            return result.model_dump(mode="json")
+        except HTTPException:
+            raise
+        except Exception as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Research recomputation is temporarily unavailable.",
+            ) from error
+
+    @application.get("/v1/workspaces/{workspace_id}/research/runs/{run_id}/replay/comparative")
+    async def research_replay_comparative(
+        request: Request,
+        workspace_id: UUID,
+        run_id: str,
+    ) -> dict[str, object]:
+        context = _workspace_context(request, workspace_id)
+        try:
+            research = await run_in_threadpool(resolve_research)
+            comparison = await run_in_threadpool(
+                research.replay_comparative,
+                context=context,
+                run_id=run_id,
+            )
+            if comparison is None:
+                raise HTTPException(status_code=404, detail="Research run was not found.")
+            return comparison.model_dump(mode="json")
+        except HTTPException:
+            raise
+        except Exception as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Research comparison is temporarily unavailable.",
             ) from error
 
     @application.post(
