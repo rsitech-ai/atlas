@@ -31,9 +31,10 @@ authorities are connected.
 - The native destination shows a canonical subject list, identity evidence, and directional
   relationships. Documents, tokenomics, security, governance, treasury, development, chain,
   market, claims, contradictions, alerts, and research are all present as distinct dossier cards.
-  Documents, Alerts, Research, Market, and Chain now have independent active/empty/unavailable
-  authority; the other seven remain explicitly `Unavailable` until subject-linked governed stores
-  exist. Identity metadata is not promoted into research evidence.
+  Documents, Alerts, Research, Market, Chain, Claims, Contradictions, Governance, and Development
+  now have independent active/empty/unavailable authority; Tokenomics, Security, and Treasury
+  remain explicitly `Unavailable` until subject-linked governed stores exist. Identity metadata is
+  not promoted into research evidence.
 - Research queries may carry immutable canonical `subject:<uuidhex>` scope. Workflow filtering is
   performed before the read limit, the frozen query payload survives restart, and workflow start
   rejects a canonical subject that is absent from the exact workspace registry.
@@ -55,6 +56,14 @@ authorities are connected.
 - Dedicated Market and Chain routes return strict decimal-preserving projections. Swift validates
   category/type/chain-family compatibility, bounds, uniqueness, exact scope, and cancellation, then
   renders populated authorities before empty or unavailable cards.
+- Governance and Development reuse the immutable canonical/source observation binding without
+  rewriting provider identity. Governance admits only `governance_proposal`; Development admits
+  only `github_release`. Strict projections preserve proposal participation, quorum, execution,
+  repository, event, cursor, rate-limit, ref, and bot fields instead of synthesizing dossier prose.
+- Dedicated authenticated Governance and Development routes reject missing subjects, workspace
+  drift, repository failures, wrong authority/type pairs, malformed strict Swift payloads, response
+  collisions, and oversized responses. Native cards keep independent active, empty, unavailable,
+  stale, and cancellation behavior.
 
 ## Automated verification
 
@@ -104,6 +113,15 @@ temporarily maps SIGTERM to Python interrupt semantics around Uvicorn, restores 
 and allows the outer UDS and embedded-database contexts to finish. Focused tests and a real
 `launchctl` start/readiness/remove run proved graceful shutdown with no remaining job, process, or
 socket.
+
+Governance and Development closed at exact code commit `a5148a2`. The complete gate passed with
+**1,510 Python tests**, one optional ONNX skip, all **114 Swift tests**, the Swift product build,
+lock validation, Ruff/format, strict mypy across 185 source files, and parser dependency governance.
+Migration 0032 and focused contract/storage/projection/API/Swift tests cover strict authority/type
+compatibility, source/canonical separation, field preservation, workspace isolation, uniqueness,
+sanitized 404/503 boundaries, cancellation, and honest native active/empty/unavailable states. The
+same slice fixes launcher ownership for QA processes with arguments and extends authenticated IPC
+restart readiness beyond launchd's restart throttle; both failures have behavioral regressions.
 
 ## Runtime observation
 
@@ -185,14 +203,32 @@ adapts Uvicorn's final SIGTERM re-raise so enclosing cleanup runs; the exact man
 with the job, process, and socket all absent. Disposable resources, logs, and inspection screenshots
 were moved to Trash.
 
+A sixth isolated run registered RSI Atlas and imported one fixture-derived governance proposal plus
+one fixture-derived GitHub release through the real authenticated engine. Both immutable bindings
+were created through public subject-observation routes. Exact owner-private UDS GETs returned
+proposal `prop-42` as executed with on-chain identity and repository `rsi/atlas` at ref `v0.1.0`.
+After an engine restart, the exact observation IDs and fields returned again with HTTP 200. The
+compact debug app opened directly to Protocols & Assets and visibly rendered the persisted subject
+and Governance record. Development content was verified through the strict authenticated API and
+native decoding/presentation tests rather than claimed as a below-viewport visual inspection.
+
+That repetition also found two launcher defects. The first left an argument-bearing QA app alive
+because ownership required exact command equality; the replacement parser accepts only the exact
+app binary with optional arguments and rejects helpers or shell text. The second used an 8-second
+readiness budget even though launchd can throttle a same-label restart for about 10 seconds. Red-green
+regressions now require a safe budget, and the exact repetition became ready within the 20-second
+probe budget, completed the full launcher path in 21 seconds, terminated the previous app/engine
+PIDs, launched one replacement app, and retained both authority records. The temporary runtime
+status remained `unsafe`, so this is development read/restart/UI evidence rather than production
+runtime readiness.
+
 ## Remaining boundary
 
 Criterion 4 remains `not_proven`:
 
-- canonical identity, relationships, Documents, Alerts, Research, Market, Chain, Claims, and
-  Contradictions authority are real, but the remaining five subject-linked dossier authorities are
-  not yet composed from
-  governed stores;
+- canonical identity, relationships, Documents, Alerts, Research, Market, Chain, Claims,
+  Contradictions, Governance, and Development authority are real, but Tokenomics, Security, and
+  Treasury are not yet composed from governed subject-scoped stores;
 - the observed Research record was deliberately only `planned`; it did not claim evidence
   retrieval, a completed report, citation integrity, or analyst approval;
 - no production-qualified protocol/asset dataset or owner-sealed subject-resolution corpus was
@@ -222,7 +258,7 @@ on shutdown, stopped PostgreSQL, and moved the bounded runtime root to Trash. Th
 `unsafe` because its temporary artifact/offline sentinel was not a packaged runtime; it proves the
 subject read/restart path, not production runtime readiness.
 
-The next slice should connect Tokenomics, Security, Governance, Treasury, and Development to
-governed subject-scoped authorities without deriving invented dossier facts from identity metadata.
+The next slice should connect Tokenomics, Security, and Treasury to governed subject-scoped
+authorities without deriving invented dossier facts from identity metadata.
 The native accessibility/appearance matrix, production data/model qualification, and signed-artifact
 proof remain independent gates.

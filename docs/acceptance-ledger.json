@@ -1,7 +1,7 @@
 {
   "schema_version": "rsi-atlas.acceptance-ledger.v1",
   "source_spec": "docs/superpowers/specs/2026-07-18-rsi-atlas-design.md",
-  "source_commit": "14ed561216065d5e43382774b1bde9c5b2d41f3a",
+  "source_commit": "a5148a27702f0ffbd8fec036dc17075e1b340cee",
   "criteria": [
     {
       "id": "1",
@@ -77,17 +77,20 @@
       "Subject Research tests retain immutable canonical query scope, filter before bounds, reject absent canonical subjects at workflow start, and preserve the frozen query through PostgreSQL replay.",
       "Subject Alert tests keep provider/source identity separate from canonical identity through an append-only binding and verify exact workspace endpoints, conflicts, bounded projections, strict Swift decoding, cancellation, and independent active, empty, and unavailable states.",
       "Subject Market and Chain tests freeze canonical/source observation identity separately, enforce Market versus Bitcoin/EVM/Solana type compatibility, retain current quality/finality/reorg state, and cover strict decimal projections, conflicts, bounds, cancellation, restart-safe storage, and independent native states.",
-      "Subject Claims and Contradictions project the current subject-scoped workflow report graph without a duplicate fact store, retain exact report/assertion/evidence/review state, reject mismatched authority edges, classify only explicit contradictory chunk evidence, and preserve the same assertion across distinct workflow/report graphs."
+      "Subject Claims and Contradictions project the current subject-scoped workflow report graph without a duplicate fact store, retain exact report/assertion/evidence/review state, reject mismatched authority edges, classify only explicit contradictory chunk evidence, and preserve the same assertion across distinct workflow/report graphs.",
+      "Subject Governance and Development tests extend the immutable canonical/source observation binding only to governance proposals and GitHub releases, preserve exact proposal/execution and repository/event/cursor/rate-limit/ref/bot fields, reject category/type and workspace drift, and cover strict API, Swift decoding, cancellation, and independent native states.",
+      "Launcher regressions prove that the exact app binary remains owned when QA arguments are present and that authenticated UDS readiness waits beyond launchd's same-label restart throttle."
     ],
     "runtime_evidence": [
       "A 2026-08-03 debug app run used authenticated owner-private UDS IPC to load Ethereum and Uniswap plus an evidenced operates_on relationship; the repeated compact dark-mode observation verified the inverse Ethereum label as Operated on by Uniswap.",
       "A second isolated run admitted, canonicalized, chunked, indexed, published, and subject-bound one Uniswap PDF; authenticated API registration/list returned 201/200 and the compact app rendered one active document with its exact canonical identity.",
       "A third authenticated UDS run registered Bitcoin spot market, API-bound one fixture-derived validated alert while preserving source subject instrument:btc-usd, and projected one honestly planned workflow with no report ID. After clean app and engine shutdown/restart, both exact records remained and the rebuilt app rendered the persisted subject and alert.",
       "A fourth authenticated owner-private UDS run bound canonical Bitcoin to one fixture-derived BTC-USD tick and one regtest Bitcoin block while retaining source subjects instrument:btc-usd and asset:btc. Exact IDs and decimal values survived engine/app restart, the compact app rendered populated Market first, and a separate managed shutdown repetition ended with no launchd job, process, or socket.",
-      "A fifth isolated authenticated 0600 UDS run read three persisted subject Claims with exact workflow/review states, returned an honestly empty Contradictions list because no assertion carried explicit conflict evidence, reproduced all three Claims after engine restart, and removed the socket and bounded runtime root during cleanup. The temporary runtime status was unsafe, so this proves the read/restart path rather than production runtime readiness."
+      "A fifth isolated authenticated 0600 UDS run read three persisted subject Claims with exact workflow/review states, returned an honestly empty Contradictions list because no assertion carried explicit conflict evidence, reproduced all three Claims after engine restart, and removed the socket and bounded runtime root during cleanup. The temporary runtime status was unsafe, so this proves the read/restart path rather than production runtime readiness.",
+      "A sixth isolated authenticated UDS run imported and bound one fixture-derived governance proposal and GitHub release, returned both exact observation IDs and fields after engine restart, and rendered the persisted subject plus Governance authority in the compact debug app. Development content was API/test-verified below the viewport; the temporary runtime remained unsafe."
     ],
     "artifact_evidence": [],
-    "next_action": "Connect Tokenomics, Security, Governance, Treasury, and Development to governed subject-scoped authorities; exercise production-qualified multi-provider and multi-chain data and models plus the full native accessibility/appearance matrix; then repeat against the exact signed distribution artifact.",
+    "next_action": "Connect Tokenomics, Security, and Treasury to governed subject-scoped authorities; exercise production-qualified multi-provider and multi-chain data and models plus the full native accessibility/appearance matrix; then repeat against the exact signed distribution artifact.",
       "owner_gate": null
     },
     {
