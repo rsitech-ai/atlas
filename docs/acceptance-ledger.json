@@ -577,11 +577,13 @@
       "evidence_refs": [
         "docs/acceptance-matrix.md",
         "packages/retrieval/tests/test_fusion_packet.py",
+        "packages/research/tests/test_service.py",
         "services/engine/tests/test_research_api.py",
         "docs/verification/2026-08-03-retrieval-qualification-audit.md"
       ],
       "automated_evidence": [
-        "Expected Safe Mode or embedding unavailability skips dense generation, continues lexical/exact retrieval, and records partial coverage plus missing evidence; unexpected defects propagate."
+        "Expected Safe Mode or embedding unavailability skips dense generation, continues lexical/exact retrieval, and records partial coverage plus missing evidence; unexpected defects propagate.",
+        "The public research retrieval route and ResearchFacade now permit this deterministic degraded path in Safe Mode without persisting a new research run, while workflow resumption and model-dependent downstream operations remain blocked."
       ],
       "runtime_evidence": [],
       "artifact_evidence": [],

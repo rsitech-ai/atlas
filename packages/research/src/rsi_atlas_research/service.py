@@ -71,11 +71,15 @@ class ResearchOrchestrator:
         self._reports = ReportGate()
 
     def retrieve(
-        self, *, query: ResearchQuery, now: datetime | None = None
+        self,
+        *,
+        query: ResearchQuery,
+        now: datetime | None = None,
+        persist: bool = True,
     ) -> EvidencePacket | RetrievalAbstention:
         plan = validate_retrieval_plan(self._retrieval.build_default_plan(query=query))
         result = self._retrieval.retrieve(query=query, plan=plan, now=now)
-        if self._store is not None:
+        if persist and self._store is not None:
             self._store.save_run(context=query.context, result=result)
         return result
 
