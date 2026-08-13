@@ -4,6 +4,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from rsi_atlas_release.assembly import _validate_release_resources
 from rsi_atlas_release.runtime_builder import (
     RuntimeBuildInputs,
     _adhoc_sign_macho,
@@ -212,3 +213,13 @@ def test_release_resources_include_only_operational_inputs(tmp_path: Path) -> No
     assert not (resource_root / "docs").exists()
     assert not (resource_root / "uv.lock").exists()
     assert (resource_root / "resource-manifest.json").is_file()
+
+
+def test_current_release_resources_pass_the_fail_closed_inventory_gate(tmp_path: Path) -> None:
+    payload = tmp_path / "payload"
+    unused = tmp_path / "unused"
+    unused.mkdir()
+    inputs = RuntimeBuildInputs(ROOT, unused, unused, unused)
+    _copy_release_resources(inputs, payload)
+
+    _validate_release_resources(payload)
