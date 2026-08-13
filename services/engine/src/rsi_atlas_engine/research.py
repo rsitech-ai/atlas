@@ -195,6 +195,7 @@ class ResearchServices:
 class SubjectReportAuthority:
     checkpoint: WorkflowCheckpoint
     query: ResearchQuery
+    finding: SpecialistFinding
     report: ReportDraft
     review: ReviewDecision | None
 
@@ -976,6 +977,7 @@ class ResearchFacade:
         for row in rows:
             checkpoint = WorkflowCheckpoint.model_validate_json(dumps(row["checkpoint"]))
             query = ResearchQuery.model_validate_json(dumps(row["query_payload"]))
+            finding = SpecialistFinding.model_validate_json(dumps(row["finding_payload"]))
             report = ReportDraft.model_validate_json(dumps(row["report_payload"]))
             review = (
                 ReviewDecision.model_validate_json(dumps(row["review_payload"]))
@@ -988,6 +990,10 @@ class ResearchFacade:
                 raise ValueError("subject report query scope is inconsistent")
             if checkpoint.report_id != report.report_id:
                 raise ValueError("subject report checkpoint is inconsistent")
+            if checkpoint.finding_task_id != finding.task_id:
+                raise ValueError("subject report finding checkpoint is inconsistent")
+            if any(assertion.finding_id != finding.finding_id for assertion in report.assertions):
+                raise ValueError("subject report finding authority is inconsistent")
             if (
                 query.context.tenant_id != command.tenant_id
                 or query.context.workspace_id != command.workspace_id
@@ -1005,6 +1011,7 @@ class ResearchFacade:
                 SubjectReportAuthority(
                     checkpoint=checkpoint,
                     query=query,
+                    finding=finding,
                     report=report,
                     review=review,
                 )

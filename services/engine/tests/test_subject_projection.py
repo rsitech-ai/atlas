@@ -8,9 +8,11 @@ from rsi_atlas_contracts import (
     AlertLifecycle,
     ArtifactCommandContext,
     CitationRole,
+    FindingCompletionStatus,
     MaterialityOutcome,
     ReportPublicationOutcome,
     ReviewAction,
+    SpecialistType,
     SubjectObservationAuthority,
     build_subject_observation_binding,
 )
@@ -23,6 +25,7 @@ from rsi_atlas_engine.subject_projection import (
     build_subject_governance_projection,
     build_subject_market_projection,
     build_subject_research_projection,
+    build_subject_specialist_projection,
 )
 from rsi_atlas_research import WorkflowStep
 
@@ -138,6 +141,7 @@ def _report_authority(
             workflow_id=UUID("40000000-0000-4000-8000-000000000009"),
             step=WorkflowStep.COMPLETED,
             report_id=report_id,
+            finding_task_id="task:" + ("7" * 64),
         ),
         query=SimpleNamespace(context=recorded_context, subject_ids=subject_ids),
         report=SimpleNamespace(
@@ -149,6 +153,7 @@ def _report_authority(
             assertions=(
                 SimpleNamespace(
                     assertion_id=assertion_id,
+                    finding_id="finding:" + ("8" * 64),
                     statement="Protocol fees increased after the upgrade.",
                     subject_ids=subject_ids,
                     supporting_chunk_ids=(support_chunk_id,),
@@ -159,12 +164,83 @@ def _report_authority(
             ),
             citations=tuple(citations),
         ),
+        finding=SimpleNamespace(
+            finding_id="finding:" + ("8" * 64),
+            task_id="task:" + ("7" * 64),
+            specialist_type=SpecialistType.TOKENOMICS,
+            answer="Supply is capped, subject to the documented vesting schedule.",
+            supporting_chunk_ids=(support_chunk_id,),
+            contradictory_chunk_ids=contradictory_chunk_ids,
+            assumptions=("Published schedule remains operative.",),
+            uncertainties=("Two allocations need chain reconciliation.",),
+            missing_evidence=("Current holder distribution.",),
+            completion_status=FindingCompletionStatus.PARTIALLY_SUPPORTED,
+            confidence=0.72,
+            recorded_at=NOW,
+        ),
         review=SimpleNamespace(
             context=recorded_context,
             report_id=report_id,
             action=ReviewAction.APPROVE_WITH_QUALIFICATION,
         ),
     )
+
+
+def test_subject_specialist_projection_retains_analysis_evidence_and_review() -> None:
+    authority = _report_authority()
+
+    records = build_subject_specialist_projection(
+        context=_context(),
+        subject_id=SUBJECT_ID,
+        reports=(authority,),
+        specialist_type=SpecialistType.TOKENOMICS,
+    )
+
+    assert len(records) == 1
+    assert records[0].model_dump(mode="json") == {
+        "schema_version": "1.0.0",
+        "context": _context().model_dump(mode="json"),
+        "subject_id": SUBJECT_ID,
+        "workflow_id": "40000000-0000-4000-8000-000000000009",
+        "workflow_step": "completed",
+        "finding_id": "finding:" + ("8" * 64),
+        "specialist_type": "tokenomics",
+        "answer": "Supply is capped, subject to the documented vesting schedule.",
+        "completion_status": "partially_supported",
+        "confidence": 0.72,
+        "supporting_chunk_ids": ["chunk:" + ("b" * 64)],
+        "contradictory_chunk_ids": ["chunk:" + ("c" * 64)],
+        "assumptions": ["Published schedule remains operative."],
+        "uncertainties": ["Two allocations need chain reconciliation."],
+        "missing_evidence": ["Current holder distribution."],
+        "report_id": "report:" + ("d" * 64),
+        "report_version": 3,
+        "report_outcome": "await_analyst_review",
+        "review_action": "approve_with_qualification",
+        "recorded_at": "2026-08-03T20:00:00Z",
+    }
+
+
+def test_subject_specialist_projection_filters_type_and_rejects_authority_drift() -> None:
+    authority = _report_authority()
+    assert (
+        build_subject_specialist_projection(
+            context=_context(),
+            subject_id=SUBJECT_ID,
+            reports=(authority,),
+            specialist_type=SpecialistType.SECURITY,
+        )
+        == ()
+    )
+
+    authority.checkpoint.finding_task_id = "task:" + ("9" * 64)
+    with pytest.raises(ValueError, match="finding task"):
+        build_subject_specialist_projection(
+            context=_context(),
+            subject_id=SUBJECT_ID,
+            reports=(authority,),
+            specialist_type=SpecialistType.TOKENOMICS,
+        )
 
 
 def test_subject_research_projection_filters_exact_canonical_scope() -> None:

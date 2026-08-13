@@ -6,17 +6,10 @@ import Testing
 
 struct SubjectRegistryPresentationTests {
     @Test
-    func dossierCategoriesNameEveryNormativeAuthorityWithoutInventingData() {
+    func everyNormativeAuthorityUsesDynamicGovernedEvidence() {
         let cards = SubjectDossierCategoryPresentation.cards
 
-        #expect(cards.map(\.title) == [
-            "Tokenomics",
-            "Security",
-            "Treasury",
-        ])
-        #expect(cards.allSatisfy { $0.value == "Unavailable" })
-        #expect(cards.allSatisfy { $0.detail.contains("not connected") })
-        #expect(Set(cards.map(\.accessibilityIdentifier)).count == 3)
+        #expect(cards.isEmpty)
     }
 
     @Test
@@ -113,6 +106,14 @@ struct SubjectRegistryPresentationTests {
         #expect(SubjectGovernancePresentation.value(for: .unavailable) == "Unavailable")
         #expect(SubjectDevelopmentPresentation.value(for: .empty) == "No linked development")
         #expect(SubjectDevelopmentPresentation.value(for: .unavailable) == "Unavailable")
+        #expect(
+            SubjectSpecialistPresentation.value(for: .empty, type: .tokenomics)
+                == "No linked tokenomics analysis"
+        )
+        #expect(
+            SubjectSpecialistPresentation.value(for: .unavailable, type: .security)
+                == "Unavailable"
+        )
     }
 
     @Test
@@ -133,6 +134,10 @@ struct SubjectRegistryPresentationTests {
             [SubjectDevelopmentRecord].self,
             from: presentationSubjectDevelopmentData()
         )
+        let tokenomics = try SubjectRecord.decoder.decode(
+            [SubjectSpecialistAnalysisRecord].self,
+            from: presentationSubjectSpecialistData()
+        )
 
         let order = SubjectDynamicAuthorityPresentation.ordered(
             alerts: .available(alerts),
@@ -141,6 +146,9 @@ struct SubjectRegistryPresentationTests {
             chain: .unavailable,
             governance: .available(governance),
             development: .available(development),
+            tokenomics: .available(tokenomics),
+            security: .empty,
+            treasury: .unavailable,
             claims: .empty,
             contradictions: .unavailable
         )
@@ -150,12 +158,23 @@ struct SubjectRegistryPresentationTests {
             .market,
             .governance,
             .development,
+            .tokenomics,
             .research,
             .chain,
+            .security,
+            .treasury,
             .claims,
             .contradictions,
         ])
     }
+}
+
+private func presentationSubjectSpecialistData() -> Data {
+    Data(
+        """
+        [{"schema_version":"1.0.0","context":{"tenant_id":"11111111-1111-4111-8111-111111111111","workspace_id":"22222222-2222-4222-8222-222222222222","actor_id":"33333333-3333-4333-8333-333333333333","trace_id":"44444444-4444-4444-8444-444444444444"},"subject_id":"subject:55555555555545558555555555555555","workflow_id":"77777777-7777-4777-8777-777777777777","workflow_step":"completed","finding_id":"finding:8888888888888888888888888888888888888888888888888888888888888888","specialist_type":"tokenomics","answer":"Supply is capped.","completion_status":"supported","confidence":0.8,"supporting_chunk_ids":["chunk:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"],"contradictory_chunk_ids":[],"assumptions":[],"uncertainties":[],"missing_evidence":[],"report_id":"report:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","report_version":1,"report_outcome":"await_analyst_review","review_action":"approve_with_qualification","recorded_at":"2026-08-03T18:00:00Z"}]
+        """.utf8
+    )
 }
 
 private func presentationSubjectDocumentData() -> Data {

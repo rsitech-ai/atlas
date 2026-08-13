@@ -15,6 +15,7 @@ from rsi_atlas_contracts import (
     BitcoinBlockObservation,
     CitationRole,
     EvmBlockObservation,
+    FindingCompletionStatus,
     GitHubRecord,
     GovernanceRecord,
     MarketTick,
@@ -27,6 +28,7 @@ from rsi_atlas_contracts import (
     ReviewAction,
     SolanaSlotObservation,
     SourceFamily,
+    SpecialistType,
     SubjectObservationAuthority,
     SubjectObservationBinding,
 )
@@ -38,6 +40,7 @@ _REPORT_PATTERN = r"^report:[0-9a-f]{64}$"
 _ASSERTION_PATTERN = r"^assertion:[0-9a-f]{64}$"
 _CHUNK_PATTERN = r"^chunk:[0-9a-f]{64}$"
 _CITATION_PATTERN = r"^citation:[0-9a-f]{64}$"
+_FINDING_PATTERN = r"^finding:[0-9a-f]{64}$"
 _ALERT_PATTERN = r"^alert:[0-9a-f]{64}$"
 _RULE_PATTERN = r"^rule:[a-z0-9][a-z0-9._-]{0,63}$"
 _CANONICAL_PATTERN = r"^canonical:[0-9a-f]{64}$"
@@ -57,6 +60,7 @@ class _WorkflowCheckpointEvidence(Protocol):
     query_id: UUID
     step: WorkflowStep
     report_id: str | None
+    finding_task_id: str | None
     updated_at: datetime
 
 
@@ -68,6 +72,7 @@ class ResearchWorkflowEvidence(Protocol):
 
 class _SubjectAssertionEvidence(Protocol):
     assertion_id: str
+    finding_id: str
     statement: str
     subject_ids: tuple[str, ...]
     supporting_chunk_ids: tuple[str, ...]
@@ -99,9 +104,25 @@ class _SubjectReviewEvidence(Protocol):
     action: ReviewAction
 
 
+class _SubjectFindingEvidence(Protocol):
+    finding_id: str
+    task_id: str
+    specialist_type: SpecialistType
+    answer: str
+    supporting_chunk_ids: tuple[str, ...]
+    contradictory_chunk_ids: tuple[str, ...]
+    assumptions: tuple[str, ...]
+    uncertainties: tuple[str, ...]
+    missing_evidence: tuple[str, ...]
+    completion_status: FindingCompletionStatus
+    confidence: float
+    recorded_at: datetime
+
+
 class SubjectReportAuthorityEvidence(Protocol):
     checkpoint: _WorkflowCheckpointEvidence
     query: _ResearchQueryEvidence
+    finding: _SubjectFindingEvidence
     report: _SubjectReportEvidence
     review: _SubjectReviewEvidence | None
 
@@ -156,6 +177,31 @@ class SubjectAlertProjection(BaseModel):
     event_time: datetime
     change_summary: str = Field(min_length=1, max_length=512)
     affected_report_ids: tuple[str, ...] = Field(max_length=64)
+
+
+class SubjectSpecialistProjection(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    schema_version: str = Field(default="1.0.0", pattern=r"^1\.0\.0$")
+    context: ArtifactCommandContext
+    subject_id: str = Field(pattern=_SUBJECT_PATTERN)
+    workflow_id: UUID
+    workflow_step: WorkflowStep
+    finding_id: str = Field(pattern=_FINDING_PATTERN)
+    specialist_type: SpecialistType
+    answer: str = Field(min_length=1, max_length=4_000)
+    completion_status: FindingCompletionStatus
+    confidence: float = Field(ge=0.0, le=1.0)
+    supporting_chunk_ids: tuple[str, ...] = Field(max_length=32)
+    contradictory_chunk_ids: tuple[str, ...] = Field(max_length=32)
+    assumptions: tuple[str, ...]
+    uncertainties: tuple[str, ...]
+    missing_evidence: tuple[str, ...]
+    report_id: str = Field(pattern=_REPORT_PATTERN)
+    report_version: int = Field(ge=1, le=10_000)
+    report_outcome: ReportPublicationOutcome
+    review_action: ReviewAction | None = None
+    recorded_at: datetime
 
 
 class SubjectClaimProjection(BaseModel):
@@ -396,6 +442,85 @@ class _SubjectAssertionAuthority:
     contradiction_citation_ids: tuple[str, ...]
     review_action: ReviewAction | None
     recorded_at: datetime
+
+
+def build_subject_specialist_projection(
+    *,
+    context: ArtifactCommandContext,
+    subject_id: str,
+    reports: Iterable[SubjectReportAuthorityEvidence],
+    specialist_type: SpecialistType,
+) -> tuple[SubjectSpecialistProjection, ...]:
+    """Project one specialist plane from its exact durable finding/report graph."""
+
+    if specialist_type not in {
+        SpecialistType.TOKENOMICS,
+        SpecialistType.SECURITY,
+        SpecialistType.TREASURY,
+    }:
+        raise ValueError("specialist type is not a dossier analysis authority")
+    command = ArtifactCommandContext.model_validate(context)
+    records: list[SubjectSpecialistProjection] = []
+    seen: set[tuple[UUID, str]] = set()
+    for authority in reports:
+        query = authority.query
+        if subject_id not in query.subject_ids:
+            continue
+        finding = authority.finding
+        if finding.specialist_type is not specialist_type:
+            continue
+        checkpoint = authority.checkpoint
+        report = authority.report
+        if (
+            query.context.tenant_id != command.tenant_id
+            or query.context.workspace_id != command.workspace_id
+            or report.context.tenant_id != command.tenant_id
+            or report.context.workspace_id != command.workspace_id
+        ):
+            raise ValueError("subject specialist analysis has mismatched workspace context")
+        if checkpoint.finding_task_id != finding.task_id:
+            raise ValueError("subject specialist finding task does not match workflow checkpoint")
+        if checkpoint.report_id != report.report_id:
+            raise ValueError("subject specialist report does not match workflow checkpoint")
+        if any(assertion.finding_id != finding.finding_id for assertion in report.assertions):
+            raise ValueError("subject specialist report does not match finding authority")
+        review = authority.review
+        if review is not None and (
+            review.context.tenant_id != command.tenant_id
+            or review.context.workspace_id != command.workspace_id
+            or review.report_id != report.report_id
+        ):
+            raise ValueError("subject specialist review does not match report authority")
+        identity = (checkpoint.workflow_id, finding.finding_id)
+        if identity in seen:
+            raise ValueError("subject specialist analysis identity is duplicated")
+        seen.add(identity)
+        records.append(
+            SubjectSpecialistProjection(
+                context=command,
+                subject_id=subject_id,
+                workflow_id=checkpoint.workflow_id,
+                workflow_step=checkpoint.step,
+                finding_id=finding.finding_id,
+                specialist_type=finding.specialist_type,
+                answer=finding.answer,
+                completion_status=finding.completion_status,
+                confidence=finding.confidence,
+                supporting_chunk_ids=finding.supporting_chunk_ids,
+                contradictory_chunk_ids=finding.contradictory_chunk_ids,
+                assumptions=finding.assumptions,
+                uncertainties=finding.uncertainties,
+                missing_evidence=finding.missing_evidence,
+                report_id=report.report_id,
+                report_version=report.version,
+                report_outcome=report.outcome,
+                review_action=review.action if review is not None else None,
+                recorded_at=finding.recorded_at,
+            )
+        )
+        if len(records) == _MAX_RECORDS:
+            break
+    return tuple(records)
 
 
 def build_subject_claim_projection(
@@ -835,6 +960,7 @@ __all__ = [
     "SubjectMarketProjection",
     "SubjectReportAuthorityEvidence",
     "SubjectResearchProjection",
+    "SubjectSpecialistProjection",
     "build_subject_alert_projection",
     "build_subject_chain_projection",
     "build_subject_claim_projection",
@@ -843,4 +969,5 @@ __all__ = [
     "build_subject_governance_projection",
     "build_subject_market_projection",
     "build_subject_research_projection",
+    "build_subject_specialist_projection",
 ]

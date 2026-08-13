@@ -18,11 +18,7 @@ struct SubjectDossierCategoryPresentation: Equatable {
     let systemImage: String
     let accessibilityIdentifier: String
 
-    static let cards: [Self] = [
-        card("Tokenomics", "chart.pie", "tokenomics"),
-        card("Security", "lock.shield", "security"),
-        card("Treasury", "building.columns", "treasury"),
-    ]
+    static let cards: [Self] = []
 
     private static func card(_ title: String, _ systemImage: String, _ identifier: String) -> Self {
         Self(
@@ -42,6 +38,9 @@ enum SubjectDynamicAuthorityPresentation: String, CaseIterable, Equatable {
     case chain
     case governance
     case development
+    case tokenomics
+    case security
+    case treasury
     case claims
     case contradictions
 
@@ -52,6 +51,9 @@ enum SubjectDynamicAuthorityPresentation: String, CaseIterable, Equatable {
         chain: SubjectChainEvidence,
         governance: SubjectGovernanceEvidence,
         development: SubjectDevelopmentEvidence,
+        tokenomics: SubjectSpecialistEvidence,
+        security: SubjectSpecialistEvidence,
+        treasury: SubjectSpecialistEvidence,
         claims: SubjectClaimEvidence,
         contradictions: SubjectContradictionEvidence
     ) -> [Self] {
@@ -62,6 +64,9 @@ enum SubjectDynamicAuthorityPresentation: String, CaseIterable, Equatable {
             (.chain, chain.hasAvailableRecords),
             (.governance, governance.hasAvailableRecords),
             (.development, development.hasAvailableRecords),
+            (.tokenomics, tokenomics.hasAvailableRecords),
+            (.security, security.hasAvailableRecords),
+            (.treasury, treasury.hasAvailableRecords),
             (.claims, claims.hasAvailableRecords),
             (.contradictions, contradictions.hasAvailableRecords),
         ]
@@ -105,6 +110,13 @@ private extension SubjectGovernanceEvidence {
 }
 
 private extension SubjectDevelopmentEvidence {
+    var hasAvailableRecords: Bool {
+        guard case let .available(records) = self else { return false }
+        return !records.isEmpty
+    }
+}
+
+private extension SubjectSpecialistEvidence {
     var hasAvailableRecords: Bool {
         guard case let .available(records) = self else { return false }
         return !records.isEmpty
@@ -335,6 +347,38 @@ enum SubjectDevelopmentPresentation {
             "Exact repository events with preserved provider, cursor, and source identity."
         case .unavailable:
             "Subject-linked development authority could not be loaded."
+        }
+    }
+}
+
+enum SubjectSpecialistPresentation {
+    static func value(
+        for evidence: SubjectSpecialistEvidence,
+        type: SubjectSpecialistType
+    ) -> String {
+        switch evidence {
+        case .empty:
+            "No linked \(type.rawValue) analysis"
+        case let .available(records):
+            records.count == 1
+                ? "1 \(type.rawValue) analysis"
+                : "\(records.count) \(type.rawValue) analyses"
+        case .unavailable:
+            "Unavailable"
+        }
+    }
+
+    static func detail(
+        for evidence: SubjectSpecialistEvidence,
+        type: SubjectSpecialistType
+    ) -> String {
+        switch evidence {
+        case .empty:
+            "No durable \(type.rawValue) finding and report graph names this subject."
+        case .available:
+            "Evidence-backed specialist findings with exact report and review authority."
+        case .unavailable:
+            "Subject-linked \(type.rawValue) authority could not be loaded."
         }
     }
 }

@@ -166,6 +166,9 @@ struct SubjectRegistryView: View {
                                 chain: snapshot.chain,
                                 governance: snapshot.governance,
                                 development: snapshot.development,
+                                tokenomics: snapshot.tokenomics,
+                                security: snapshot.security,
+                                treasury: snapshot.treasury,
                                 claims: snapshot.claims,
                                 contradictions: snapshot.contradictions
                             ),
@@ -356,6 +359,12 @@ struct SubjectRegistryView: View {
             governanceCard(snapshot.governance)
         case .development:
             developmentCard(snapshot.development)
+        case .tokenomics:
+            specialistCard(snapshot.tokenomics, type: .tokenomics, systemImage: "chart.pie")
+        case .security:
+            specialistCard(snapshot.security, type: .security, systemImage: "lock.shield")
+        case .treasury:
+            specialistCard(snapshot.treasury, type: .treasury, systemImage: "building.columns")
         case .claims:
             claimsCard(snapshot.claims)
         case .contradictions:
@@ -640,6 +649,56 @@ struct SubjectRegistryView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("subjects.category.development")
+    }
+
+    private func specialistCard(
+        _ evidence: SubjectSpecialistEvidence,
+        type: SubjectSpecialistType,
+        systemImage: String
+    ) -> some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 7) {
+                Label(type.displayName, systemImage: systemImage)
+                    .font(.headline)
+                Text(SubjectSpecialistPresentation.value(for: evidence, type: type))
+                    .font(.title3.weight(.semibold))
+                Text(SubjectSpecialistPresentation.detail(for: evidence, type: type))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                if case let .available(records) = evidence {
+                    ForEach(records) { record in
+                        Divider()
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(record.answer)
+                                .font(.body.weight(.medium))
+                            Text(
+                                "\(record.completionStatus.rawValue.replacingOccurrences(of: "_", with: " ").capitalized) · \(record.confidence.formatted(.percent.precision(.fractionLength(0)))) confidence"
+                            )
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            Text(
+                                "\(record.supportingChunkIDs.count) supporting · \(record.contradictoryChunkIDs.count) contradictory · \(record.missingEvidence.count) missing"
+                            )
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            if let reviewAction = record.reviewAction {
+                                Text("Review: \(reviewAction.displayName)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Text("\(record.findingID) · \(record.reportID) · v\(record.reportVersion)")
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                                .textSelection(.enabled)
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("subjects.category.\(type.rawValue)")
     }
 
     private func claimsCard(_ evidence: SubjectClaimEvidence) -> some View {

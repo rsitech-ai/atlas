@@ -185,6 +185,63 @@ struct SubjectRegistryDecodingTests {
             )
         }
     }
+
+    @Test
+    func decodesStrictSubjectSpecialistAnalysisProjection() throws {
+        let records = try SubjectRecord.decoder.decode(
+            [SubjectSpecialistAnalysisRecord].self,
+            from: subjectSpecialistAnalysisFixtureData()
+        )
+        let record = try #require(records.first)
+
+        #expect(record.specialistType == .tokenomics)
+        #expect(record.completionStatus == .partiallySupported)
+        #expect(record.missingEvidence == ["Current holder distribution."])
+        #expect(record.reviewAction == .approveWithQualification)
+
+        let mismatched = String(decoding: subjectSpecialistAnalysisFixtureData(), as: UTF8.self)
+            .replacingOccurrences(of: "\"specialist_type\":\"tokenomics\"", with: "\"specialist_type\":\"development\"")
+        #expect(throws: DecodingError.self) {
+            try SubjectRecord.decoder.decode(
+                [SubjectSpecialistAnalysisRecord].self,
+                from: Data(mismatched.utf8)
+            )
+        }
+    }
+}
+
+func subjectSpecialistAnalysisFixtureData() -> Data {
+    Data(
+        """
+        [{
+          "schema_version":"1.0.0",
+          "context":{
+            "tenant_id":"11111111-1111-4111-8111-111111111111",
+            "workspace_id":"22222222-2222-4222-8222-222222222222",
+            "actor_id":"33333333-3333-4333-8333-333333333333",
+            "trace_id":"44444444-4444-4444-8444-444444444444"
+          },
+          "subject_id":"subject:55555555555545558555555555555555",
+          "workflow_id":"77777777-7777-4777-8777-777777777777",
+          "workflow_step":"completed",
+          "finding_id":"finding:8888888888888888888888888888888888888888888888888888888888888888",
+          "specialist_type":"tokenomics",
+          "answer":"Supply is capped, subject to the documented vesting schedule.",
+          "completion_status":"partially_supported",
+          "confidence":0.72,
+          "supporting_chunk_ids":["chunk:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"],
+          "contradictory_chunk_ids":[],
+          "assumptions":["Published schedule remains operative."],
+          "uncertainties":["Two allocations need chain reconciliation."],
+          "missing_evidence":["Current holder distribution."],
+          "report_id":"report:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "report_version":3,
+          "report_outcome":"await_analyst_review",
+          "review_action":"approve_with_qualification",
+          "recorded_at":"2026-08-03T18:00:00Z"
+        }]
+        """.utf8
+    )
 }
 
 func subjectFixtureData() throws -> Data {
