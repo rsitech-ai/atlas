@@ -164,6 +164,11 @@ struct SubjectRegistryView: View {
                                 research: snapshot.research,
                                 market: snapshot.market,
                                 chain: snapshot.chain,
+                                governance: snapshot.governance,
+                                development: snapshot.development,
+                                tokenomics: snapshot.tokenomics,
+                                security: snapshot.security,
+                                treasury: snapshot.treasury,
                                 claims: snapshot.claims,
                                 contradictions: snapshot.contradictions
                             ),
@@ -350,6 +355,16 @@ struct SubjectRegistryView: View {
             marketCard(snapshot.market)
         case .chain:
             chainCard(snapshot.chain)
+        case .governance:
+            governanceCard(snapshot.governance)
+        case .development:
+            developmentCard(snapshot.development)
+        case .tokenomics:
+            specialistCard(snapshot.tokenomics, type: .tokenomics, systemImage: "chart.pie")
+        case .security:
+            specialistCard(snapshot.security, type: .security, systemImage: "lock.shield")
+        case .treasury:
+            specialistCard(snapshot.treasury, type: .treasury, systemImage: "building.columns")
         case .claims:
             claimsCard(snapshot.claims)
         case .contradictions:
@@ -545,6 +560,145 @@ struct SubjectRegistryView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("subjects.category.chain")
+    }
+
+    private func governanceCard(_ evidence: SubjectGovernanceEvidence) -> some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 7) {
+                Label("Governance", systemImage: "person.3.sequence")
+                    .font(.headline)
+                Text(SubjectGovernancePresentation.value(for: evidence))
+                    .font(.title3.weight(.semibold))
+                Text(SubjectGovernancePresentation.detail(for: evidence))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                if case let .available(records) = evidence {
+                    ForEach(records) { record in
+                        Divider()
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("\(record.proposalID) · \(record.status.displayName)")
+                                .font(.body.weight(.medium))
+                            Text(
+                                "\(record.quorumReached ? "Quorum reached" : "Quorum not reached") · \(Double(record.participationBPS) / 100, format: .number.precision(.fractionLength(2)))% participation"
+                            )
+                            .font(.callout.monospacedDigit())
+                            Text(
+                                "\(record.quality.displayName) · \(record.providerQuality.displayName) · \(record.eventTime.formatted(date: .abbreviated, time: .shortened))"
+                            )
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            if let executionID = record.onChainExecutionID {
+                                Text("Execution \(executionID)")
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                                    .textSelection(.enabled)
+                            }
+                            Text(record.sourceSubjectID)
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("subjects.category.governance")
+    }
+
+    private func developmentCard(_ evidence: SubjectDevelopmentEvidence) -> some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 7) {
+                Label("Development", systemImage: "hammer")
+                    .font(.headline)
+                Text(SubjectDevelopmentPresentation.value(for: evidence))
+                    .font(.title3.weight(.semibold))
+                Text(SubjectDevelopmentPresentation.detail(for: evidence))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                if case let .available(records) = evidence {
+                    ForEach(records) { record in
+                        Divider()
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("\(record.repository) · \(record.eventType.displayName)")
+                                .font(.body.weight(.medium))
+                            Text(record.ref)
+                                .font(.callout.monospaced())
+                            Text(
+                                "\(record.isBot ? "Bot-authored" : "Human-authored") · \(record.quality.displayName) · \(record.providerQuality.displayName)"
+                            )
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            Text(
+                                "\(record.eventTime.formatted(date: .abbreviated, time: .shortened)) · rate limit \(record.rateLimitRemaining)"
+                            )
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            Text("\(record.sourceSubjectID) · \(record.cursor)")
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                                .textSelection(.enabled)
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("subjects.category.development")
+    }
+
+    private func specialistCard(
+        _ evidence: SubjectSpecialistEvidence,
+        type: SubjectSpecialistType,
+        systemImage: String
+    ) -> some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 7) {
+                Label(type.displayName, systemImage: systemImage)
+                    .font(.headline)
+                Text(SubjectSpecialistPresentation.value(for: evidence, type: type))
+                    .font(.title3.weight(.semibold))
+                Text(SubjectSpecialistPresentation.detail(for: evidence, type: type))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                if case let .available(records) = evidence {
+                    ForEach(records) { record in
+                        Divider()
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(record.answer)
+                                .font(.body.weight(.medium))
+                            Text(
+                                "\(record.completionStatus.rawValue.replacingOccurrences(of: "_", with: " ").capitalized) · \(record.confidence.formatted(.percent.precision(.fractionLength(0)))) confidence"
+                            )
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            Text(
+                                "\(record.supportingChunkIDs.count) supporting · \(record.contradictoryChunkIDs.count) contradictory · \(record.missingEvidence.count) missing"
+                            )
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            if let reviewAction = record.reviewAction {
+                                Text("Review: \(reviewAction.displayName)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Text("\(record.findingID) · \(record.reportID) · v\(record.reportVersion)")
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                                .textSelection(.enabled)
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("subjects.category.\(type.rawValue)")
     }
 
     private func claimsCard(_ evidence: SubjectClaimEvidence) -> some View {

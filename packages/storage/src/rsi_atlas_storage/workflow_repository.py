@@ -309,7 +309,8 @@ class WorkflowRepository:
             rows = connection.execute(
                 """
                 SELECT attempts.workflow_id, attempts.checkpoint,
-                       attempts.query_payload, attempts.report_payload,
+                       attempts.query_payload, attempts.finding_payload,
+                       attempts.report_payload,
                        reviews.payload, attempts.updated_at
                 FROM atlas_research.research_workflow_attempts AS attempts
                 LEFT JOIN atlas_research.review_decisions AS reviews
@@ -335,9 +336,10 @@ class WorkflowRepository:
                 "workflow_id": row[0],
                 "checkpoint": dict(row[1]),
                 "query_payload": dict(row[2]),
-                "report_payload": dict(row[3]),
-                "review_payload": dict(row[4]) if row[4] is not None else None,
-                "updated_at": row[5],
+                "finding_payload": dict(row[3]),
+                "report_payload": dict(row[4]),
+                "review_payload": dict(row[5]) if row[5] is not None else None,
+                "updated_at": row[6],
             }
             for row in rows
         ]
