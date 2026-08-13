@@ -101,8 +101,8 @@ wait_for_engine() {
     fi
     return
   fi
-  local attempt
-  for attempt in {1..50}; do
+  local deadline=$((SECONDS + ENGINE_START_TIMEOUT_SECONDS))
+  while ((SECONDS < deadline)); do
     if curl --fail --silent "$ENGINE_STATUS_URL" >/dev/null 2>&1; then
       return
     fi

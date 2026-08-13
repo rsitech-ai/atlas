@@ -2,6 +2,10 @@
 set -euo pipefail
 umask 077
 
+# The project runtime is socket-only and fixed to port 5432. Prevent ambient
+# libpq settings from redirecting either the server or secure bootstrap.
+unset PGSERVICE PGSERVICEFILE PGHOSTADDR PGPORT
+
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 SCRIPT_PATH="$ROOT_DIR/infra/local/postgres.sh"
 SECURE_PATH_HELPER="$ROOT_DIR/infra/local/secure_path.py"
