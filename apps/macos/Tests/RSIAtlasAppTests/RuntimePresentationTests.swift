@@ -18,7 +18,8 @@ struct RuntimePresentationTests {
 
     @Test
     func qaPresentationOverridesAreExactAndOptIn() {
-        #expect(QAPresentationOptions.parse(arguments: ["RSIAtlas"]) == QAPresentationOptions(
+        let ordinary = QAPresentationOptions.parse(arguments: ["RSIAtlas"])
+        #expect(ordinary == QAPresentationOptions(
             forceLight: false,
             increaseContrast: false,
             useLargeText: false,
@@ -28,7 +29,7 @@ struct RuntimePresentationTests {
             useExternalEngine: false,
             openProtocolsAssets: false
         ))
-        #expect(QAPresentationOptions.parse(arguments: [
+        let forced = QAPresentationOptions.parse(arguments: [
             "RSIAtlas",
             "--qa-light",
             "--qa-increase-contrast",
@@ -38,7 +39,8 @@ struct RuntimePresentationTests {
             "--qa-exit-after-launch",
             "--qa-external-engine",
             "--qa-protocols-assets",
-        ]) == QAPresentationOptions(
+        ])
+        #expect(forced == QAPresentationOptions(
             forceLight: true,
             increaseContrast: true,
             useLargeText: true,
@@ -48,6 +50,8 @@ struct RuntimePresentationTests {
             useExternalEngine: true,
             openProtocolsAssets: true
         ))
+        #expect(ordinary.initialDestination(overriding: .research) == .research)
+        #expect(forced.initialDestination(overriding: .commandCenter) == .protocolsAssets)
     }
 
     @Test

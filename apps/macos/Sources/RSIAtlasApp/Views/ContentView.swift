@@ -16,9 +16,9 @@ struct ContentView: View {
 
     init() {
         _selection = State(
-            initialValue: QAPresentationOptions.current.openProtocolsAssets
-                ? .protocolsAssets
-                : .commandCenter
+            initialValue: QAPresentationOptions.current.initialDestination(
+                overriding: .commandCenter
+            )
         )
         let identity = LocalWorkspaceIdentity.loadOrCreate()
         store = CommandCenterStore(loader: EngineClient())
@@ -89,6 +89,9 @@ struct ContentView: View {
             }
         }
         .navigationTitle(selection?.title ?? "RSI Atlas")
+        .onAppear {
+            selection = QAPresentationOptions.current.initialDestination(overriding: selection)
+        }
         .onReceive(NotificationCenter.default.publisher(for: .rsiAtlasEngineReady)) { _ in
             Task {
                 async let statusReload: Void = store.reload()

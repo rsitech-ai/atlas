@@ -9,12 +9,14 @@ from rsi_atlas_contracts import (
     AlertLifecycle,
     ArtifactCommandContext,
     CitationRole,
+    FindingCompletionStatus,
     MaterialityOutcome,
     QueryFamily,
     ReportPublicationOutcome,
     ResearchQuery,
     ResolutionDecision,
     ReviewAction,
+    SpecialistType,
     SubjectAlertBinding,
     SubjectDocumentBinding,
     SubjectDocumentRole,
@@ -406,6 +408,7 @@ def test_subject_dossier_lists_only_exact_research_and_alert_authority() -> None
             workflow_id=workflow_id,
             step=WorkflowStep.AWAITING_HUMAN,
             report_id=report_id,
+            finding_task_id="task:" + ("7" * 64),
         ),
         query=query,
         report=SimpleNamespace(
@@ -417,6 +420,7 @@ def test_subject_dossier_lists_only_exact_research_and_alert_authority() -> None
             assertions=(
                 SimpleNamespace(
                     assertion_id=assertion_id,
+                    finding_id="finding:" + ("8" * 64),
                     statement="Protocol fees increased after the upgrade.",
                     subject_ids=(subject.subject_id,),
                     supporting_chunk_ids=(support_chunk_id,),
@@ -439,6 +443,20 @@ def test_subject_dossier_lists_only_exact_research_and_alert_authority() -> None
                     role=CitationRole.CONTRADICTION,
                 ),
             ),
+        ),
+        finding=SimpleNamespace(
+            finding_id="finding:" + ("8" * 64),
+            task_id="task:" + ("7" * 64),
+            specialist_type=SpecialistType.TOKENOMICS,
+            answer="Supply is capped, subject to the documented vesting schedule.",
+            supporting_chunk_ids=(support_chunk_id,),
+            contradictory_chunk_ids=(contradictory_chunk_id,),
+            assumptions=(),
+            uncertainties=("Holder concentration needs current chain evidence.",),
+            missing_evidence=("Current holder distribution.",),
+            completion_status=FindingCompletionStatus.PARTIALLY_SUPPORTED,
+            confidence=0.72,
+            recorded_at=NOW,
         ),
         review=SimpleNamespace(
             context=_context(),
@@ -533,6 +551,18 @@ def test_subject_dossier_lists_only_exact_research_and_alert_authority() -> None
         f"/v1/workspaces/{WORKSPACE_ID}/subjects/{subject.subject_id}/contradictions",
         headers=_headers(),
     )
+    tokenomics = client.get(
+        f"/v1/workspaces/{WORKSPACE_ID}/subjects/{subject.subject_id}/tokenomics",
+        headers=_headers(),
+    )
+    security = client.get(
+        f"/v1/workspaces/{WORKSPACE_ID}/subjects/{subject.subject_id}/security",
+        headers=_headers(),
+    )
+    treasury = client.get(
+        f"/v1/workspaces/{WORKSPACE_ID}/subjects/{subject.subject_id}/treasury",
+        headers=_headers(),
+    )
 
     assert research.status_code == 200
     assert research.json()[0]["workflow_id"] == str(workflow_id)
@@ -552,6 +582,14 @@ def test_subject_dossier_lists_only_exact_research_and_alert_authority() -> None
     assert contradictions.status_code == 200
     assert contradictions.json()[0]["assertion_id"] == assertion_id
     assert contradictions.json()[0]["contradictory_chunk_ids"] == [contradictory_chunk_id]
+    assert tokenomics.status_code == 200
+    assert tokenomics.json()[0]["specialist_type"] == "tokenomics"
+    assert tokenomics.json()[0]["missing_evidence"] == ["Current holder distribution."]
+    assert tokenomics.json()[0]["review_action"] == "approve_with_qualification"
+    assert security.status_code == 200
+    assert security.json() == []
+    assert treasury.status_code == 200
+    assert treasury.json() == []
 
 
 def test_subject_dossier_registers_and_lists_exact_market_observation() -> None:
@@ -621,6 +659,63 @@ def test_subject_dossier_registers_and_lists_exact_market_observation() -> None:
     assert listed_chain.json()[0]["network"] == "regtest"
     assert listed_chain.json()[0]["height"] == 100
 
+    governance_import = import_fixture(
+        context=_context(),
+        fixture_name="governance_proposal.json",
+        now=NOW,
+    )
+    development_import = import_fixture(
+        context=_context(),
+        fixture_name="github_release.json",
+        now=NOW,
+    )
+    assert governance_import.observation is not None
+    assert development_import.observation is not None
+    governance_observation = governance_import.observation
+    development_observation = development_import.observation
+    service.observations[governance_observation.header.observation_id] = governance_observation
+    service.observations[development_observation.header.observation_id] = development_observation
+    created_governance = client.post(
+        f"/v1/workspaces/{WORKSPACE_ID}/subjects/{subject.subject_id}/observations",
+        headers=_headers(),
+        json={
+            "authority": "governance",
+            "observation_id": governance_observation.header.observation_id,
+            "source_subject_id": "protocol:uniswap",
+            "resolution_confidence": 1.0,
+            "evidence_refs": [governance_observation.header.observation_id],
+            "recorded_at": NOW.isoformat().replace("+00:00", "Z"),
+        },
+    )
+    created_development = client.post(
+        f"/v1/workspaces/{WORKSPACE_ID}/subjects/{subject.subject_id}/observations",
+        headers=_headers(),
+        json={
+            "authority": "development",
+            "observation_id": development_observation.header.observation_id,
+            "source_subject_id": "repo:rsi/atlas",
+            "resolution_confidence": 1.0,
+            "evidence_refs": [development_observation.header.observation_id],
+            "recorded_at": NOW.isoformat().replace("+00:00", "Z"),
+        },
+    )
+    listed_governance = client.get(
+        f"/v1/workspaces/{WORKSPACE_ID}/subjects/{subject.subject_id}/governance",
+        headers=_headers(),
+    )
+    listed_development = client.get(
+        f"/v1/workspaces/{WORKSPACE_ID}/subjects/{subject.subject_id}/development",
+        headers=_headers(),
+    )
+    assert created_governance.status_code == 201
+    assert listed_governance.status_code == 200
+    assert listed_governance.json()[0]["proposal_id"] == "prop-42"
+    assert listed_governance.json()[0]["status"] == "executed"
+    assert created_development.status_code == 201
+    assert listed_development.status_code == 200
+    assert listed_development.json()[0]["repository"] == "rsi/atlas"
+    assert listed_development.json()[0]["event_type"] == "release"
+
     mismatch = client.post(
         f"/v1/workspaces/{WORKSPACE_ID}/subjects/{subject.subject_id}/observations",
         headers=_headers(),
@@ -673,6 +768,22 @@ def test_subject_dossier_authority_requires_registered_subject_and_sanitizes_fai
         f"/v1/workspaces/{WORKSPACE_ID}/subjects/{subject.subject_id}/contradictions",
         headers=_headers(),
     )
+    missing_tokenomics = client.get(
+        f"/v1/workspaces/{WORKSPACE_ID}/subjects/subject:{'f' * 32}/tokenomics",
+        headers=_headers(),
+    )
+    failed_tokenomics = client.get(
+        f"/v1/workspaces/{WORKSPACE_ID}/subjects/{subject.subject_id}/tokenomics",
+        headers=_headers(),
+    )
+    failed_security = client.get(
+        f"/v1/workspaces/{WORKSPACE_ID}/subjects/{subject.subject_id}/security",
+        headers=_headers(),
+    )
+    failed_treasury = client.get(
+        f"/v1/workspaces/{WORKSPACE_ID}/subjects/{subject.subject_id}/treasury",
+        headers=_headers(),
+    )
 
     assert missing.status_code == 404
     assert missing.json() == {"detail": "Subject was not found."}
@@ -687,6 +798,53 @@ def test_subject_dossier_authority_requires_registered_subject_and_sanitizes_fai
     assert failed_contradictions.status_code == 503
     assert failed_contradictions.json() == {
         "detail": "Subject contradiction authority is temporarily unavailable."
+    }
+    assert missing_tokenomics.status_code == 404
+    assert missing_tokenomics.json() == {"detail": "Subject was not found."}
+    assert failed_tokenomics.status_code == 503
+    assert failed_tokenomics.json() == {
+        "detail": "Subject tokenomics authority is temporarily unavailable."
+    }
+    assert failed_security.status_code == 503
+    assert failed_security.json() == {
+        "detail": "Subject security authority is temporarily unavailable."
+    }
+    assert failed_treasury.status_code == 503
+    assert failed_treasury.json() == {
+        "detail": "Subject treasury authority is temporarily unavailable."
+    }
+
+    class FailingObservations(SubjectStub):
+        def list_bound_observations(self, **_kwargs: object) -> list[object]:
+            raise RuntimeError("private observation storage path")
+
+    observation_service = FailingObservations()
+    observation_service.subjects = [subject]
+    observation_client = TestClient(
+        create_app(subject_service=observation_service, require_ipc_auth=False)
+    )
+    missing_governance = observation_client.get(
+        f"/v1/workspaces/{WORKSPACE_ID}/subjects/subject:{'f' * 32}/governance",
+        headers=_headers(),
+    )
+    failed_governance = observation_client.get(
+        f"/v1/workspaces/{WORKSPACE_ID}/subjects/{subject.subject_id}/governance",
+        headers=_headers(),
+    )
+    failed_development = observation_client.get(
+        f"/v1/workspaces/{WORKSPACE_ID}/subjects/{subject.subject_id}/development",
+        headers=_headers(),
+    )
+
+    assert missing_governance.status_code == 404
+    assert missing_governance.json() == {"detail": "Subject was not found."}
+    assert failed_governance.status_code == 503
+    assert failed_governance.json() == {
+        "detail": "Subject governance authority is temporarily unavailable."
+    }
+    assert failed_development.status_code == 503
+    assert failed_development.json() == {
+        "detail": "Subject development authority is temporarily unavailable."
     }
 
 

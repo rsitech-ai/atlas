@@ -14,6 +14,7 @@ from rsi_atlas_contracts import (
     ArtifactCommandContext,
     CitationBinding,
     CitationRole,
+    FindingCompletionStatus,
     QueryFamily,
     ReportDraft,
     ReportSection,
@@ -21,9 +22,12 @@ from rsi_atlas_contracts import (
     ResearchQuery,
     ReviewAction,
     ReviewDecision,
+    SpecialistFinding,
+    SpecialistType,
     citation_binding_id,
     report_draft_id,
     research_assertion_id,
+    specialist_finding_id,
 )
 from rsi_atlas_research.workflow import (
     PostgresWorkflowStore,
@@ -60,8 +64,12 @@ def _context() -> ArtifactCommandContext:
     )
 
 
-def _report(context: ArtifactCommandContext, *, run_id: str) -> ReportDraft:
-    finding_id = "finding:" + ("a" * 64)
+def _report(
+    context: ArtifactCommandContext,
+    *,
+    run_id: str,
+    finding_id: str = "finding:" + ("a" * 64),
+) -> ReportDraft:
     chunk_id = "chunk:" + ("b" * 64)
     statement = "Protocol fees increased after the upgrade."
     assertion = ResearchAssertion(
@@ -115,6 +123,28 @@ def _report(context: ArtifactCommandContext, *, run_id: str) -> ReportDraft:
         assertions=(assertion,),
         citations=(citation,),
         version=1,
+        recorded_at=NOW,
+    )
+
+
+def _finding() -> SpecialistFinding:
+    task_id = "task:" + ("7" * 64)
+    answer = "Supply is capped, subject to the documented vesting schedule."
+    supporting_chunk_ids = ("chunk:" + ("b" * 64),)
+    status = FindingCompletionStatus.SUPPORTED
+    return SpecialistFinding(
+        finding_id=specialist_finding_id(
+            task_id=task_id,
+            answer=answer,
+            completion_status=status,
+            supporting_chunk_ids=supporting_chunk_ids,
+        ),
+        task_id=task_id,
+        specialist_type=SpecialistType.TOKENOMICS,
+        answer=answer,
+        supporting_chunk_ids=supporting_chunk_ids,
+        completion_status=status,
+        confidence=0.8,
         recorded_at=NOW,
     )
 
@@ -175,7 +205,8 @@ def test_workflow_repository_lists_bounded_subject_report_authority(
     query_id = uuid4()
     workflow_id = workflow_id_for_query(query_id=query_id)
     run_id = "retrievalrun:" + ("d" * 64)
-    report = _report(context, run_id=run_id)
+    finding = _finding()
+    report = _report(context, run_id=run_id, finding_id=finding.finding_id)
     query = ResearchQuery(
         context=context,
         query_id=query_id,
@@ -193,6 +224,7 @@ def test_workflow_repository_lists_bounded_subject_report_authority(
         query_id=query_id,
         step=WorkflowStep.DRAFTED,
         run_id=run_id,
+        finding_task_id=finding.task_id,
         report_id=report.report_id,
         updated_at=NOW,
     )
@@ -205,6 +237,7 @@ def test_workflow_repository_lists_bounded_subject_report_authority(
             checkpoint=checkpoint,
             title="Fees",
             query=query,
+            finding=finding,
             report=report,
         )
     )
@@ -282,6 +315,8 @@ def test_workflow_repository_lists_bounded_subject_report_authority(
     assert rows[0]["workflow_id"] == workflow_id
     assert rows[0]["checkpoint"]["report_id"] == report.report_id
     assert rows[0]["query_payload"]["subject_ids"] == [subject_id]
+    assert rows[0]["finding_payload"]["finding_id"] == finding.finding_id
+    assert rows[0]["finding_payload"]["specialist_type"] == "tokenomics"
     assert rows[0]["report_payload"]["report_id"] == report.report_id
     assert rows[0]["review_payload"]["decision_id"] == str(review.decision_id)
     assert rows[0]["review_payload"]["action"] == "approve_with_qualification"

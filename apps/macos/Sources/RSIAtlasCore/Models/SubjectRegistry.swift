@@ -468,6 +468,117 @@ public enum SubjectReviewAction: String, Codable, Sendable, Equatable {
     }
 }
 
+public enum SubjectSpecialistType: String, Codable, Sendable, Equatable {
+    case tokenomics
+    case security
+    case treasury
+
+    public var displayName: String { rawValue.capitalized }
+}
+
+public struct SubjectSpecialistAnalysisRecord: Codable, Sendable, Equatable, Identifiable {
+    public let schemaVersion: String
+    public let context: WorkspaceCommandContext
+    public let subjectID: String
+    public let workflowID: UUID
+    public let workflowStep: ResearchWorkflowStep
+    public let findingID: String
+    public let specialistType: SubjectSpecialistType
+    public let answer: String
+    public let completionStatus: ResearchFindingCompletionStatus
+    public let confidence: Double
+    public let supportingChunkIDs: [String]
+    public let contradictoryChunkIDs: [String]
+    public let assumptions: [String]
+    public let uncertainties: [String]
+    public let missingEvidence: [String]
+    public let reportID: String
+    public let reportVersion: Int
+    public let reportOutcome: SubjectReportOutcome
+    public let reviewAction: SubjectReviewAction?
+    public let recordedAt: Date
+
+    public var id: String { "\(workflowID.uuidString.lowercased()):\(findingID)" }
+
+    private enum CodingKeys: String, CodingKey, CaseIterable {
+        case schemaVersion = "schema_version"
+        case context
+        case subjectID = "subject_id"
+        case workflowID = "workflow_id"
+        case workflowStep = "workflow_step"
+        case findingID = "finding_id"
+        case specialistType = "specialist_type"
+        case answer
+        case completionStatus = "completion_status"
+        case confidence
+        case supportingChunkIDs = "supporting_chunk_ids"
+        case contradictoryChunkIDs = "contradictory_chunk_ids"
+        case assumptions, uncertainties
+        case missingEvidence = "missing_evidence"
+        case reportID = "report_id"
+        case reportVersion = "report_version"
+        case reportOutcome = "report_outcome"
+        case reviewAction = "review_action"
+        case recordedAt = "recorded_at"
+    }
+
+    public init(from decoder: Decoder) throws {
+        try decoder.rejectUnknownKeys(allowed: CodingKeys.self)
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try container.decode(String.self, forKey: .schemaVersion)
+        context = try container.decode(WorkspaceCommandContext.self, forKey: .context)
+        subjectID = try container.decode(String.self, forKey: .subjectID)
+        workflowID = try container.decode(UUID.self, forKey: .workflowID)
+        workflowStep = try container.decode(ResearchWorkflowStep.self, forKey: .workflowStep)
+        findingID = try container.decode(String.self, forKey: .findingID)
+        specialistType = try container.decode(SubjectSpecialistType.self, forKey: .specialistType)
+        answer = try container.decode(String.self, forKey: .answer)
+        completionStatus = try container.decode(
+            ResearchFindingCompletionStatus.self,
+            forKey: .completionStatus
+        )
+        confidence = try container.decode(Double.self, forKey: .confidence)
+        supportingChunkIDs = try container.decode([String].self, forKey: .supportingChunkIDs)
+        contradictoryChunkIDs = try container.decode([String].self, forKey: .contradictoryChunkIDs)
+        assumptions = try container.decode([String].self, forKey: .assumptions)
+        uncertainties = try container.decode([String].self, forKey: .uncertainties)
+        missingEvidence = try container.decode([String].self, forKey: .missingEvidence)
+        reportID = try container.decode(String.self, forKey: .reportID)
+        reportVersion = try container.decode(Int.self, forKey: .reportVersion)
+        reportOutcome = try container.decode(SubjectReportOutcome.self, forKey: .reportOutcome)
+        reviewAction = try container.decodeIfPresent(SubjectReviewAction.self, forKey: .reviewAction)
+        recordedAt = try decodeSubjectUTCDate(container, forKey: .recordedAt)
+        let explanationLists = [assumptions, uncertainties, missingEvidence]
+        guard schemaVersion == "1.0.0",
+              subjectMatches(subjectID, #"^subject:[0-9a-f]{32}$"#),
+              subjectMatches(findingID, #"^finding:[0-9a-f]{64}$"#),
+              subjectMatches(reportID, #"^report:[0-9a-f]{64}$"#),
+              subjectSafeText(answer, maximumLength: 4_000),
+              (0 ... 1).contains(confidence),
+              (1 ... 10_000).contains(reportVersion),
+              subjectEvidenceIDsAreValid(
+                  supportingChunkIDs,
+                  prefix: "chunk",
+                  minimum: completionStatus == .supported ? 1 : 0,
+                  maximum: 32
+              ),
+              subjectEvidenceIDsAreValid(
+                  contradictoryChunkIDs,
+                  prefix: "chunk",
+                  minimum: 0,
+                  maximum: 32
+              ),
+              explanationLists.allSatisfy({ values in
+                  values.count <= 64 && values.allSatisfy({ value in
+                      subjectSafeText(value, maximumLength: 1_000)
+                  })
+              })
+        else {
+            throw subjectContractError(decoder, "Subject specialist analysis violates its contract")
+        }
+    }
+}
+
 public struct SubjectClaimRecord: Codable, Sendable, Equatable, Identifiable {
     public let schemaVersion: String
     public let context: WorkspaceCommandContext
@@ -758,6 +869,8 @@ public enum SubjectObservationType: String, Codable, Sendable, Equatable {
     case evmBlock = "evm_block"
     case solanaSlot = "solana_slot"
     case marketTick = "market_tick"
+    case governanceProposal = "governance_proposal"
+    case githubRelease = "github_release"
 }
 
 public enum SubjectObservationSourceFamily: String, Codable, Sendable, Equatable {
@@ -765,6 +878,8 @@ public enum SubjectObservationSourceFamily: String, Codable, Sendable, Equatable
     case evm
     case solana
     case market
+    case governance
+    case github
 }
 
 public enum SubjectObservationQuality: String, Codable, Sendable, Equatable {
@@ -988,7 +1103,7 @@ public struct SubjectChainRecord: Codable, Sendable, Equatable, Identifiable {
         case .solanaSlot:
             subjectMatches(blockReference, #"^[1-9A-HJ-NP-Za-km-z]{32,88}$"#)
                 && subjectMatches(network, #"^[a-z][a-z0-9_-]{0,31}$"#)
-        case .marketTick:
+        case .marketTick, .governanceProposal, .githubRelease:
             false
         }
         guard schemaVersion == "1.0.0",
@@ -1004,6 +1119,195 @@ public struct SubjectChainRecord: Codable, Sendable, Equatable, Identifiable {
               availableTime >= eventTime
         else {
             throw subjectContractError(decoder, "Subject chain record violates its contract")
+        }
+    }
+}
+
+public enum SubjectGovernanceStatus: String, Codable, Sendable, Equatable {
+    case draft
+    case active
+    case passed
+    case failed
+    case executed
+    case cancelled
+    case vetoed
+
+    public var displayName: String { rawValue.capitalized }
+}
+
+public struct SubjectGovernanceRecord: Codable, Sendable, Equatable, Identifiable {
+    public let schemaVersion: String
+    public let context: WorkspaceCommandContext
+    public let subjectID: String
+    public let sourceSubjectID: String
+    public let observationID: String
+    public let observationType: SubjectObservationType
+    public let sourceFamily: SubjectObservationSourceFamily
+    public let quality: SubjectObservationQuality
+    public let providerQuality: SubjectProviderQuality
+    public let eventTime: Date
+    public let availableTime: Date
+    public let proposalID: String
+    public let onChainExecutionID: String?
+    public let offChainDiscussionID: String?
+    public let status: SubjectGovernanceStatus
+    public let quorumReached: Bool
+    public let participationBPS: Int
+
+    public var id: String { observationID }
+
+    private enum CodingKeys: String, CodingKey, CaseIterable {
+        case schemaVersion = "schema_version"
+        case context
+        case subjectID = "subject_id"
+        case sourceSubjectID = "source_subject_id"
+        case observationID = "observation_id"
+        case observationType = "observation_type"
+        case sourceFamily = "source_family"
+        case quality
+        case providerQuality = "provider_quality"
+        case eventTime = "event_time"
+        case availableTime = "available_time"
+        case proposalID = "proposal_id"
+        case onChainExecutionID = "on_chain_execution_id"
+        case offChainDiscussionID = "off_chain_discussion_id"
+        case status
+        case quorumReached = "quorum_reached"
+        case participationBPS = "participation_bps"
+    }
+
+    public init(from decoder: Decoder) throws {
+        try decoder.rejectUnknownKeys(allowed: CodingKeys.self)
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try container.decode(String.self, forKey: .schemaVersion)
+        context = try container.decode(WorkspaceCommandContext.self, forKey: .context)
+        subjectID = try container.decode(String.self, forKey: .subjectID)
+        sourceSubjectID = try container.decode(String.self, forKey: .sourceSubjectID)
+        observationID = try container.decode(String.self, forKey: .observationID)
+        observationType = try container.decode(SubjectObservationType.self, forKey: .observationType)
+        sourceFamily = try container.decode(SubjectObservationSourceFamily.self, forKey: .sourceFamily)
+        quality = try container.decode(SubjectObservationQuality.self, forKey: .quality)
+        providerQuality = try container.decode(SubjectProviderQuality.self, forKey: .providerQuality)
+        eventTime = try decodeSubjectUTCDate(container, forKey: .eventTime)
+        availableTime = try decodeSubjectUTCDate(container, forKey: .availableTime)
+        proposalID = try container.decode(String.self, forKey: .proposalID)
+        onChainExecutionID = try container.decodeIfPresent(String.self, forKey: .onChainExecutionID)
+        offChainDiscussionID = try container.decodeIfPresent(
+            String.self,
+            forKey: .offChainDiscussionID
+        )
+        status = try container.decode(SubjectGovernanceStatus.self, forKey: .status)
+        quorumReached = try container.decode(Bool.self, forKey: .quorumReached)
+        participationBPS = try container.decode(Int.self, forKey: .participationBPS)
+        guard schemaVersion == "1.0.0",
+              subjectMatches(subjectID, #"^subject:[0-9a-f]{32}$"#),
+              subjectMatches(sourceSubjectID, #"^[a-z0-9][a-z0-9:_./-]{0,127}$"#),
+              subjectMatches(observationID, #"^observation:[0-9a-f]{64}$"#),
+              observationType == .governanceProposal,
+              sourceFamily == .governance,
+              subjectSafeText(proposalID, maximumLength: 128),
+              onChainExecutionID.map({ subjectSafeText($0, maximumLength: 128) }) ?? true,
+              offChainDiscussionID.map({ subjectSafeText($0, maximumLength: 128) }) ?? true,
+              status != .executed || onChainExecutionID != nil,
+              (0 ... 10_000).contains(participationBPS),
+              availableTime >= eventTime
+        else {
+            throw subjectContractError(decoder, "Subject governance record violates its contract")
+        }
+    }
+}
+
+public enum SubjectDevelopmentEventType: String, Codable, Sendable, Equatable {
+    case commit
+    case tag
+    case release
+    case pullRequest = "pull_request"
+    case issue
+    case advisory
+    case workflow
+
+    public var displayName: String {
+        rawValue.replacingOccurrences(of: "_", with: " ").capitalized
+    }
+}
+
+public struct SubjectDevelopmentRecord: Codable, Sendable, Equatable, Identifiable {
+    public let schemaVersion: String
+    public let context: WorkspaceCommandContext
+    public let subjectID: String
+    public let sourceSubjectID: String
+    public let observationID: String
+    public let observationType: SubjectObservationType
+    public let sourceFamily: SubjectObservationSourceFamily
+    public let quality: SubjectObservationQuality
+    public let providerQuality: SubjectProviderQuality
+    public let eventTime: Date
+    public let availableTime: Date
+    public let repository: String
+    public let eventType: SubjectDevelopmentEventType
+    public let cursor: String
+    public let rateLimitRemaining: Int
+    public let rateLimitResetAt: Date
+    public let ref: String
+    public let isBot: Bool
+
+    public var id: String { observationID }
+
+    private enum CodingKeys: String, CodingKey, CaseIterable {
+        case schemaVersion = "schema_version"
+        case context
+        case subjectID = "subject_id"
+        case sourceSubjectID = "source_subject_id"
+        case observationID = "observation_id"
+        case observationType = "observation_type"
+        case sourceFamily = "source_family"
+        case quality
+        case providerQuality = "provider_quality"
+        case eventTime = "event_time"
+        case availableTime = "available_time"
+        case repository
+        case eventType = "event_type"
+        case cursor
+        case rateLimitRemaining = "rate_limit_remaining"
+        case rateLimitResetAt = "rate_limit_reset_at"
+        case ref
+        case isBot = "is_bot"
+    }
+
+    public init(from decoder: Decoder) throws {
+        try decoder.rejectUnknownKeys(allowed: CodingKeys.self)
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try container.decode(String.self, forKey: .schemaVersion)
+        context = try container.decode(WorkspaceCommandContext.self, forKey: .context)
+        subjectID = try container.decode(String.self, forKey: .subjectID)
+        sourceSubjectID = try container.decode(String.self, forKey: .sourceSubjectID)
+        observationID = try container.decode(String.self, forKey: .observationID)
+        observationType = try container.decode(SubjectObservationType.self, forKey: .observationType)
+        sourceFamily = try container.decode(SubjectObservationSourceFamily.self, forKey: .sourceFamily)
+        quality = try container.decode(SubjectObservationQuality.self, forKey: .quality)
+        providerQuality = try container.decode(SubjectProviderQuality.self, forKey: .providerQuality)
+        eventTime = try decodeSubjectUTCDate(container, forKey: .eventTime)
+        availableTime = try decodeSubjectUTCDate(container, forKey: .availableTime)
+        repository = try container.decode(String.self, forKey: .repository)
+        eventType = try container.decode(SubjectDevelopmentEventType.self, forKey: .eventType)
+        cursor = try container.decode(String.self, forKey: .cursor)
+        rateLimitRemaining = try container.decode(Int.self, forKey: .rateLimitRemaining)
+        rateLimitResetAt = try decodeSubjectUTCDate(container, forKey: .rateLimitResetAt)
+        ref = try container.decode(String.self, forKey: .ref)
+        isBot = try container.decode(Bool.self, forKey: .isBot)
+        guard schemaVersion == "1.0.0",
+              subjectMatches(subjectID, #"^subject:[0-9a-f]{32}$"#),
+              subjectMatches(sourceSubjectID, #"^[a-z0-9][a-z0-9:_./-]{0,127}$"#),
+              subjectMatches(observationID, #"^observation:[0-9a-f]{64}$"#),
+              observationType == .githubRelease,
+              sourceFamily == .github,
+              subjectMatches(repository, #"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"#),
+              subjectSafeText(cursor, maximumLength: 256),
+              subjectSafeText(ref, maximumLength: 256),
+              (0 ... 100_000).contains(rateLimitRemaining),
+              availableTime >= eventTime
+        else {
+            throw subjectContractError(decoder, "Subject development record violates its contract")
         }
     }
 }
