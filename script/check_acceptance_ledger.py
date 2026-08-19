@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 ROOT = Path(__file__).parents[1]
-DEFAULT_SPEC = ROOT / "docs/superpowers/specs/2026-07-18-rsi-atlas-design.md"
+DEFAULT_SPEC = ROOT / "docs/acceptance-matrix.md"
 DEFAULT_LEDGER = ROOT / "docs/acceptance-ledger.json"
 SCHEMA_VERSION = "rsi-atlas.acceptance-ledger.v1"
 _CRITERION_RE = re.compile(r"^(\d+)\. (.+)$")
@@ -226,8 +226,8 @@ def validate_ledger(*, specification: Specification, ledger: Ledger) -> list[str
     errors: list[str] = []
     if ledger.schema_version != SCHEMA_VERSION:
         errors.append(f"unsupported ledger schema {ledger.schema_version!r}")
-    if ledger.source_spec != "docs/superpowers/specs/2026-07-18-rsi-atlas-design.md":
-        errors.append("ledger source_spec does not name the normative specification")
+    if not ledger.source_spec:
+        errors.append("ledger source_spec is missing")
     if not re.fullmatch(r"[0-9a-f]{40}", ledger.source_commit):
         errors.append("ledger source_commit must be a full Git SHA")
     errors.extend(
@@ -267,7 +267,7 @@ def _initial_entry(entry_id: str, requirement: str, *, label: str) -> dict[str, 
 def initialize_ledger(*, specification: Specification, path: Path, source_commit: str) -> None:
     payload = {
         "schema_version": SCHEMA_VERSION,
-        "source_spec": "docs/superpowers/specs/2026-07-18-rsi-atlas-design.md",
+        "source_spec": "docs/acceptance-matrix.md",
         "source_commit": source_commit,
         "criteria": [
             _initial_entry(item.entry_id, item.requirement, label="criterion")

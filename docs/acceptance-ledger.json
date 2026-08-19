@@ -1,6 +1,6 @@
 {
   "schema_version": "rsi-atlas.acceptance-ledger.v1",
-  "source_spec": "docs/superpowers/specs/2026-07-18-rsi-atlas-design.md",
+  "source_spec": "docs/acceptance-matrix.md",
   "source_commit": "a5148a27702f0ffbd8fec036dc17075e1b340cee",
   "criteria": [
     {
@@ -62,35 +62,35 @@
       "next_action": "Add a durable governed production regression-run authority, exercise populated/stale/error states through literal keyboard and VoiceOver interaction across the appearance and size matrix, then repeat against the exact signed distribution artifact.",
       "owner_gate": null
     },
-  {
-    "id": "4",
+    {
+      "id": "4",
       "requirement": "Protocol/asset workspaces contain documents, tokenomics, security, governance, treasury, development, chain, market, claims, contradictions, alerts, and research.",
       "status": "not_proven",
-    "evidence_refs": [
-      "docs/acceptance-matrix.md",
-      "docs/verification/2026-08-03-protocols-assets-subject-authority.md"
-    ],
-    "automated_evidence": [
-      "Strict contracts, append-only PostgreSQL migrations, workspace API, and Swift tests cover immutable canonical subject identity, collision rejection, typed evidenced relationships, exact context binding, response bounds, cancellation, stale-state preservation, and directional presentation.",
-      "Presentation tests enumerate all twelve normative dossier categories and require every unconnected authority to remain explicitly unavailable.",
-      "Subject document tests freeze one exact active canonical document, chunk set, index, and publication per subject/document; reject inactive endpoints and conflicting rebinding; and distinguish active, empty, and unavailable native states.",
-      "Subject Research tests retain immutable canonical query scope, filter before bounds, reject absent canonical subjects at workflow start, and preserve the frozen query through PostgreSQL replay.",
-      "Subject Alert tests keep provider/source identity separate from canonical identity through an append-only binding and verify exact workspace endpoints, conflicts, bounded projections, strict Swift decoding, cancellation, and independent active, empty, and unavailable states.",
-      "Subject Market and Chain tests freeze canonical/source observation identity separately, enforce Market versus Bitcoin/EVM/Solana type compatibility, retain current quality/finality/reorg state, and cover strict decimal projections, conflicts, bounds, cancellation, restart-safe storage, and independent native states.",
-      "Subject Claims and Contradictions project the current subject-scoped workflow report graph without a duplicate fact store, retain exact report/assertion/evidence/review state, reject mismatched authority edges, classify only explicit contradictory chunk evidence, and preserve the same assertion across distinct workflow/report graphs.",
-      "Subject Governance and Development tests extend the immutable canonical/source observation binding only to governance proposals and GitHub releases, preserve exact proposal/execution and repository/event/cursor/rate-limit/ref/bot fields, reject category/type and workspace drift, and cover strict API, Swift decoding, cancellation, and independent native states.",
-      "Launcher regressions prove that the exact app binary remains owned when QA arguments are present and that authenticated UDS readiness waits beyond launchd's same-label restart throttle."
-    ],
-    "runtime_evidence": [
-      "A 2026-08-03 debug app run used authenticated owner-private UDS IPC to load Ethereum and Uniswap plus an evidenced operates_on relationship; the repeated compact dark-mode observation verified the inverse Ethereum label as Operated on by Uniswap.",
-      "A second isolated run admitted, canonicalized, chunked, indexed, published, and subject-bound one Uniswap PDF; authenticated API registration/list returned 201/200 and the compact app rendered one active document with its exact canonical identity.",
-      "A third authenticated UDS run registered Bitcoin spot market, API-bound one fixture-derived validated alert while preserving source subject instrument:btc-usd, and projected one honestly planned workflow with no report ID. After clean app and engine shutdown/restart, both exact records remained and the rebuilt app rendered the persisted subject and alert.",
-      "A fourth authenticated owner-private UDS run bound canonical Bitcoin to one fixture-derived BTC-USD tick and one regtest Bitcoin block while retaining source subjects instrument:btc-usd and asset:btc. Exact IDs and decimal values survived engine/app restart, the compact app rendered populated Market first, and a separate managed shutdown repetition ended with no launchd job, process, or socket.",
-      "A fifth isolated authenticated 0600 UDS run read three persisted subject Claims with exact workflow/review states, returned an honestly empty Contradictions list because no assertion carried explicit conflict evidence, reproduced all three Claims after engine restart, and removed the socket and bounded runtime root during cleanup. The temporary runtime status was unsafe, so this proves the read/restart path rather than production runtime readiness.",
-      "A sixth isolated authenticated UDS run imported and bound one fixture-derived governance proposal and GitHub release, returned both exact observation IDs and fields after engine restart, and rendered the persisted subject plus Governance authority in the compact debug app. Development content was API/test-verified below the viewport; the temporary runtime remained unsafe."
-    ],
-    "artifact_evidence": [],
-    "next_action": "Exercise populated Tokenomics, Security, and Treasury authorities in the real app; exercise production-qualified multi-provider and multi-chain data and models plus the full native accessibility/appearance matrix; then repeat against the exact signed distribution artifact.",
+      "evidence_refs": [
+        "docs/acceptance-matrix.md",
+        "docs/verification/2026-08-03-protocols-assets-subject-authority.md"
+      ],
+      "automated_evidence": [
+        "Strict contracts, append-only PostgreSQL migrations, workspace API, and Swift tests cover immutable canonical subject identity, collision rejection, typed evidenced relationships, exact context binding, response bounds, cancellation, stale-state preservation, and directional presentation.",
+        "Presentation tests enumerate all twelve normative dossier categories and require every unconnected authority to remain explicitly unavailable.",
+        "Subject document tests freeze one exact active canonical document, chunk set, index, and publication per subject/document; reject inactive endpoints and conflicting rebinding; and distinguish active, empty, and unavailable native states.",
+        "Subject Research tests retain immutable canonical query scope, filter before bounds, reject absent canonical subjects at workflow start, and preserve the frozen query through PostgreSQL replay.",
+        "Subject Alert tests keep provider/source identity separate from canonical identity through an append-only binding and verify exact workspace endpoints, conflicts, bounded projections, strict Swift decoding, cancellation, and independent active, empty, and unavailable states.",
+        "Subject Market and Chain tests freeze canonical/source observation identity separately, enforce Market versus Bitcoin/EVM/Solana type compatibility, retain current quality/finality/reorg state, and cover strict decimal projections, conflicts, bounds, cancellation, restart-safe storage, and independent native states.",
+        "Subject Claims and Contradictions project the current subject-scoped workflow report graph without a duplicate fact store, retain exact report/assertion/evidence/review state, reject mismatched authority edges, classify only explicit contradictory chunk evidence, and preserve the same assertion across distinct workflow/report graphs.",
+        "Subject Governance and Development tests extend the immutable canonical/source observation binding only to governance proposals and GitHub releases, preserve exact proposal/execution and repository/event/cursor/rate-limit/ref/bot fields, reject category/type and workspace drift, and cover strict API, Swift decoding, cancellation, and independent native states.",
+        "Launcher regressions prove that the exact app binary remains owned when QA arguments are present and that authenticated UDS readiness waits beyond launchd's same-label restart throttle."
+      ],
+      "runtime_evidence": [
+        "A 2026-08-03 debug app run used authenticated owner-private UDS IPC to load Ethereum and Uniswap plus an evidenced operates_on relationship; the repeated compact dark-mode observation verified the inverse Ethereum label as Operated on by Uniswap.",
+        "A second isolated run admitted, canonicalized, chunked, indexed, published, and subject-bound one Uniswap PDF; authenticated API registration/list returned 201/200 and the compact app rendered one active document with its exact canonical identity.",
+        "A third authenticated UDS run registered Bitcoin spot market, API-bound one fixture-derived validated alert while preserving source subject instrument:btc-usd, and projected one honestly planned workflow with no report ID. After clean app and engine shutdown/restart, both exact records remained and the rebuilt app rendered the persisted subject and alert.",
+        "A fourth authenticated owner-private UDS run bound canonical Bitcoin to one fixture-derived BTC-USD tick and one regtest Bitcoin block while retaining source subjects instrument:btc-usd and asset:btc. Exact IDs and decimal values survived engine/app restart, the compact app rendered populated Market first, and a separate managed shutdown repetition ended with no launchd job, process, or socket.",
+        "A fifth isolated authenticated 0600 UDS run read three persisted subject Claims with exact workflow/review states, returned an honestly empty Contradictions list because no assertion carried explicit conflict evidence, reproduced all three Claims after engine restart, and removed the socket and bounded runtime root during cleanup. The temporary runtime status was unsafe, so this proves the read/restart path rather than production runtime readiness.",
+        "A sixth isolated authenticated UDS run imported and bound one fixture-derived governance proposal and GitHub release, returned both exact observation IDs and fields after engine restart, and rendered the persisted subject plus Governance authority in the compact debug app. Development content was API/test-verified below the viewport; the temporary runtime remained unsafe."
+      ],
+      "artifact_evidence": [],
+      "next_action": "Exercise populated Tokenomics, Security, and Treasury authorities in the real app; exercise production-qualified multi-provider and multi-chain data and models plus the full native accessibility/appearance matrix; then repeat against the exact signed distribution artifact.",
       "owner_gate": null
     },
     {
@@ -949,15 +949,15 @@
         "PostgreSQL persists repair tasks, candidate assessments, and deterministic revalidation outcomes append-only with typed replay, immutable conflict rejection, stored report/validation dependencies, causal round-two linkage, and tenant/workspace isolation.",
         "Only a failed round-one revalidation can authorize round two; a candidate must actually change an affected section; a second failure deterministically requires analyst review, while a passing repaired candidate still requires review and cannot publish directly.",
         "The workflow detail projection returns every ordered report version and typed repair cycle; Swift decodes and visibly exposes expandable versions plus repair next actions with stable accessibility identifiers.",
-      "Typed repair commands derive rounds from durable workflow/report state, reject empty or forged retries, run numerical then citation then lineage validation server-side, ignore caller round-two failure codes, and block approval while repair history is pending or failed.",
-      "A repeated round-two failure clears stale validator bindings, durably binds the exact failed candidate/task/revalidation to repair_review_required, permits only reject or mark-unresolved dispositions, and records an immutable idempotent decision against that candidate. The native canvas decodes this state and exposes Mark Unresolved without an approval control.",
-      "Initial numerical, citation, and lineage validator failures are classified by typed stage and report topology into server-owned round-one tasks. The caller-authored repair-start endpoint is absent; clients can submit or regenerate only against a persisted task."
+        "Typed repair commands derive rounds from durable workflow/report state, reject empty or forged retries, run numerical then citation then lineage validation server-side, ignore caller round-two failure codes, and block approval while repair history is pending or failed.",
+        "A repeated round-two failure clears stale validator bindings, durably binds the exact failed candidate/task/revalidation to repair_review_required, permits only reject or mark-unresolved dispositions, and records an immutable idempotent decision against that candidate. The native canvas decodes this state and exposes Mark Unresolved without an approval control.",
+        "Initial numerical, citation, and lineage validator failures are classified by typed stage and report topology into server-owned round-one tasks. The caller-authored repair-start endpoint is absent; clients can submit or regenerate only against a persisted task."
       ],
       "runtime_evidence": [
-      "The PostgreSQL evidence-to-report E2E automatically creates initial unsupported-claim, missing-citation, and repeated-failure tasks. It proves both terminal paths: one workflow fails citation validation in round one, derives round two, passes version 3 after restart, and completes exactly one immutable approval; a second workflow fails both rounds, restarts with the exact failed version 3 in repair_review_required, rejects approval, and records one idempotent mark_unresolved decision against that candidate."
+        "The PostgreSQL evidence-to-report E2E automatically creates initial unsupported-claim, missing-citation, and repeated-failure tasks. It proves both terminal paths: one workflow fails citation validation in round one, derives round two, passes version 3 after restart, and completes exactly one immutable approval; a second workflow fails both rounds, restarts with the exact failed version 3 in repair_review_required, rejects approval, and records one idempotent mark_unresolved decision against that candidate."
       ],
       "artifact_evidence": [],
-    "next_action": "Prove both automatic repair paths through literal native interaction, restart, accessibility, appearance, and zero-egress capture, then repeat against the signed artifact.",
+      "next_action": "Prove both automatic repair paths through literal native interaction, restart, accessibility, appearance, and zero-egress capture, then repeat against the signed artifact.",
       "owner_gate": null
     },
     {
